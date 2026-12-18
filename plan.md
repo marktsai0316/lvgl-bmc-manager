@@ -1,6 +1,6 @@
 # lvgl-bmc-manager 開發計畫
 
-2026-12-18 ｜ v0.2.0 ｜ Windows 模擬驗證
+2026-12-18 ｜ v0.3.0 ｜ Windows 模擬驗證
 
 目標是在 Windows 10/11 與 Ubuntu 上以一套桌面程式管理多台 BMC。管理工作在內網完成，不需常駐 Web Server、Docker 或雲端帳號。技術設計見 [架構文件](docs/architecture.md)。
 
@@ -10,7 +10,8 @@
 
 - v0.1 Windows 完成 LVGL 視窗、十台模擬探索與取消測試。實機 multicast、跨 VLAN 與 Ubuntu 待驗證。
 - v0.2 Windows 完成 Session 登入登出、第一個 Manager 詳情、具名設定檔、SQLite 還原及移除。錯誤密碼、重複納管、持久化及憑證不受信任測試通過。作業系統密鑰庫、實機及 Ubuntu 仍待驗證。
-- v0.3 尚未開始。
+- v0.3 Windows 完成 Redfish Sensors 取樣、Dashboard 即時狀態、同單位雙曲線、歷史查詢、上下限擇一的本機門檻、狀態紀錄與 CSV。測試涵蓋 224 筆讀值，實機、Ubuntu 及長期容量仍待驗證。
+- v0.4 電源操作與排程尚未開始。
 
 | 版本 | 交付範圍 | 驗收情境 |
 |---|---|---|

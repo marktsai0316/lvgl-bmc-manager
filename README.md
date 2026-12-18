@@ -1,4 +1,4 @@
-# lvgl-bmc-manager 0.2.0
+# lvgl-bmc-manager 0.3.0
 
 Windows x64 開發測試版。提供 Redfish 探索、工作階段驗證、裝置詳情及本機清單。規劃文件中的後續版本功能尚未實作。未經程式碼簽章。
 
@@ -11,12 +11,23 @@ Windows x64 開發測試版。提供 Redfish 探索、工作階段驗證、裝�
 
 單開 manager.exe 預設只查詢上述本機測試端點，沒有模擬器及配對憑證時不會顯示節點。視窗設計尺寸為 1280 × 800，尚未完成自適應版面。
 
-## v0.2 納管操作
+## v0.3 監控與歷史
+
+1. 解壓後啟動 Demo.exe，選擇 Lab BMC 01，輸入詳情下方當次隨機產生的模擬密碼，按 Sign in & manage。測試時不必開啟 Save password。
+2. 按 Sensors & history。左側為最近一輪讀值，右側曲線與統計依查詢時段更新。模擬器提供 CPU、GPU、VRM、DIMM 溫度、12V 電壓、CPU 風扇及系統功耗。CPU 模擬器每 16 筆循環，依序測試正常、警告、嚴重、警告、恢復。
+3. 點選感測器更換曲線，Compare 疊加另一個同單位感測器。輪詢間隔按鈕依序切換 5、10、30、1 秒，適用於所有使用中的裝置，重啟後回到 5 秒。最多四台並行輪詢。返回清單仍會監控，左側顯示使用中裝置、告警感測器及停止取樣數。
+4. 時段按鈕切換 5 分鐘、1 小時或 24 小時。Older、Newer 前後翻頁，Latest 回到當前。點 Export CSV 將所選感測器該時段的資料寫入資料庫所在目錄。CSV 時間為 Unix 毫秒，數值顯示至小數點後兩位，圖表用本地時間。圖形最多 320 個時間格，長時段可能略去短暫尖峰，統計採完整有效讀值。
+5. 以 + / - 調整本機 Warning、Critical，Reset limits 在下一輪恢復硬體公告門檻。設定依裝置 UUID 及感測器路徑保存，不會修改硬體。優先採用上限，只有下限時採用下限，同一感測器尚不能同時設定上下兩組。沒有讀值顯示 Unknown。
+6. Stop 停止該裝置後續輪詢並釋放工作階段。連線失敗會停止取樣，需手動重新登入。重新啟動仍可從 Managed 讀取歷史。取樣期間定期清除超過 30 天的讀值及狀態變化，移除裝置不立即刪除歷史。
+
+此版支援 Chassis 指向的 Sensors 集合，包括內嵌讀值與個別成員連結。目前未支援集合分頁、舊式 Thermal / Power 資源或 OEM 專用格式。告警顯示於軟體內並記錄到 SQLite，外部通知尚未實作。
+
+## 裝置納管
 
 1. 點選清單中的裝置，開啟 Controller overview。模擬器帳號為 operator，測試密碼由展示啟動器每次隨機產生，顯示於詳情頁下方。重新啟動後請使用新的密碼。僅適用於本機模擬器。
-2. 填入 Profile name、Username、Password，按 Sign in & manage。程式先驗證憑證和裝置 UUID，再建立 Session、讀取第一個 Manager 的型號、韌體及健康狀態，登出後才儲存本機紀錄。驗證失敗不自動重試。
+2. 填入 Profile name、Username、Password，按 Sign in & manage。程式先驗證憑證和裝置 UUID，再建立 Session、讀取第一個 Manager 的型號、韌體及健康狀態，儲存本機紀錄，若有 Chassis 連結則保留記憶體中的 Session 供取樣使用。驗證失敗不自動重試。
 3. Save password 預設關閉。開啟時將成功驗證的密碼寫入 Windows Credential Manager 或 Linux Secret Service，覆寫同名設定檔與帳號的既有密碼。Next profile 循環選擇已納管紀錄中的設定檔和帳號。密碼留空可取用已保存的密碼，只在信任的裝置上使用。未提供獨立的設定檔編輯或刪除頁。
-4. 返回 Device list，點左側 Managed。重新啟動後仍可查閱上次成功讀取的結果，並非即時監控。重新驗證須在當前探索結果中找到相同端點及 UUID。
+4. 返回 Device list，點左側 Managed。重新啟動後仍可查閱上次成功讀取的控制器資訊與歷史取樣，重新登入才會繼續取樣。重新驗證須在當前探索結果中找到相同端點及 UUID。
 5. 在詳情連按兩次 Remove from list 只移除本機紀錄。共用密碼需另由作業系統的認證管理工具移除。
 
 Windows 預設資料夾為 %APPDATA%/LVGL/BMCManager，亦可將 BMC_DATA_DIR 指向既有且僅限本人存取的資料夾。lab.sqlite 與 devices.sqlite 分開保存模擬及實機清單。SQLite 含端點、UUID、顯示名稱、設定檔、帳號、型號、韌體與健康狀態，不含密碼或 Token。設定檔名稱與帳號限英文、數字、空格和 _-.@，最多 48 字元。使用者介面目前以英文和 ASCII 輸入為主。
@@ -66,5 +77,5 @@ python3 simulator/demo.py build/manager
 在 Windows 套件目錄執行 python tests/test.py manager.exe。測試使用 SDL dummy 視訊及軟體渲染，會啟動本機 HTTPS 模擬器，以單播 UDP 測試 SSDP 訊息。檢查範圍限制、取消、重掃穩定性、十台清單、來源篩選、取消保留、移除信任憑證及重複 UUID。測試不涵蓋實際滑鼠、硬體加速或 LAN multicast。
 
 
-整合測試另檢查錯誤密碼無重試、登入與登出計數、SQLite 欄位與內容、重新啟動後還原、不重複新增及移除。模擬鍵盤測試直接呼叫事件處理函式。尚未驗證實體鍵盤、OS 密鑰庫讀寫、Ubuntu 或實機。Windows 版使用內建 WinSQLite3。
+整合測試使用加速時間取樣，兩輪各 16 次、每次 7 個感測器，驗證 224 筆資料、告警轉換、統計、CSV、過期清理及時段邊界。另檢查錯誤密碼無重試、登入與登出計數、SQLite 欄位與內容、重新啟動後還原、不重複新增及移除。模擬鍵盤測試直接呼叫事件處理函式。尚未驗證實體鍵盤、OS 密鑰庫讀寫、Ubuntu 或實機。Windows 版使用內建 WinSQLite3。
 

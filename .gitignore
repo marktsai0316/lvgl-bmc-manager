@@ -10,6 +10,7 @@ __pycache__/
 *.sqlite*
 *.db
 *.audit
+sensors-*.csv
 .env
 *.pfx
 *.p12
