@@ -78,15 +78,17 @@ void editJob(Schedule j){
     navigate04(0);
 }
 #include "event_ui.inc"
+#include "config_ui.inc"
 void render04(){
     powerDirty=false;lv_obj_clean(powerPanel);handlers.clear();
     auto p=powerPanel;
-    act(32,24,112,"Back",[]{lv_obj_delete_async(powerPanel);powerPanel=nullptr;});
-    label(p,170,31,section==4?(scope.lab?"Events   /   Lab":"Events   /   Live"):(scope.lab?"Power   /   Lab":"Power   /   Live"),ink,20);
-    string tabs[]={"Power","Groups","Schedules","Audit","Events"};
-    for(int i=0;i<5;i++)act(466+i*156,24,146,tabs[i],[i]{navigate04(i);},section==i);
+    if(!work06.valid())act(32,24,112,"Back",[]{lv_obj_delete_async(powerPanel);powerPanel=nullptr;});
+    label(p,170,31,section==5?(scope.lab?"Settings   /   Lab":"Settings   /   Live"):section==4?(scope.lab?"Events   /   Lab":"Events   /   Live"):(scope.lab?"Power   /   Lab":"Power   /   Live"),ink,20);
+    string tabs[]={"Power","Groups","Schedules","Audit","Events","Settings"};
+    if(!work06.valid())for(int i=0;i<6;i++)act(422+i*138,24,130,tabs[i],[i]{if(i==5)open06();else navigate04(i);},section==i);
     box(p,30,88,1216,578,panel);
-    if(section==4)renderEvents();
+    if(section==5)renderConfig();
+    else if(section==4)renderEvents();
     else if(reviewing){
         label(p,50,108,"Review   /   "+draft.action+"   /   "+modes[mode04]+"   /   "+dateText(draft.due),ink,20);
         label(p,50,151,"May interrupt service or cause data loss.   Gap "+gap04+" s   /   "+to_string(draft.targets.size())+" targets   /   Type YES to confirm.",0xffbb76);
@@ -214,7 +216,7 @@ void tickPower(){
                 if(next!=prior){prior=next;powerDirty=true;}
             }
         }
-        pumpPower();
+        poll06();if(!work06.valid())pumpPower();
         if(powerPanel&&powerDirty)render04();
     }catch(const exception& e){
         for(auto& r:runs)r.cancel=true;

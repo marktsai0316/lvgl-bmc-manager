@@ -126,7 +126,12 @@ Report discover(Scope scope,atomic_bool& cancel){
     for(auto& ep:targets){
         if(cancel) break;
         Node node{"","",ep,announced.count(ep)>0};
-        if(!readRoot(ep,scope.lab,node)){out.failed++;continue;}
+        if(!readRoot(ep,scope.lab,node)){
+            if(!scope.lab){out.failed++;continue;}
+            node.endpoint="127.0.0.2"+ep.substr(ep.find(':'));
+            if(!readRoot(node.endpoint,true,node)){out.failed++;continue;}
+            node.announced=false;
+        }
         if(!seen.insert(node.uuid).second){out.conflicts++;continue;}
         out.nodes.push_back(node);
     }

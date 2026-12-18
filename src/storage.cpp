@@ -58,6 +58,7 @@ void openInventory(const string& path,bool lab){
     sqlite3_busy_timeout(db,1500);
     query("CREATE TABLE IF NOT EXISTS devices(uuid TEXT PRIMARY KEY,name TEXT,endpoint TEXT,profile TEXT,user TEXT,model TEXT,firmware TEXT,health TEXT)");
     sensorTables();powerTables();eventTables();
+    query("CREATE TABLE IF NOT EXISTS config_backup(job INTEGER,uuid TEXT,endpoint TEXT,account TEXT,area INTEGER,path TEXT,name TEXT,current TEXT,pending TEXT,info TEXT)");
 }
 Inventory loadDevices(){
     Inventory result;
@@ -152,3 +153,12 @@ Series history(const string& uuid,const string& id,long long since,long long unt
 }
 #include "power_store.inc"
 #include "event_store.inc"
+
+void backup06(const Target& t,int area,const Config06& snapshot,long long job){
+    query("BEGIN IMMEDIATE");
+    try{
+        for(auto& r:snapshot.rows)
+            query("INSERT INTO config_backup VALUES(?,?,?,?,?,?,?,?,?,?)",{to_string(job),t.uuid,t.endpoint,t.account,to_string(area),r.path,r.name,r.current,r.pending,r.info});
+        query("COMMIT");
+    }catch(...){query("ROLLBACK");throw;}
+}

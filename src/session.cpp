@@ -51,7 +51,7 @@ struct Client {
     string base;
     bool lab;
     string token,location;
-    Reply request(string path,string method="GET",const char* payload=nullptr,bool stream=false){
+    Reply request(string path,string method="GET",const char* payload=nullptr,bool stream=false,string etag=""){
         // 僅在同一個已驗證端點內使用相對資源，不跟隨重新導向。
         if(path.find("/redfish/v1/")!=0 || path.find("..")!=string::npos ||
            path.find_first_of("?#\\\r\n")!=string::npos) throw runtime_error("Invalid Redfish resource");
@@ -59,6 +59,12 @@ struct Client {
         Reply r;
         auto list=curl_slist_append(nullptr,stream?"Accept: text/event-stream":"Content-Type: application/json");
         if(!list) throw bad_alloc();
+        if(!etag.empty()){
+            if(etag.find_first_of("\r\n")!=string::npos){curl_slist_free_all(list);throw runtime_error("Invalid ETag");}
+            auto next=curl_slist_append(list,("If-Match: "+etag).c_str());
+            if(!next){curl_slist_free_all(list);throw bad_alloc();}
+            list=next;
+        }
         if(!token.empty()){
             auto next=curl_slist_append(list,("X-Auth-Token: "+token).c_str());
             if(!next){curl_slist_free_all(list);throw bad_alloc();}
@@ -101,6 +107,7 @@ struct Client {
 #include "readings.inc"
 #include "power_redfish.inc"
 #include "event_reader.inc"
+#include "config_reader.inc"
 Device authenticate(Node node,bool lab,string profile,string user,string password,bool remember){
     if(profile.empty() || user.empty()) throw runtime_error("Enter profile and username");
     if(!verifyRoot(node,lab)) throw runtime_error("Certificate, connection or device identity changed");
@@ -128,6 +135,10 @@ Device authenticate(Node node,bool lab,string profile,string user,string passwor
              field(cJSON_GetObjectItem(m.get(),"Status"),"Health")};
     auto chassis=field(cJSON_GetObjectItem(root.get(),"Chassis"),"@odata.id");
     auto gate=make_shared<mutex>();
+    d.configure=[session,gate,node,user](int area,Option06 row,string value){
+        lock_guard<mutex> guard(*gate);
+        return configure06(*session,node,user,area,row,value);
+    };
     d.events=[session,link](bool stream,bool poll){return receiveEvents(*session,link,stream,poll);};
     d.power=[session,node,gate](const string& action){lock_guard<mutex> guard(*gate);return powerRequest(*session,node,action);};
     if(!chassis.empty()) d.sample=[session,chassis,gate]{lock_guard<mutex> guard(*gate);return collectSensors(*session,chassis);};
