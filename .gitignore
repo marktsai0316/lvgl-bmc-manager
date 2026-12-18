@@ -1,0 +1,15 @@
+build/
+dist/
+third_party/
+*.log
+*.pem
+*.key
+test.cnf
+__pycache__/
+*.zip
+*.sqlite*
+*.db
+*.audit
+.env
+*.pfx
+*.p12
