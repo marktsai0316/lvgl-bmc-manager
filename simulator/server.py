@@ -52,6 +52,12 @@ class Service(http.server.BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_POST(self):
+        if self.path=='/test-event' and os.getenv('BMC_SIM_AUDIT'):
+            payload=json.loads(self.rfile.read(min(2048,int(self.headers.get('Content-Length',0)))))
+            if payload.get('severity')=='Critical' and not self.headers.get('X-Auth-Token'):
+                audit('test-webhook')
+                return self.respond({})
+            return self.send_error(400)
         if self.path in (reset_uri,bmc_uri):
             if not self.session(): return self.send_error(401)
             n=int(self.headers.get('Content-Length','0'))
@@ -101,7 +107,51 @@ class Service(http.server.BaseHTTPRequestHandler):
         audit('logout')
         self.send_response(204)
         self.end_headers()
+    def event_feed(self):
+        if not self.session(): return self.send_error(401)
+        svc='/redfish/v1/EventService'
+        logs='/redfish/v1/Managers/BMC/LogServices'
+        stream=svc+'/SSE'
+        if self.path==svc:
+            data={'ServiceEnabled':True,'ServerSentEventUri':stream}
+        elif self.path==logs:
+            data={'Members':[{'@odata.id':logs+'/SEL'}]}
+        elif self.path==logs+'/SEL':
+            data={'Entries':{'@odata.id':logs+'/SEL/Entries'}}
+        elif self.path in (stream,logs+'/SEL/Entries'):
+            tick=getattr(self.server,'event_tick',0)
+            base=getattr(self.server,'event_base',int(time.time())-3)
+            self.server.event_base=base
+            def event(n):
+                stamp=datetime.datetime.fromtimestamp(base+n,datetime.timezone.utc).isoformat()
+                return {'EventId':str(n),'Id':str(n),'Created':stamp,'EventTimestamp':stamp,
+                        'Severity':'OK' if n==3 else 'Critical',
+                        'OriginOfCondition':{'@odata.id':'/redfish/v1/Chassis/Board/Sensors/Fan'},
+                        'Message':'Fan speed restored' if n==3 else 'Fan speed below threshold'}
+            if self.path==stream:
+                self.server.event_tick=tick+1
+                if tick:
+                    return self.send_error(503)
+                payload=('data: '+json.dumps({'Events':[event(1)]})+'\r\n\r\n').encode()
+                self.send_response(200)
+                self.send_header('Content-Type','text/event-stream')
+                self.send_header('Content-Length',str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+                self.close_connection=True
+                return
+            data={'Members':[event(i) for i in range(1,4 if tick>=2 else 2)]}
+        else:
+            return self.send_error(404)
+        body=json.dumps(data).encode()
+        self.send_response(200)
+        self.send_header('Content-Type','application/json')
+        self.send_header('Content-Length',str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
     def do_GET(self):
+        if self.path.startswith(('/redfish/v1/EventService','/redfish/v1/Managers/BMC/LogServices')):
+            return self.event_feed()
         if self.path in ('/redfish/v1/Systems',system_uri):
             if not self.session(): return self.send_error(401)
             if self.path==system_uri:
@@ -168,7 +218,7 @@ class Service(http.server.BaseHTTPRequestHandler):
         i = self.server.server_port - cfg['base']
         time.sleep(cfg.get('delay_ms',0)/1000)
         data = {'@odata.type':'#ServiceRoot.v1_15_0.ServiceRoot','@odata.id':self.path,
-                'Id':'RootService','Name':f'Lab BMC {i:02}','UUID':ident(i),
+                'Id':'RootService','EventService':{'@odata.id':'/redfish/v1/EventService'},'Name':f'Lab BMC {i:02}','UUID':ident(i),
                 'Systems':{'@odata.id':'/redfish/v1/Systems'},'Chassis':{'@odata.id':'/redfish/v1/Chassis'},'RedfishVersion':'1.17.0','Managers':{'@odata.id':'/redfish/v1/Managers'}}
         body = json.dumps(data).encode()
         self.send_response(200)
@@ -207,8 +257,3 @@ if __name__ == '__main__':
                 msg = (f'HTTP/1.1 200 OK\r\nST: {st}\r\nUSN: uuid:{ident(i)}::{st}\r\n'
                        f'LOCATION: https://{host}:{cfg["base"]+i}/redfish/v1/\r\n\r\n')
                 udp.sendto(msg.encode(),addr)
-
-
-
-
-
