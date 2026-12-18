@@ -23,7 +23,7 @@ def certificate():
                     'subjectAltName=IP:127.0.0.1,DNS:localhost','-keyout','test.key',
                     '-out','test.pem'],check=True,stderr=subprocess.PIPE,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
 
-import secrets,math
+import secrets,math,datetime
 sessions={}
 lab_code=os.environ.get("BMC_LAB_ONETIME") or secrets.token_hex(6)
 path='/redfish/v1/SessionService/Sessions'
@@ -32,8 +32,44 @@ def audit(event):
         with open('sim.audit','a') as f:
             print(event,file=f)
 
+system_uri='/redfish/v1/Systems/Host'
+manager_uri='/redfish/v1/Managers/BMC'
+reset_uri=system_uri+'/Actions/ComputerSystem.Reset'
+bmc_uri=manager_uri+'/Actions/Manager.Reset'
+def capabilities(server):
+    values=['On','GracefulShutdown','GracefulRestart','ForceOff','ForceRestart','PowerCycle','Nmi']
+    if (server.server_port-cfg['base'])%2==0:
+        values=['On','GracefulShutdown','GracefulRestart']
+    return values
+
 class Service(http.server.BaseHTTPRequestHandler):
+    def respond(self,obj):
+        data=json.dumps(obj).encode()
+        self.send_response(200)
+        self.send_header('Content-Type','application/json')
+        self.send_header('Content-Length',str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
     def do_POST(self):
+        if self.path in (reset_uri,bmc_uri):
+            if not self.session(): return self.send_error(401)
+            n=int(self.headers.get('Content-Length','0'))
+            if not 0<n<200: return self.send_error(400)
+            kind=json.loads(self.rfile.read(n)).get('ResetType')
+            bmc=self.path==bmc_uri
+            if kind not in (['GracefulRestart'] if bmc else capabilities(self.server)):
+                return self.send_error(400)
+            audit(f'power {self.server.server_port} {kind} {bmc}')
+            stamp=datetime.datetime.now(datetime.timezone.utc).isoformat()
+            if bmc: self.server.bmc_reset=stamp
+            elif kind in ('ForceOff','GracefulShutdown'): self.server.power='Off'
+            elif kind!='Nmi':
+                self.server.power='On'
+                self.server.host_reset=stamp
+            self.send_response(204)
+            self.end_headers()
+            return
         if self.path != path:
             return self.send_error(404)
         audit('login')
@@ -66,6 +102,13 @@ class Service(http.server.BaseHTTPRequestHandler):
         self.send_response(204)
         self.end_headers()
     def do_GET(self):
+        if self.path in ('/redfish/v1/Systems',system_uri):
+            if not self.session(): return self.send_error(401)
+            if self.path==system_uri:
+                return self.respond({'PowerState':self.server.power,'LastResetTime':self.server.host_reset,
+                    'Actions':{'#ComputerSystem.Reset':{'target':reset_uri,
+                    'ResetType@Redfish.AllowableValues':capabilities(self.server)}}})
+            return self.respond({'Members':[{'@odata.id':system_uri}]})
         if self.path.startswith('/redfish/v1/Chassis'):
             if not self.session():
                 return self.send_error(401)
@@ -111,7 +154,7 @@ class Service(http.server.BaseHTTPRequestHandler):
             if self.path=='/redfish/v1/Managers':
                 data={'Members':[{'@odata.id':url}]}
             elif self.path==url:
-                data={'Model':'Lab Controller','FirmwareVersion':'2.0.1','Status':{'Health':'OK'}}
+                data={'LastResetTime':self.server.bmc_reset,'Actions':{'#Manager.Reset':{'target':bmc_uri,'ResetType@Redfish.AllowableValues':['GracefulRestart']}},'Model':'Lab Controller','FirmwareVersion':'2.0.1','Status':{'Health':'OK'}}
             else:
                 return self.send_error(404)
             self.send_response(200)
@@ -126,7 +169,7 @@ class Service(http.server.BaseHTTPRequestHandler):
         time.sleep(cfg.get('delay_ms',0)/1000)
         data = {'@odata.type':'#ServiceRoot.v1_15_0.ServiceRoot','@odata.id':self.path,
                 'Id':'RootService','Name':f'Lab BMC {i:02}','UUID':ident(i),
-                'Chassis':{'@odata.id':'/redfish/v1/Chassis'},'RedfishVersion':'1.17.0','Managers':{'@odata.id':'/redfish/v1/Managers'}}
+                'Systems':{'@odata.id':'/redfish/v1/Systems'},'Chassis':{'@odata.id':'/redfish/v1/Chassis'},'RedfishVersion':'1.17.0','Managers':{'@odata.id':'/redfish/v1/Managers'}}
         body = json.dumps(data).encode()
         self.send_response(200)
         self.send_header('Content-Type','application/json')
@@ -146,6 +189,8 @@ if __name__ == '__main__':
     for i in range(1,cfg['count']+1):
         server = http.server.ThreadingHTTPServer((host,cfg['base']+i),Service)
         server.socket = ctx.wrap_socket(server.socket,server_side=True)
+        server.power='On'
+        server.bmc_reset=server.host_reset='2026-01-01T00:00:00Z'
         servers.append(server)
         threading.Thread(target=server.serve_forever,daemon=True).start()
     print('READY',flush=True)
