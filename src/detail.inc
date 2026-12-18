@@ -7,6 +7,7 @@ lv_obj_t *detail=nullptr,*profileInput,*userInput,*passwordInput,*note,*saveBtn,
 lv_group_t* inputs;
 future<Device> pending;
 void draw();
+#include "monitor.inc"
 void closeDetail(){
     if(pending.valid()) return;
     lv_textarea_set_text(passwordInput,"");
@@ -59,9 +60,11 @@ void pollLogin(){
     if(!pending.valid() || pending.wait_for(chrono::seconds(0))!=future_status::ready) return;
     try{
         auto d=pending.get();
+        storeDevice(d);
+        streams.erase(d.node.uuid);
         devices[d.node.uuid]=d;
         showSummary();
-        lv_label_set_text(note,"Managed. Session closed. Inventory saved locally.");
+        lv_label_set_text(note,"Managed. Open Sensors for readings and history. Use Stop to end polling.");
     }catch(const exception& e){lv_label_set_text(note,e.what());}
 }
 void openDetail(Node n){
@@ -69,6 +72,7 @@ void openDetail(Node n){
     selected=n;remember=false;confirmRemove=false;
     detail=box(lv_screen_active(),0,0,1280,800,0x0a1525,0);
     button(detail,60,40,162,LV_SYMBOL_LEFT "   Device list",[](lv_event_t*){closeDetail();});
+    button(detail,1010,40,210,"Sensors & history",[](lv_event_t*){openSensors();},true);
     label(detail,60,120,n.name.substr(0,32),ink,28);
     label(detail,60,172,n.endpoint+"     /     "+n.uuid,muted);
     box(detail,60,230,540,445,panel);
@@ -80,7 +84,7 @@ void openDetail(Node n){
     if(devices.count(n.uuid)) button(detail,96,595,215,"Remove from list",[](lv_event_t*){
         if(pending.valid()) return;
         if(!confirmRemove){confirmRemove=true;lv_label_set_text(note,"Click Remove again to forget this local record. Shared credentials are kept.");return;}
-        try{forgetDevice(selected.uuid);devices.erase(selected.uuid);closeDetail();}
+        try{forgetDevice(selected.uuid);streams.erase(selected.uuid);devices.erase(selected.uuid);closeDetail();}
         catch(const exception& e){lv_label_set_text(note,e.what());}
     });
     label(detail,666,264,"Credential profile",teal,20);
@@ -111,4 +115,3 @@ void openDetail(Node n){
     note=label(detail,60,708,scope.lab?"Simulation only   /   operator   /   "+labCode():"Use a trusted BMC only. Saving replaces the same profile and account.",teal);
     lv_group_focus_obj(scope.lab?passwordInput:profileInput);
 }
-

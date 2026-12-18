@@ -57,6 +57,7 @@ void openInventory(const string& path,bool lab){
     if(sqlite3_open(path.c_str(),&db)) throw runtime_error("Cannot open local database");
     sqlite3_busy_timeout(db,1500);
     query("CREATE TABLE IF NOT EXISTS devices(uuid TEXT PRIMARY KEY,name TEXT,endpoint TEXT,profile TEXT,user TEXT,model TEXT,firmware TEXT,health TEXT)");
+    sensorTables();
 }
 Inventory loadDevices(){
     Inventory result;
@@ -99,4 +100,52 @@ string vault(string profile,string user,const string& password){
         nullptr,nullptr,"ref",key.c_str(),nullptr)) throw runtime_error("Keyring unavailable. Use one-time sign-in.");
 #endif
     return {};
+}
+
+void sensorTables(){
+    query("CREATE TABLE IF NOT EXISTS samples(uuid TEXT,id TEXT,ms INTEGER,value REAL,state TEXT,name TEXT,unit TEXT,w REAL,c REAL,low INTEGER,PRIMARY KEY(uuid,id,ms))");
+    query("CREATE INDEX IF NOT EXISTS sample_time ON samples(ms)");
+    query("CREATE INDEX IF NOT EXISTS sample_latest ON samples(uuid,ms)");
+    query("CREATE TABLE IF NOT EXISTS limits(uuid TEXT,id TEXT,w REAL,c REAL,PRIMARY KEY(uuid,id))");
+    query("CREATE TABLE IF NOT EXISTS alerts(uuid TEXT,id TEXT,ms INTEGER,previous TEXT,current TEXT)");
+}
+static string number(double x){return isfinite(x)?to_string(x):"";}
+static double realValue(const string& x){return x.empty()?NAN:stod(x);}
+void limitsFor(const string& uuid,Sensor& s,bool reset){
+    if(reset) query("DELETE FROM limits WHERE uuid=? AND id=?",{uuid,s.id});
+    else query("INSERT OR REPLACE INTO limits VALUES(?,?,?,?)",{uuid,s.id,number(s.warn),number(s.critical)});
+}
+void record(const string& uuid,Samples& batch,long long ms){
+    query("BEGIN IMMEDIATE");
+    try{
+        static long long prune=0;
+        if(ms>=prune){
+            auto cutoff=to_string(ms-30LL*86400000);
+            query("DELETE FROM samples WHERE ms<?",{cutoff});
+            query("DELETE FROM alerts WHERE ms<?",{cutoff});
+            prune=ms+3600000;
+        }
+        for(auto& s:batch){
+            auto limits=query("SELECT w,c FROM limits WHERE uuid=? AND id=?",{uuid,s.id},2);
+            if(!limits.empty()){s.warn=realValue(limits[0][0]);s.critical=realValue(limits[0][1]);}
+            auto last=query("SELECT state FROM samples WHERE uuid=? AND id=? ORDER BY ms DESC LIMIT 1",{uuid,s.id},1);
+            string prior=last.empty()?"OK":last[0][0];
+            if(prior!=s.state()) query("INSERT INTO alerts VALUES(?,?,?,?,?)",{uuid,s.id,to_string(ms),prior,s.state()});
+            query("INSERT OR REPLACE INTO samples VALUES(?,?,?,?,?,?,?,?,?,?)",
+                {uuid,s.id,to_string(ms),number(s.value),s.state(),s.name,s.unit,number(s.warn),number(s.critical),s.low?"1":"0"});
+        }
+        query("COMMIT");
+    } catch(...){query("ROLLBACK");throw;}
+}
+Samples lastSamples(const string& uuid){
+    Samples out;
+    for(auto& r:query("SELECT id,name,unit,value,w,c,low FROM samples WHERE uuid=? AND ms=(SELECT MAX(ms) FROM samples WHERE uuid=?) ORDER BY rowid",{uuid,uuid},7))
+        out.push_back({r[0],r[1],r[2],realValue(r[3]),realValue(r[4]),realValue(r[5]),r[6]=="1"});
+    return out;
+}
+Series history(const string& uuid,const string& id,long long since,long long until){
+    Series out;
+    for(auto& r:query("SELECT ms,value,state FROM samples WHERE uuid=? AND id=? AND ms>=? AND ms<? ORDER BY ms",{uuid,id,to_string(since),to_string(until)},3))
+        out.push_back({stoll(r[0]),realValue(r[1]),r[2]});
+    return out;
 }

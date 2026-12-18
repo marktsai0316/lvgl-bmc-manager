@@ -4,6 +4,9 @@
 #include "manage.h"
 #include <future>
 #include <mutex>
+#include <filesystem>
+#include <fstream>
+#include <ctime>
 #include <iostream>
 #include <algorithm>
 using namespace std;
@@ -89,7 +92,19 @@ void draw(){
         label(row,427,12,managedOnly?"Saved":node.announced?"SSDP + HTTPS":"HTTPS",node.announced?teal:0x9fbaff);
         label(row,610,12,node.uuid.substr(0,13),muted);
         bool saved=devices.count(node.uuid);
-        label(row,813,12,saved?"Managed":"Discovered",saved?teal:0xf5c979);
+        string state=saved?"Managed":"Discovered";
+        if(saved && streams.count(node.uuid)){
+            auto& live=streams.at(node.uuid);
+            if(!live.error.empty())state="Stopped";
+            else if(devices.at(node.uuid).sample){
+                state="Live";
+                for(auto& v:live.latest){
+                    if(v.state()=="Critical"){state="Critical";break;}
+                    if(v.state()=="Warning")state="Warning";
+                }
+            }
+        }
+        label(row,813,12,state,state=="Managed"||state=="Live"?teal:hue(state));
         label(row,966,12,LV_SYMBOL_RIGHT,muted);
         lv_obj_set_clickable(row,true);
         lv_obj_add_event_cb(row,[](lv_event_t* e){
@@ -120,10 +135,11 @@ void ui(){
     label(rail,24,265,"TARGET",muted);
     label(rail,24,294,rangeName);
     label(rail,24,324,scope.lab?"10 test endpoints":"IPv4 management",muted);
-    label(rail,24,712,"Desktop  /  0.2.0",muted);
+    dashLive=label(rail,24,406,"",teal);
+    label(rail,24,712,"Desktop  /  0.3.0",muted);
     label(rail,24,741,"Read only",teal);
     label(root,246,32,"Device discovery",ink,28);
-    label(root,246,75,"Redfish service inventory   /   Unassigned",muted);
+    label(root,246,75,"Redfish service inventory   /   Select a node for sensors and history",muted);
     actionLabel=button(root,1108,36,138,"Discover",[](lv_event_t*){
         if(!active) begin();
         else {cancelFlag=true;status="Cancelling...";draw();}
@@ -188,6 +204,7 @@ int runGui(bool smoke){
     if(!custom && !path && !smoke){ SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"BMC Manager","Cannot access user data directory.",window);return 10; }
     string dir=smoke?"":custom?string(custom)+"/":string(path);
     SDL_free(path);
+    testing=smoke;exportDir=dir;
     openInventory(dir+(scope.lab?"lab.sqlite":"devices.sqlite"),scope.lab);
     devices=loadDevices(); if(smoke) cout<<"restored="<<devices.size()<<endl;
     ui(); begin();
@@ -200,7 +217,7 @@ int runGui(bool smoke){
             current.swap(keystrokes);
         }
         for(auto& ev:current){
-            if(!detail || pending.valid()) continue;
+            if(!detail || monitor || pending.valid()) continue;
             auto field=lv_group_get_focused(inputs);
             if(!field) continue;
             if(ev.type==SDL_TEXTINPUT) {lv_textarea_add_text(field,ev.text.text);}
@@ -215,7 +232,7 @@ int runGui(bool smoke){
             }
         }
         lv_timer_handler();
-        pollLogin();
+        pollLogin();pollStreams();
         if(active && job.wait_for(chrono::milliseconds(0))==future_status::ready){
             auto result=job.get();
             active=false;
@@ -275,7 +292,32 @@ int runGui(bool smoke){
                 if(!devices.count(selected.uuid) || devices.at(selected.uuid).model!="Lab Controller"){
                     cerr<<lv_label_get_text(note)<<endl;return 13;
                 }
+                openSensors();
                 cout<<"managed="<<devices.size()<<endl;
+                phase++;
+            }
+            if(phase==5){
+                auto& st=streams[selected.uuid];
+                if(!st.error.empty()){cerr<<st.error<<endl;return 20;}
+                if(st.count<16) {SDL_Delay(5);continue;}
+                if(st.latest.size()!=7)return 21;
+                auto h=rangeFor(st.latest[0]);
+                if(h.size()<16||h.back().state!="OK")return 22;
+                Stats testStats;
+                for(auto& point:h)testStats.add(point.value);
+                if(testStats.lo!=53 || testStats.hi!=94 || testStats.mean()!=70) return 24;
+                if(!st.latest[5].low || st.latest[5].warn!=850) return 25;
+                auto fan=st.latest[5];fan.value=500;
+                if(fan.state()!="Critical")return 26;
+                fan.value=NAN;if(fan.state()!="Unknown")return 27;
+                adjust(1);if(st.latest[0].warn!=81)return 28;
+                adjust(-1);adjust(0);
+                frozenEnd=h.front().ms;
+                if(!rangeFor(st.latest[0]).empty())return 29;
+                frozenEnd=0;
+                feedback.clear();comparing=true;renderSensors();exportSensor();
+                if(feedback.find("Saved:")!=0)return 23;
+                cout<<"sensor samples="<<st.count<<endl;
                 phase++;
             }
             lv_refr_now(disp);
@@ -288,6 +330,7 @@ int runGui(bool smoke){
             }
             cout<<"GUI nodes="<<report.nodes.size()<<endl;
             if(scope.lab){
+                lv_obj_delete(monitor);monitor=nullptr;
                 closeDetail();
                 click(listBtn);
                 if(!managedOnly || rows.size()!=1) return 15;
@@ -304,6 +347,7 @@ int runGui(bool smoke){
     cancelFlag=true;
     if(job.valid()) job.wait();
     if(pending.valid()) pending.wait();
+    streams.clear();devices.clear();
     closeInventory();
     SDL_SetEventFilter(nullptr,nullptr);
     lv_deinit();
@@ -339,11 +383,3 @@ int main(int argc,char** argv){
         return rc;
     }catch(const exception& e){cerr<<e.what()<<endl;endNetwork();return 2;}
 }
-
-
-
-
-
-
-
-

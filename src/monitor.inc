@@ -1,0 +1,261 @@
+// 同一裝置只允許一個取樣工作。GUI 執行緒負責資料庫提交及畫面更新。
+struct Stream {
+    Samples latest;
+    future<Samples> job;
+    Uint32 due=0;
+    int count=0;
+    string error;
+};
+map<string,Stream> streams;
+lv_obj_t *monitor=nullptr,*dashLive=nullptr;
+bool dirty=false,comparing=false;
+size_t focusIndex=0;
+int windowIndex=0,period=5;
+long long frozenEnd=0;
+const int minutes[]={5,60,1440};
+string exportDir,feedback;
+bool testing=false;
+long long nowMs(){
+    return chrono::duration_cast<chrono::milliseconds>(chrono::system_clock::now().time_since_epoch()).count();
+}
+string fmt(double v){
+    if(!isfinite(v)) return "--";
+    char b[48];snprintf(b,sizeof b,"%.2f",v);
+    string t=b;
+    while(t.back()=='0') t.pop_back();
+    if(t.back()=='.') t.pop_back();
+    return t;
+}
+int hue(const string& s){
+    return s=="Critical"?0xff747b:s=="Warning"?0xf7bf65:s=="OK"?teal:muted;
+}
+struct Stats {
+    double lo=INFINITY,hi=-INFINITY,sum=0;
+    int n=0;
+    void add(double v){if(isfinite(v)){lo=min(lo,v);hi=max(hi,v);sum+=v;n++;}}
+    double mean() const{return n?sum/n:NAN;}
+};
+Series rangeFor(const Sensor& s){
+    long long end=frozenEnd?frozenEnd:nowMs()+1;
+    return history(selected.uuid,s.id,end-60000LL*minutes[windowIndex],end);
+}
+string csvText(string s){
+    if(!s.empty() && string("=+-@\t\r\n").find(s[0])!=string::npos) s="'"+s;
+    string out="\"";
+    for(char c:s){if(c=='"') out+='"';out+=c;}
+    return out+"\"";
+}
+void exportSensor(){
+    try{
+        auto& s=streams.at(selected.uuid).latest.at(focusIndex);
+        auto series=rangeFor(s);
+        if(series.empty()) throw runtime_error("No samples in this time range");
+        string file=exportDir+"sensors-"+to_string(nowMs())+".csv";
+        ofstream out(filesystem::u8path(file));
+        out.exceptions(ios::failbit|ios::badbit);
+        out<<"unix_ms,uuid,sensor_id,name,value,unit,state\n";
+        for(auto& p:series) out<<p.ms<<','<<csvText(selected.uuid)<<','<<csvText(s.id)<<','
+            <<csvText(s.name)<<','<<(isfinite(p.value)?fmt(p.value):"")<<','<<csvText(s.unit)<<','<<p.state<<"\n";
+        out.close();feedback="Saved: "+file;
+    }catch(const exception& e){feedback=e.what();}
+    dirty=true;
+}
+void adjust(int action){
+    try{
+        auto& s=streams.at(selected.uuid).latest.at(focusIndex);
+        Sensor updated=s;
+        double step=s.unit=="V"?0.1:s.unit=="RPM"?50:1;
+        if(action){
+            double& target=abs(action)==1?updated.warn:updated.critical;
+            if(!isfinite(target)) target=updated.value;
+            if(!isfinite(target)) throw runtime_error("No reading");
+            target+=action>0?step:-step;
+            if(updated.low?updated.warn<=updated.critical:updated.warn>=updated.critical)
+                throw runtime_error("Warning and critical limits would overlap");
+        }
+        limitsFor(selected.uuid,updated,!action);
+        if(action) s=updated;
+        feedback=action?"Local threshold saved. Applies to the next reading.":"Device limits apply on next reading.";
+    }catch(const exception& e){feedback=e.what();}
+    dirty=true;
+}
+void renderSensors(){
+    dirty=false;
+    auto& stream=streams[selected.uuid];
+    auto& values=stream.latest;
+    lv_obj_clean(monitor);
+    button(monitor,32,26,142,LV_SYMBOL_LEFT "   Overview",[](lv_event_t*){
+        lv_obj_delete_async(monitor);monitor=nullptr;
+    });
+    label(monitor,202,30,"Sensors",ink,28);
+    label(monitor,350,39,selected.name.substr(0,18),muted);
+    bool live=devices.count(selected.uuid)&&devices.at(selected.uuid).sample && stream.error.empty();
+    label(monitor,718,40,live?"LIVE":"HISTORY",live?teal:muted);
+    button(monitor,830,26,110,to_string(period)+" s poll",[](lv_event_t*){
+        period=period==5?10:period==10?30:period==30?1:5;
+        for(auto& e:streams)e.second.due=0;
+        dirty=true;
+    });
+    button(monitor,954,26,130,string("Last ")+to_string(minutes[windowIndex])+" min",[](lv_event_t*){
+        windowIndex=(windowIndex+1)%3;frozenEnd=0;dirty=true;
+    });
+    button(monitor,1098,26,150,"Export CSV",[](lv_event_t*){exportSensor();},true);
+    if(live)button(monitor,580,26,110,"Stop",[](lv_event_t*){
+        auto& d=devices.at(selected.uuid);
+        d.sample={};
+        dirty=true;feedback="Monitoring stopped. Sign in again to resume.";
+    });
+    button(monitor,850,76,120,"Older",[](lv_event_t*){
+        long long width=60000LL*minutes[windowIndex];
+        if(!frozenEnd)frozenEnd=nowMs()+1;
+        frozenEnd=max(nowMs()-30LL*86400000+width,frozenEnd-width);
+        dirty=true;
+    });
+    button(monitor,982,76,120,"Newer",[](lv_event_t*){
+        if(frozenEnd)frozenEnd+=60000LL*minutes[windowIndex];
+        if(frozenEnd>=nowMs()-1000)frozenEnd=0;
+        dirty=true;
+    });
+    button(monitor,1114,76,134,"Latest",[](lv_event_t*){frozenEnd=0;dirty=true;});
+    label(monitor,34,86,stream.error.empty()?(live?"Redfish   /   "+selected.endpoint:"Saved readings  /  Sign in to resume polling"):stream.error,stream.error.empty()?muted:0xff747b);
+    if(values.empty()){label(monitor,36,160,live?"Waiting for the first sample...":"No saved readings",ink,20);return;}
+    focusIndex=min(focusIndex,values.size()-1);
+    size_t start=focusIndex/8*8;
+    label(monitor,36,132,"SENSOR",muted);label(monitor,257,132,"READING",muted);label(monitor,372,132,"STATUS",muted);
+    for(size_t i=start;i<min(start+8,values.size());i++){
+        auto& v=values[i];
+        auto row=box(monitor,32,164+int(i-start)*65,440,58,i==focusIndex?0x204659:panel);
+        if(i==focusIndex)box(row,0,8,4,42,teal);
+        label(row,16,19,v.name.substr(0,19));
+        label(row,219,19,fmt(v.value)+" "+v.unit);
+        label(row,340,19,v.state(),hue(v.state()));
+        lv_obj_set_clickable(row,true);
+        lv_obj_add_event_cb(row,[](lv_event_t* e){
+            focusIndex=reinterpret_cast<uintptr_t>(lv_event_get_user_data(e));dirty=true;feedback.clear();
+        },LV_EVENT_CLICKED,reinterpret_cast<void*>(i));
+    }
+    if(values.size()>8){
+        button(monitor,34,690,100,"Previous",[](lv_event_t*){focusIndex=focusIndex>=8?focusIndex-8:0;dirty=true;});
+        button(monitor,150,690,96,"Next",[](lv_event_t*){focusIndex=min(focusIndex+8,streams[selected.uuid].latest.size()-1);dirty=true;});
+    }
+    auto& s=values[focusIndex];
+    auto area=box(monitor,490,124,758,462,panel);
+    label(area,26,24,s.name.substr(0,30)+"  /  "+s.unit,ink,20);
+    auto data=rangeFor(s);
+    if(frozenEnd){
+        time_t ts=frozenEnd/1000;
+        char stamp[64];strftime(stamp,sizeof stamp,"Chart ends  %m-%d  %H:%M",localtime(&ts));
+        label(monitor,584,88,stamp,0xf7bf65);
+    }
+    Stats stats;
+    for(auto& p:data)stats.add(p.value);
+    label(area,26,70,"MIN   "+fmt(stats.lo)+"       AVG   "+fmt(stats.mean())+"       MAX   "+fmt(stats.hi)+"       SAMPLES   "+to_string(stats.n),muted);
+    const Sensor* other=nullptr;
+    for(auto& v:values) if(v.unit==s.unit && v.id!=s.id){other=&v;break;}
+    if(other) button(area,530,15,202,comparing?"Hide comparison":"Compare "+other->name.substr(0,12),[](lv_event_t*){comparing=!comparing;dirty=true;});
+    Series extra;
+    if(other&&comparing) extra=rangeFor(*other);
+    Stats scale=stats;
+    for(auto& p:extra)scale.add(p.value);
+    scale.add(s.warn);scale.add(s.critical);
+    if(!data.empty()&&scale.n){
+        auto chart=lv_chart_create(area);
+        lv_obj_set_pos(chart,82,113);lv_obj_set_size(chart,640,252);
+        lv_obj_set_style_bg_color(chart,lv_color_hex(0x0d1b2c),0);
+        lv_obj_set_style_border_width(chart,0,0);
+        lv_obj_set_style_pad_all(chart,0,0);
+        lv_obj_set_style_line_color(chart,lv_color_hex(0x314460),LV_PART_MAIN);
+        lv_obj_set_style_size(chart,0,0,LV_PART_INDICATOR);
+        lv_chart_set_type(chart,LV_CHART_TYPE_LINE);
+        int count=clamp(int(data.size()),2,320);
+        lv_chart_set_point_count(chart,count);
+        double pad=max(0.1,(scale.hi-scale.lo)*0.12);
+        double lower=scale.lo-pad,upper=scale.hi+pad;
+        lv_chart_set_axis_range(chart,LV_CHART_AXIS_PRIMARY_Y,0,10000);
+        auto scaled=[&](double v){return int(10000*(v-lower)/(upper-lower));};
+        auto line=[&](int color,const Series& points,double constant){
+            auto series=lv_chart_add_series(chart,lv_color_hex(color),LV_CHART_AXIS_PRIMARY_Y);
+            vector<double> bins(count,NAN);
+            auto span=max(1LL,data.back().ms-data.front().ms);
+            for(auto& p:points) if(p.ms>=data.front().ms&&p.ms<=data.back().ms)
+                bins[lround(double(p.ms-data.front().ms)*(count-1)/span)]=p.value;
+            if(data.size()==1) bins[1]=bins[0];
+            int prev=-1;
+            for(int i=0;i<count;i++){
+                if(isfinite(constant))bins[i]=constant;
+                if(isfinite(bins[i])){
+                    if(prev>=0 && i-prev<=3)for(int j=prev+1;j<i;j++)bins[j]=bins[prev]+(bins[i]-bins[prev])*(j-prev)/(i-prev);
+                    prev=i;
+                }
+            }
+            for(double v:bins)lv_chart_set_next_value(chart,series,isfinite(v)?scaled(v):LV_CHART_POINT_NONE);
+        };
+        if(isfinite(s.warn))line(0xf7bf65,{},s.warn);
+        if(isfinite(s.critical))line(0xff747b,{},s.critical);
+        if(!extra.empty())line(0x91acff,extra,NAN);
+        line(teal,data,NAN);
+        for(int i=0;i<5;i++)label(area,15,114+i*59,fmt(upper-(upper-lower)*i/4),muted);
+        auto clockText=[](long long ms){time_t t=ms/1000;char b[32];strftime(b,sizeof b,"%m-%d  %H:%M:%S",localtime(&t));return string(b);};
+        label(area,82,380,clockText(data.front().ms),muted);
+        label(area,590,380,clockText(data.back().ms),muted);
+        label(area,82,418,s.name.substr(0,22),teal);
+        if(!extra.empty())label(area,365,418,other->name.substr(0,22),0x91acff);
+    }else label(area,32,190,"No data in this window",muted,20);
+    auto controls=box(monitor,490,602,758,114,panel);
+    label(controls,24,17,s.low?"LOCAL LIMITS   /   LOW":"LOCAL LIMITS   /   HIGH",muted);
+    label(controls,24,64,"Warning   "+fmt(s.warn),0xf7bf65);
+    label(controls,315,64,"Critical   "+fmt(s.critical),0xff747b);
+    button(controls,175,52,45,"-",[](lv_event_t*){adjust(-1);});
+    button(controls,230,52,45,"+",[](lv_event_t*){adjust(1);});
+    button(controls,455,52,45,"-",[](lv_event_t*){adjust(-2);});
+    button(controls,510,52,45,"+",[](lv_event_t*){adjust(2);});
+    button(controls,592,52,142,"Reset limits",[](lv_event_t*){adjust(0);});
+    label(monitor,34,749,feedback.empty()?"Local time   /   30-day retention   /   Limits do not change BMC settings":feedback,muted);
+}
+void openSensors(){
+    if(monitor||pending.valid())return;
+    lv_textarea_set_text(passwordInput,"");
+    auto& st=streams[selected.uuid];
+    try{if(st.latest.empty())st.latest=lastSamples(selected.uuid);}
+    catch(const exception& e){st.error=e.what();}
+    focusIndex=0;frozenEnd=0;feedback.clear();comparing=false;
+    monitor=box(lv_screen_active(),0,0,1280,800,0x0a1525,0);
+    dirty=true;
+}
+
+void pollStreams(){
+    bool refresh=false;
+    int busy=0,online=0,warnings=0,critical=0,errors=0;
+    for(auto& entry:streams)if(entry.second.job.valid())busy++;
+    for(auto& entry:devices){
+        auto& d=entry.second;
+        auto& st=streams[entry.first];
+        if(st.job.valid()&&st.job.wait_for(chrono::milliseconds(0))==future_status::ready){
+            try{
+                auto batch=st.job.get();
+                record(entry.first,batch,nowMs());
+                st.latest=move(batch);st.count++;st.error.clear();
+            }catch(const exception& e){st.error=e.what();}
+            refresh=true;
+            st.due=SDL_GetTicks()+(testing?35:period*1000);
+            if(monitor&&selected.uuid==entry.first)dirty=true;
+            busy--;
+        }
+        if(!st.error.empty()){d.sample={};errors++;continue;}
+        if(!d.sample)continue;
+        online++;
+        for(auto& v:st.latest){
+            warnings+=v.state()=="Warning";critical+=v.state()=="Critical";
+        }
+        if(busy<4&&!st.job.valid()&&(!st.due||SDL_TICKS_PASSED(SDL_GetTicks(),st.due))&&(!testing||st.count<16)){
+            st.job=async(launch::async,d.sample);busy++;
+        }
+    }
+    string line="LIVE NODES   "+to_string(online)+"\n\nWarning      "+to_string(warnings)+"\nCritical         "+to_string(critical)+"\nStopped     "+to_string(errors);
+    if(line!=lv_label_get_text(dashLive))lv_label_set_text(dashLive,line.c_str());
+    if(refresh && !detail)draw();
+    if(monitor&&dirty){
+        try{renderSensors();}
+        catch(const exception& e){label(monitor,36,752,e.what(),0xff747b);}
+    }
+}

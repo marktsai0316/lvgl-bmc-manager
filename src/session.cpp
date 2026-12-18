@@ -93,10 +93,12 @@ struct Client {
     ~Client(){if(!location.empty()) try{logout();}catch(...){}}
 };
 }
+#include "readings.inc"
 Device authenticate(Node node,bool lab,string profile,string user,string password,bool remember){
     if(profile.empty() || user.empty()) throw runtime_error("Enter profile and username");
     if(!verifyRoot(node,lab)) throw runtime_error("Certificate, connection or device identity changed");
-    Client c{"https://"+node.endpoint,lab};
+    auto session=make_shared<Client>();
+    auto& c=*session; c.base="https://"+node.endpoint; c.lab=lab;
     if(password.empty()) password=vault(profile,user,"");
     Json auth(cJSON_CreateObject(),cJSON_Delete);
     cJSON_AddStringToObject(auth.get(),"UserName",user.c_str());
@@ -117,8 +119,10 @@ Device authenticate(Node node,bool lab,string profile,string user,string passwor
     auto m=c.get(link);
     Device d{node,profile,user,field(m.get(),"Model"),field(m.get(),"FirmwareVersion"),
              field(cJSON_GetObjectItem(m.get(),"Status"),"Health")};
-    c.logout();
+    auto chassis=field(cJSON_GetObjectItem(root.get(),"Chassis"),"@odata.id");
+    if(chassis.empty()) c.logout();
+    else d.sample=[session,chassis]{return collectSensors(*session,chassis);};
     if(remember) vault(profile,user,password);
-    storeDevice(d);
+
     return d;
 }
