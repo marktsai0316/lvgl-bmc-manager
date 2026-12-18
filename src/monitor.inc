@@ -102,7 +102,7 @@ void renderSensors(){
     button(monitor,1098,26,150,"Export CSV",[](lv_event_t*){exportSensor();},true);
     if(live)button(monitor,580,26,110,"Stop",[](lv_event_t*){
         auto& d=devices.at(selected.uuid);
-        d.sample={};d.power={};
+        d.sample={};d.power={};d.events={};
         dirty=true;feedback="Monitoring stopped. Sign in again to resume.";
     });
     button(monitor,850,76,120,"Older",[](lv_event_t*){
@@ -233,7 +233,9 @@ void pollStreams(){
         if(st.job.valid()&&st.job.wait_for(chrono::milliseconds(0))==future_status::ready){
             try{
                 auto batch=st.job.get();
-                record(entry.first,batch,nowMs());
+                auto sampleTime=nowMs();
+                record(entry.first,batch,sampleTime);
+                sensorEvents05(entry.first,st.latest,batch,sampleTime);
                 st.latest=move(batch);st.count++;st.error.clear();
             }catch(const exception& e){st.error=e.what();}
             refresh=true;
@@ -241,7 +243,7 @@ void pollStreams(){
             if(monitor&&selected.uuid==entry.first)dirty=true;
             busy--;
         }
-        if(!st.error.empty()){d.sample={};d.power={};errors++;continue;}
+        if(!st.error.empty()){d.sample={};d.power={};d.events={};errors++;continue;}
         if(!d.sample)continue;
         online++;
         for(auto& v:st.latest){

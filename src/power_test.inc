@@ -51,6 +51,7 @@ j.id=jobId();enqueue(j);stopQueue();
 if(advanceDue(now,1,now)<=now)return 54;
 initPower();
 for(auto& item:plans)if(item.second.enabled)return 49;
+#include "event_test.inc"
 navigate04(1);render04();moveGroup("QA","");if(!getGroups().begin()->second.group.empty())return 50;
 cout<<"power checks passed"<<endl;
 break;

@@ -1,3 +1,4 @@
+extern string eventStatus;
 lv_obj_t *powerPanel=nullptr;
 bool powerTestMode=false,reviewing=false;
 Schedule draft;
@@ -15,6 +16,7 @@ void openPower(){
 }
 void powerKey(SDL_Event& e){
     if(!editing)return;
+    if(section==4)offset04=0;
     if(e.type==SDL_KEYDOWN){
         if(e.key.keysym.sym==SDLK_BACKSPACE&&!editing->empty())editing->pop_back();
         if(e.key.keysym.sym==SDLK_RETURN)editing=nullptr;
@@ -30,7 +32,7 @@ void act(int x,int y,int w,string text,function<void()> fn,bool highlight=false)
     lv_obj_add_event_cb(lv_obj_get_parent(t),[](lv_event_t* e){
         editing=nullptr;powerDirty=true;
         try{(*static_cast<function<void()>*>(lv_event_get_user_data(e)))();}
-        catch(const exception& ex){powerMessage=ex.what();}
+        catch(const exception& ex){(section==4?eventStatus:powerMessage)=ex.what();}
     },LV_EVENT_CLICKED,&handlers.back());
 }
 void edit04(int x,int y,int w,string& v,string hint){
@@ -75,15 +77,17 @@ void editJob(Schedule j){
     draft=j;mode04=j.repeat+1;gap04=to_string(j.gap);when04=dateText(j.due);
     navigate04(0);
 }
+#include "event_ui.inc"
 void render04(){
     powerDirty=false;lv_obj_clean(powerPanel);handlers.clear();
     auto p=powerPanel;
     act(32,24,112,"Back",[]{lv_obj_delete_async(powerPanel);powerPanel=nullptr;});
-    label(p,170,31,scope.lab?"Power   /   Lab":"Power   /   Live",ink,20);
-    string tabs[]={"Power","Groups","Schedules","Audit"};
-    for(int i=0;i<4;i++)act(616+i*158,24,150,tabs[i],[i]{navigate04(i);},section==i);
+    label(p,170,31,section==4?(scope.lab?"Events   /   Lab":"Events   /   Live"):(scope.lab?"Power   /   Lab":"Power   /   Live"),ink,20);
+    string tabs[]={"Power","Groups","Schedules","Audit","Events"};
+    for(int i=0;i<5;i++)act(466+i*156,24,146,tabs[i],[i]{navigate04(i);},section==i);
     box(p,30,88,1216,578,panel);
-    if(reviewing){
+    if(section==4)renderEvents();
+    else if(reviewing){
         label(p,50,108,"Review   /   "+draft.action+"   /   "+modes[mode04]+"   /   "+dateText(draft.due),ink,20);
         label(p,50,151,"May interrupt service or cause data loss.   Gap "+gap04+" s   /   "+to_string(draft.targets.size())+" targets   /   Type YES to confirm.",0xffbb76);
         pages04(int(draft.targets.size()));
@@ -194,7 +198,7 @@ void render04(){
         act(998,690,110,"Newer",[]{offset04=max(0,offset04-9);});
         if(logs.size()==9)act(1120,690,120,"Older",[]{offset04+=9;});
     }
-    line04(36,757,968,powerMessage,teal);
+    line04(36,757,968,section==4?eventStatus:powerMessage,teal);
     if(!runs.empty())act(1012,747,230,"Stop pending",[]{for(auto& r:runs)r.cancel=true;});
 }
 void tickPower(){

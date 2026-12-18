@@ -1,0 +1,38 @@
+void eventTables(){
+    query("CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY,uuid TEXT,k TEXT,origin TEXT,level TEXT,message TEXT,source TEXT,created TEXT,ms INTEGER,notify INTEGER,ack INTEGER DEFAULT 0,UNIQUE(uuid,k))");
+    query("CREATE INDEX IF NOT EXISTS event_time ON events(uuid,origin,seq)");
+    query("CREATE INDEX IF NOT EXISTS event_retention ON events(ms)");
+}
+bool saveNotice(const string& uuid,const Notice& n,long long ms){
+    if(!query("SELECT seq FROM events WHERE uuid=? AND k=?",{uuid,n.key},1).empty())return false;
+    auto prev=query("SELECT level,ms,created FROM events WHERE uuid=? AND origin=? AND notify=1 ORDER BY seq DESC LIMIT 1",{uuid,n.origin},3);
+    bool notify=n.level=="Warning"||n.level=="Critical";
+    if(!prev.empty()){
+        auto& r=prev.front();
+        if(n.level=="OK")notify=r[0]=="Warning"||r[0]=="Critical";
+        if((r[0]==n.level&&ms-stoll(r[1])<300000)||(!n.created.empty()&&n.created<r[2]))notify=false;
+    }
+    // 回補舊日誌時保留歷史，但不重播過期告警。
+    if(n.source=="Log"){
+        auto recent=query("SELECT abs(CAST(strftime('%s',?) AS INTEGER)-CAST(? AS INTEGER))<=300",
+                          {n.created,to_string(ms/1000)},1);
+        if(recent.empty()||recent[0][0]!="1")notify=false;
+    }
+    query("INSERT INTO events(uuid,k,origin,level,message,source,created,ms,notify) VALUES(?,?,?,?,?,?,?,?,?)",
+          {uuid,n.key,n.origin,n.level,n.message,n.source,n.created,to_string(ms),notify?"1":"0"});
+    return notify;
+}
+LogRows eventRows(string term,string group,string level,long long since,int count,int offset){
+    return query("SELECT e.seq,e.ms,coalesce(d.endpoint,e.uuid),e.level,e.source,e.message,e.ack,e.notify,e.created,e.origin,e.uuid "
+        "FROM events e LEFT JOIN devices d ON e.uuid=d.uuid LEFT JOIN membership m ON m.uuid=e.uuid "
+        "WHERE instr(lower(e.message||' '||e.origin||' '||e.uuid||' '||coalesce(d.endpoint,'')),lower(?))>0 "
+        "AND (?='' OR m.folder=? OR instr(m.folder,?||'/')=1) AND (?='All' OR e.level=?) AND e.ms>=? ORDER BY e.seq DESC LIMIT ? OFFSET ?",
+        {term,group,group,group,level,level,to_string(since),to_string(count),to_string(offset)},11);
+}
+void acknowledge(const string& seq){
+    query("UPDATE events SET ack=1 WHERE seq=?",{seq});
+}
+void cleanEvents(long long ms){
+    query("DELETE FROM events WHERE seq IN (SELECT seq FROM events WHERE ms<? LIMIT 500)",{to_string(ms-90LL*86400000)});
+    query("DELETE FROM power_log WHERE id IN (SELECT id FROM power_log WHERE stamp<? LIMIT 500)",{to_string(ms/1000-365LL*86400)});
+}

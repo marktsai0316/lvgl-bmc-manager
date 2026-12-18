@@ -62,6 +62,7 @@ lv_obj_t* button(lv_obj_t* p,int x,int y,int width,string title,lv_event_cb_t cb
 int ssdp(const Report& r){
     return count_if(r.nodes.begin(),r.nodes.end(),[](auto& n){return n.announced;});
 }
+void sensorEvents05(const string&,const Samples&,const Samples&,long long);
 #include "detail.inc"
 #include "dispatch.inc"
 #include "power_ui.inc"
@@ -142,7 +143,9 @@ void ui(){
     label(rail,24,324,scope.lab?"10 test endpoints":"IPv4 management",muted);
     dashLive=label(rail,24,406,"",teal);
     button(rail,16,506,182,"Power & groups",[](lv_event_t*){openPower();});
-    label(rail,24,712,"Desktop  /  0.4.0",muted);
+    button(rail,16,556,182,"Events",[](lv_event_t*){openPower();navigate04(4);});
+    eventBadge=label(rail,24,612,"",teal);lv_obj_set_width(eventBadge,170);
+    label(rail,24,712,"Desktop  /  0.5.0",muted);
     label(rail,24,741,scope.lab?"Simulator":"Management",teal);
     label(root,246,32,"Device discovery",ink,28);
     label(root,246,75,"Redfish service inventory   /   Select a node for sensors and history",muted);
@@ -204,6 +207,7 @@ int runGui(bool smoke){
     lv_sdl_mouse_create();
     inputs=lv_group_create();
 
+    bindNotificationWindow(SDL_GetWindowID(window));
     SDL_StartTextInput();
     const char* custom=SDL_getenv("BMC_DATA_DIR");
     auto path=smoke || custom?nullptr:SDL_GetPrefPath("LVGL","BMCManager");
@@ -240,7 +244,7 @@ int runGui(bool smoke){
         }
         lv_timer_handler();
         if(quitting)break;
-        pollLogin();pollStreams();tickPower();
+        pollLogin();pollStreams();tickFeeds();tickPower();
         if(active && job.wait_for(chrono::milliseconds(0))==future_status::ready){
             auto result=job.get();
             active=false;
@@ -358,7 +362,7 @@ int runGui(bool smoke){
     cancelFlag=true;
     if(job.valid()) job.wait();
     if(pending.valid()) pending.wait();
-    stopQueue();streams.clear();devices.clear();
+    stopQueue();feeds.clear();if(sending.valid())sending.wait();closeNotifications();streams.clear();devices.clear();
     closeInventory();
     SDL_SetEventFilter(nullptr,nullptr);
     lv_deinit();

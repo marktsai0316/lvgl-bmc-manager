@@ -57,7 +57,7 @@ void openInventory(const string& path,bool lab){
     if(sqlite3_open(path.c_str(),&db)) throw runtime_error("Cannot open local database");
     sqlite3_busy_timeout(db,1500);
     query("CREATE TABLE IF NOT EXISTS devices(uuid TEXT PRIMARY KEY,name TEXT,endpoint TEXT,profile TEXT,user TEXT,model TEXT,firmware TEXT,health TEXT)");
-    sensorTables();powerTables();
+    sensorTables();powerTables();eventTables();
 }
 Inventory loadDevices(){
     Inventory result;
@@ -151,3 +151,4 @@ Series history(const string& uuid,const string& id,long long since,long long unt
     return out;
 }
 #include "power_store.inc"
+#include "event_store.inc"

@@ -6,6 +6,7 @@
 #include "cJSON.h"
 #include <memory>
 #include <regex>
+#include <sstream>
 #include <cstdlib>
 using namespace std;
 void storeDevice(const Device&);
@@ -50,13 +51,13 @@ struct Client {
     string base;
     bool lab;
     string token,location;
-    Reply request(string path,string method="GET",const char* payload=nullptr){
+    Reply request(string path,string method="GET",const char* payload=nullptr,bool stream=false){
         // 僅在同一個已驗證端點內使用相對資源，不跟隨重新導向。
         if(path.find("/redfish/v1/")!=0 || path.find("..")!=string::npos ||
            path.find_first_of("?#\\\r\n")!=string::npos) throw runtime_error("Invalid Redfish resource");
         string url=base+path;
         Reply r;
-        auto list=curl_slist_append(nullptr,"Content-Type: application/json");
+        auto list=curl_slist_append(nullptr,stream?"Accept: text/event-stream":"Content-Type: application/json");
         if(!list) throw bad_alloc();
         if(!token.empty()){
             auto next=curl_slist_append(list,("X-Auth-Token: "+token).c_str());
@@ -77,7 +78,8 @@ struct Client {
         if(auto ca=lab?"test.pem":getenv("BMC_CA_FILE")) set("CAINFO",ca);
         if(payload) set("POSTFIELDS",payload);
         set("CUSTOMREQUEST",method.c_str());
-        if(curl_easy_perform(c.get())) throw runtime_error("Connection or certificate failed");
+        auto rc=curl_easy_perform(c.get());
+        if(rc&&!(stream&&rc==28&&r.code==200)) throw runtime_error("Connection or certificate failed");
         if(r.code==401 || r.code==403) throw runtime_error("Authentication denied. No retry.");
         if(r.code<200 || r.code>299) throw runtime_error("Redfish HTTP "+to_string(r.code));
         return r;
@@ -98,6 +100,7 @@ struct Client {
 }
 #include "readings.inc"
 #include "power_redfish.inc"
+#include "event_reader.inc"
 Device authenticate(Node node,bool lab,string profile,string user,string password,bool remember){
     if(profile.empty() || user.empty()) throw runtime_error("Enter profile and username");
     if(!verifyRoot(node,lab)) throw runtime_error("Certificate, connection or device identity changed");
@@ -125,6 +128,7 @@ Device authenticate(Node node,bool lab,string profile,string user,string passwor
              field(cJSON_GetObjectItem(m.get(),"Status"),"Health")};
     auto chassis=field(cJSON_GetObjectItem(root.get(),"Chassis"),"@odata.id");
     auto gate=make_shared<mutex>();
+    d.events=[session,link](bool stream,bool poll){return receiveEvents(*session,link,stream,poll);};
     d.power=[session,node,gate](const string& action){lock_guard<mutex> guard(*gate);return powerRequest(*session,node,action);};
     if(!chassis.empty()) d.sample=[session,chassis,gate]{lock_guard<mutex> guard(*gate);return collectSensors(*session,chassis);};
     if(remember) vault(profile,user,password);

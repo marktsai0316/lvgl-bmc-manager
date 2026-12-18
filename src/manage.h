@@ -1,6 +1,6 @@
 #pragma once
 #include "sensors.h"
-#include "power.h"
+#include "events.h"
 #include "discovery.h"
 #include <map>
 struct Device {
@@ -8,6 +8,7 @@ struct Device {
     std::string profile,user,model,firmware,health;
     Reader sample;
     PowerCall power;
+    EventReader events;
 };
 using Inventory=std::map<std::string,Device>;
 void openInventory(const std::string& path,bool lab);
