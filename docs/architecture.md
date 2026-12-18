@@ -2,6 +2,14 @@
 
 2026-12-18 ｜ 設計草案 ｜ 對應 [開發計畫](../plan.md)
 
+## v0.4 電源控制
+
+power_ui.inc 產生有序的 UUID、端點與帳號快照。dispatch.inc 在 GUI 執行緒處理本機時間排程、以單調時鐘控制間隔。每次只派送一筆背景工作，同一工作階段的感測與控制以互斥鎖序列化。停止時等待已派送工作並取消後續項目。
+
+power_redfish.inc 重新核對 TLS、UUID、唯一資源、標準 Action 路徑、支援值與狀態。每次最多一次 POST，成功後最多讀取四次，區分驗證成功、已接受但未驗證、略過與結果不明。沒有自動重送。BMC Reset 指 Manager 的 GracefulRestart。
+
+power_store.inc 在原 SQLite 加入 membership、jobs、targets、power_log。每個排程與有序清單在同一交易寫入。先保存下次時間才排隊，避免重新啟動後重播。歷史紀錄含端點、帳號、工作編號、動作與結果，不保存密碼或 Token。稽核資料為一般本機紀錄，未提供防竄改或自動清理。
+
 ## v0.3 取樣與儲存
 
 登入後由 Device 的 Reader 保留同一個 Redfish 工作階段。readings.inc 走訪 Chassis 與 Sensors，monitor.inc 限制最多四個背景取樣工作，每台裝置只允許一個。取樣完成後由主執行緒在同一筆 SQLite transaction 寫入 samples 與 alerts，依 limits 覆寫本機門檻。查詢範圍為左閉右開，裝置與感測器路徑隔離。重啟僅載入歷史，不自動登入。
