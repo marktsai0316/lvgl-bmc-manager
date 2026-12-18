@@ -1,4 +1,4 @@
-# lvgl-bmc-manager 0.3.0
+# lvgl-bmc-manager 0.4.0
 
 Windows x64 開發測試版。提供 Redfish 探索、工作階段驗證、裝置詳情及本機清單。規劃文件中的後續版本功能尚未實作。未經程式碼簽章。
 
@@ -10,6 +10,15 @@ Windows x64 開發測試版。提供 Redfish 探索、工作階段驗證、裝�
 4. 關閉視窗會結束模擬器。若視窗未開，確認本機 UDP 19190、TCP 18441–18450 未被占用，且未同時執行測試。
 
 單開 manager.exe 預設只查詢上述本機測試端點，沒有模擬器及配對憑證時不會顯示節點。視窗設計尺寸為 1280 × 800，尚未完成自適應版面。
+
+## v0.4 群組、電源與排程
+
+1. 在 Demo.exe 內分別登入 Lab BMC 01 與 02。帳號為 operator，當次密碼顯示於詳情頁下方。回到清單，按 Power & groups。
+2. 依序按裝置旁的 +，數字代表執行順序。Groups 可輸入 Lab/Rack1 及 west,test，按 Assign selected。Select matching 會依端點排序，空白群組代表全部，父路徑包含子群組。可用單一標籤縮小範圍。Rename 改名整個子樹，Detach group 只解除群組關係。
+3. 在本機模擬器選 ForceOff、Now，設定間隔 0 至 3600 秒。按 Review targets，逐頁確認帳號、目標與順序後輸入大寫 YES，再按 Confirm and run。Audit 預期 01 顯示 Verified，02 顯示 Skipped: unsupported。Stop pending 取消尚未派送的操作，已送出的指令無法撤銷。實機操作可能中斷服務或遺失資料。
+4. Once、Daily、Weekly 使用本機時間 YYYY-MM-DD HH:MM:SS，週期從首次日期起算。點欄位後用 Ctrl+A 清空重填。排程固定當次清單，後續群組變更不影響目標。Schedules 可暫停，再編輯並重新確認，或刪除。單次執行完保留停用紀錄。
+5. 關閉程式停止排程，重開需登入並重新確認。逾時超過 30 秒不補跑。無有效工作階段、身分不符、未發現、不支援或無法確認唯一資源時略過。重啟依 LastResetTime 核對，NMI 只記錄接受。未驗證或結果不明時請先獨立檢查設備，不要直接重送。
+6. Windows 套件內的 power.png 是操作畫面。群組採路徑輸入，尚未支援拖放、群組匯入匯出及上層認證繼承。僅在本機模擬器驗證。
 
 ## v0.3 監控與歷史
 
@@ -78,4 +87,3 @@ python3 simulator/demo.py build/manager
 
 
 整合測試使用加速時間取樣，兩輪各 16 次、每次 7 個感測器，驗證 224 筆資料、告警轉換、統計、CSV、過期清理及時段邊界。另檢查錯誤密碼無重試、登入與登出計數、SQLite 欄位與內容、重新啟動後還原、不重複新增及移除。模擬鍵盤測試直接呼叫事件處理函式。尚未驗證實體鍵盤、OS 密鑰庫讀寫、Ubuntu 或實機。Windows 版使用內建 WinSQLite3。
-
