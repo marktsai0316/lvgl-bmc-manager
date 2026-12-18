@@ -1,0 +1,128 @@
+"""僅限回送介面的 Redfish 探索測試服務。"""
+import http.server, ssl, json, uuid, socket, threading, time, subprocess, shutil, os, sys
+from pathlib import Path
+
+root = Path(__file__).parent
+cfg = json.loads((Path(sys.argv[1]) if len(sys.argv)>1 else root/'nodes.json').read_text())
+host = '127.0.0.1'
+st = 'urn:dmtf-org:service:redfish-rest:1'
+if not 1 <= cfg['count'] <= 1000:
+    raise ValueError('count')
+def ident(i):
+    if i == cfg.get('duplicate'): i=1
+    return str(uuid.uuid5(uuid.NAMESPACE_DNS, f'bmc-{i}.example.invalid'))
+
+def certificate():
+    exe = Path(r'C:\Program Files\Git\ucrt64\bin\openssl.exe')
+    bundled = root.parent/'openssl.exe'
+    if bundled.exists(): exe=bundled
+    cmd = str(exe) if exe.exists() else shutil.which('openssl')
+    Path('test.cnf').write_text('[req]\ndistinguished_name=dn\n[dn]\n')
+    subprocess.run([cmd,'req','-config','test.cnf','-x509','-newkey','rsa:2048',
+                    '-nodes','-days','2','-subj','/CN=localhost','-addext',
+                    'subjectAltName=IP:127.0.0.1,DNS:localhost','-keyout','test.key',
+                    '-out','test.pem'],check=True,stderr=subprocess.PIPE,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+
+import secrets
+sessions={}
+lab_code=os.environ.get("BMC_LAB_ONETIME") or secrets.token_hex(6)
+path='/redfish/v1/SessionService/Sessions'
+def audit(event):
+    if os.getenv('BMC_SIM_AUDIT'):
+        with open('sim.audit','a') as f:
+            print(event,file=f)
+
+class Service(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        if self.path != path:
+            return self.send_error(404)
+        audit('login')
+        size=int(self.headers.get('Content-Length','0'))
+        if not 0<size<4096:
+            return self.send_error(400)
+        auth=json.loads(self.rfile.read(size))
+        if auth != {'UserName':'operator','Password':lab_code}:
+            return self.send_error(401)
+        token=secrets.token_hex(24)
+        uri=path+'/'+uuid.uuid4().hex
+        sessions[token]=(self.server.server_port,uri,time.monotonic()+120)
+        self.send_response(201)
+        self.send_header('Content-Length','0')
+        self.send_header('Location',uri)
+        self.send_header('X-Auth-Token',token)
+        self.end_headers()
+    def session(self):
+        s=sessions.get(self.headers.get('X-Auth-Token'))
+        return s if s and s[0]==self.server.server_port and time.monotonic()<s[2] else None
+    def do_DELETE(self):
+        s=self.session()
+        if not s or self.path!=s[1]:
+            return self.send_error(403)
+        del sessions[self.headers['X-Auth-Token']]
+        audit('logout')
+        self.send_response(204)
+        self.end_headers()
+    def do_GET(self):
+        if self.path.startswith('/redfish/v1/Managers'):
+            if not self.session():
+                return self.send_error(401)
+            url='/redfish/v1/Managers/BMC'
+            if self.path=='/redfish/v1/Managers':
+                data={'Members':[{'@odata.id':url}]}
+            elif self.path==url:
+                data={'Model':'Lab Controller','FirmwareVersion':'2.0.1','Status':{'Health':'OK'}}
+            else:
+                return self.send_error(404)
+            self.send_response(200)
+            self.send_header('Content-Type','application/json')
+            self.send_header('Content-Length',str(len(json.dumps(data).encode())))
+            self.end_headers()
+            self.wfile.write(json.dumps(data).encode())
+            return
+        if self.path != '/redfish/v1/':
+            return self.send_error(404)
+        i = self.server.server_port - cfg['base']
+        time.sleep(cfg.get('delay_ms',0)/1000)
+        data = {'@odata.type':'#ServiceRoot.v1_15_0.ServiceRoot','@odata.id':self.path,
+                'Id':'RootService','Name':f'Lab BMC {i:02}','UUID':ident(i),
+                'RedfishVersion':'1.17.0','Managers':{'@odata.id':'/redfish/v1/Managers'}}
+        body = json.dumps(data).encode()
+        self.send_response(200)
+        self.send_header('Content-Type','application/json')
+        self.send_header('Content-Length',str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self,*args):
+        pass
+
+if __name__ == '__main__':
+    certificate()
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain('test.pem','test.key')
+    udp = socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
+    udp.bind((host,19190))
+    servers = []
+    for i in range(1,cfg['count']+1):
+        server = http.server.ThreadingHTTPServer((host,cfg['base']+i),Service)
+        server.socket = ctx.wrap_socket(server.socket,server_side=True)
+        servers.append(server)
+        threading.Thread(target=server.serve_forever,daemon=True).start()
+    print('READY',flush=True)
+    while True:
+        try:
+            packet,addr = udp.recvfrom(4096)
+        except ConnectionResetError:
+            # Windows 上取消探索後，已關閉的 UDP 接收端可能回報 ICMP。
+            continue
+        if not packet.startswith(b'M-SEARCH ') or st.encode() not in packet:
+            continue
+        for i in range(1,len(servers)+1):
+            if i not in cfg['ssdp_off']:
+                msg = (f'HTTP/1.1 200 OK\r\nST: {st}\r\nUSN: uuid:{ident(i)}::{st}\r\n'
+                       f'LOCATION: https://{host}:{cfg["base"]+i}/redfish/v1/\r\n\r\n')
+                udp.sendto(msg.encode(),addr)
+
+
+
+
+
