@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(bmc_manager VERSION 0.5.0 LANGUAGES C CXX)
+project(bmc_manager VERSION 0.6.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 find_package(SDL2 CONFIG REQUIRED)
 set(LV_BUILD_CONF_PATH "${CMAKE_CURRENT_SOURCE_DIR}/lv_conf.h" CACHE PATH "")

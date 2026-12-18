@@ -13,6 +13,7 @@ __pycache__/
 sensors-*.csv
 events-*.csv
 events-*.json
+bios-*.json
 .env
 *.pfx
 *.p12

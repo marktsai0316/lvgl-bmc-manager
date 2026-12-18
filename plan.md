@@ -1,6 +1,6 @@
 # lvgl-bmc-manager 開發計畫
 
-2026-12-18 ｜ v0.5.0 ｜ Windows 模擬驗證
+2026-12-18 ｜ v0.6.0 ｜ Windows 模擬驗證
 
 目標是在 Windows 10/11 與 Ubuntu 上以一套桌面程式管理多台 BMC。管理工作在內網完成，不需常駐 Web Server、Docker 或雲端帳號。技術設計見 [架構文件](docs/architecture.md)。
 
@@ -14,6 +14,8 @@
 - v0.4 實作群組路徑、標籤、八項操作、逐台驗證、排程與稽核。Windows 本機混合能力模擬測試通過。群組拖放、匯入匯出、認證繼承、Ubuntu 與實機驗證待辦。
 
 - v0.5 Windows 模擬測試通過。SSE 中斷後由 Manager 日誌補收，重複告警抑制 5 分鐘，恢復另行通知。完成本機事件查詢、確認、匯出、Windows 通知及選用 HTTPS Webhook、SMTPS。實機、Ubuntu、OEM 日誌及跨頁支援待驗證。
+
+- v0.6 Windows 單台設定流程已在本機驗證。BIOS 列舉值、JSON 比對、主機名稱與靜態 IPv4、帳號啟停、差異確認、快照與稽核已實作。驗證 UUID 符合與不符兩條路徑，拒絕停用最後一位管理員。完整 BIOS、網路、帳號及批次需求仍列於下方，實機及 Ubuntu 待驗證。
 
 | 版本 | 交付範圍 | 驗收情境 |
 |---|---|---|
