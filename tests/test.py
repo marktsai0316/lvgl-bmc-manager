@@ -6,7 +6,7 @@ server = Path(__file__).resolve().parents[1]/'simulator'/'server.py'
 
 def run(*args,code=0):
     proc=sp.run([manager,*args],capture_output=True,text=True,timeout=35)
-    print(args,proc.returncode,proc.stdout[:150],proc.stderr[:350],flush=True)
+    print(args,proc.returncode,proc.stdout[:1600],proc.stderr[:350],flush=True)
     assert proc.returncode==code
     return proc.stdout
 
@@ -92,6 +92,11 @@ with tempfile.TemporaryDirectory() as d:
         if os.getenv("BMC_CAPTURE"):
             (original/"power.bmp").write_bytes(Path("power.bmp").read_bytes())
             (original/"events.bmp").write_bytes(Path("events.bmp").read_bytes())
+            for name in ("settings","review","accounts","network"):
+                (original/(name+".bmp")).write_bytes(Path(name+".bmp").read_bytes())
+        assert "127.0.0.2:18441" in run("--scan")
+        writes=[line for line in Path("sim.audit").read_text().splitlines() if line.startswith("config ")]
+        assert writes==["config /redfish/v1/"+p for p in ["Systems/Host/Bios/Settings","AccountService/Accounts/2","Managers/BMC/EthernetInterfaces/eth0","Managers/BMC/EthernetInterfaces/eth0","Managers/BMC/EthernetInterfaces/eth0"]],writes
         rows=json.loads(next(Path(".").glob("events-*.json")).read_text(encoding="utf-8"))
         with next(Path(".").glob("events-*.csv")).open(encoding="utf-8",newline="") as f:
             assert rows==list(csv.DictReader(f))
@@ -102,6 +107,12 @@ with tempfile.TemporaryDirectory() as d:
         db=sqlite3.connect("power.sqlite")
         assert db.execute("select count(*) from events where k='old'").fetchone()==(0,)
         assert db.execute("select count(*) from events where ack=1").fetchone()==(1,)
+        assert db.execute("select count(distinct job) from config_backup").fetchone()==(5,)
+        assert db.execute("select count(*) from devices where endpoint='127.0.0.2:18441'").fetchone()==(1,)
+        assert db.execute("select count(*) from power_log where action like 'Network%' and result like 'Verified%'").fetchone()==(2,)
+        assert db.execute("select count(*) from devices where endpoint='127.0.0.1:18442'").fetchone()==(1,)
+        assert db.execute("select count(*) from power_log where result like 'Unverified address%'").fetchone()==(1,)
+        assert json.loads(next(Path(".").glob("bios-[0-9]*.json")).read_text())["Pending"]=={"BootMode":"Legacy"}
         outcomes=[r[0] for r in db.execute("select result from power_log")]
         db.close()
         assert outcomes.count("Verified: reset")==4 and outcomes.count("Cancelled")==3,outcomes
