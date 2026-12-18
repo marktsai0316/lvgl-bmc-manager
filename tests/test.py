@@ -58,6 +58,17 @@ with tempfile.TemporaryDirectory() as d:
         assert Path('sim.audit').read_text().splitlines()==['login','login','logout']*2
         if os.getenv('BMC_CAPTURE'):
             (original/'dashboard.bmp').write_bytes(Path('dashboard.bmp').read_bytes())
+        assert "power checks passed" in run("--power-test")
+        if os.getenv("BMC_CAPTURE"):
+            (original/"power.bmp").write_bytes(Path("power.bmp").read_bytes())
+        posts=[line for line in Path('sim.audit').read_text().splitlines() if line.startswith("power ")]
+        assert posts==["power 18441 "+v for v in ("ForceOff False","On False","GracefulRestart False","ForceRestart False","PowerCycle False","Nmi False","GracefulRestart True","GracefulShutdown False","On False")],posts
+        db=sqlite3.connect("power.sqlite")
+        outcomes=[r[0] for r in db.execute("select result from power_log")]
+        db.close()
+        assert outcomes.count("Verified: reset")==4 and outcomes.count("Cancelled")==3,outcomes
+        assert {"Accepted: NMI unverified","Skipped: unsupported","Paused: restart","Missed: not replayed"}<=set(outcomes)
+        assert os.environ["BMC_LAB_ONETIME"].encode() not in Path("power.sqlite").read_bytes()
         Path('test.pem').rename('untrusted.pem')
         assert 'nodes=0 ssdp=0 failed=10' in run('--scan')
     finally:
