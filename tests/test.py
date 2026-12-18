@@ -10,6 +10,36 @@ def run(*args,code=0):
     assert proc.returncode==code
     return proc.stdout
 
+def test_mailbox():
+    import ssl,socket
+    ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain('test.pem','test.key')
+    with socket.socket() as listener:
+        listener.bind(('127.0.0.1',18451))
+        listener.listen(1)
+        def receive():
+            with ctx.wrap_socket(listener.accept()[0],server_side=True) as conn:
+                conn.settimeout(8)
+                conn.sendall(b'220 localhost\r\n')
+                f=conn.makefile('rb')
+                while line:=f.readline():
+                    if line.startswith(b'DATA'):
+                        conn.sendall(b'354 Start\r\n')
+                        body=b''
+                        while (part:=f.readline()) and part!=b'.\r\n': body+=part
+                        Path('test-mail').write_bytes(body)
+                    if line.startswith(b'QUIT'):
+                        conn.sendall(b'221 Bye\r\n')
+                        break
+                    conn.sendall(b'250 localhost\r\n')
+        import threading
+        t=threading.Thread(target=receive,daemon=True)
+        t.start()
+        assert "power checks passed" in run("--power-test")
+        t.join(10)
+        assert b'Fan speed below threshold' in Path('test-mail').read_bytes()
+        assert Path('sim.audit').read_text().splitlines().count("test-webhook")==1
+
 original=Path.cwd()
 with tempfile.TemporaryDirectory() as d:
     os.chdir(d)
@@ -58,12 +88,20 @@ with tempfile.TemporaryDirectory() as d:
         assert Path('sim.audit').read_text().splitlines()==['login','login','logout']*2
         if os.getenv('BMC_CAPTURE'):
             (original/'dashboard.bmp').write_bytes(Path('dashboard.bmp').read_bytes())
-        assert "power checks passed" in run("--power-test")
+        test_mailbox()
         if os.getenv("BMC_CAPTURE"):
             (original/"power.bmp").write_bytes(Path("power.bmp").read_bytes())
+            (original/"events.bmp").write_bytes(Path("events.bmp").read_bytes())
+        rows=json.loads(next(Path(".").glob("events-*.json")).read_text(encoding="utf-8"))
+        with next(Path(".").glob("events-*.csv")).open(encoding="utf-8",newline="") as f:
+            assert rows==list(csv.DictReader(f))
+        assert [(r["severity"],r["notify"],r["source"]) for r in rows]==[("OK","1","Log"),("Critical","0","Log"),("Critical","1","SSE")]
+        assert rows[2]["acknowledged"]=="1"
         posts=[line for line in Path('sim.audit').read_text().splitlines() if line.startswith("power ")]
         assert posts==["power 18441 "+v for v in ("ForceOff False","On False","GracefulRestart False","ForceRestart False","PowerCycle False","Nmi False","GracefulRestart True","GracefulShutdown False","On False")],posts
         db=sqlite3.connect("power.sqlite")
+        assert db.execute("select count(*) from events where k='old'").fetchone()==(0,)
+        assert db.execute("select count(*) from events where ack=1").fetchone()==(1,)
         outcomes=[r[0] for r in db.execute("select result from power_log")]
         db.close()
         assert outcomes.count("Verified: reset")==4 and outcomes.count("Cancelled")==3,outcomes
