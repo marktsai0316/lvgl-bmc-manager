@@ -23,7 +23,7 @@ def certificate():
                     'subjectAltName=IP:127.0.0.1,DNS:localhost','-keyout','test.key',
                     '-out','test.pem'],check=True,stderr=subprocess.PIPE,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
 
-import secrets
+import secrets,math
 sessions={}
 lab_code=os.environ.get("BMC_LAB_ONETIME") or secrets.token_hex(6)
 path='/redfish/v1/SessionService/Sessions'
@@ -45,7 +45,7 @@ class Service(http.server.BaseHTTPRequestHandler):
             return self.send_error(401)
         token=secrets.token_hex(24)
         uri=path+'/'+uuid.uuid4().hex
-        sessions[token]=(self.server.server_port,uri,time.monotonic()+120)
+        sessions[token]=(self.server.server_port,uri,time.monotonic()+3600)
         self.send_response(201)
         self.send_header('Content-Length','0')
         self.send_header('Location',uri)
@@ -53,7 +53,10 @@ class Service(http.server.BaseHTTPRequestHandler):
         self.end_headers()
     def session(self):
         s=sessions.get(self.headers.get('X-Auth-Token'))
-        return s if s and s[0]==self.server.server_port and time.monotonic()<s[2] else None
+        if s and s[0]==self.server.server_port and time.monotonic()<s[2]:
+            sessions[self.headers['X-Auth-Token']]=(s[0],s[1],time.monotonic()+3600)
+            return s
+        return None
     def do_DELETE(self):
         s=self.session()
         if not s or self.path!=s[1]:
@@ -63,6 +66,44 @@ class Service(http.server.BaseHTTPRequestHandler):
         self.send_response(204)
         self.end_headers()
     def do_GET(self):
+        if self.path.startswith('/redfish/v1/Chassis'):
+            if not self.session():
+                return self.send_error(401)
+            base='/redfish/v1/Chassis'
+            uri=base+'/Board'
+            sensors=uri+'/Sensors'
+            if self.path==base:
+                data={'Members':[{'@odata.id':uri}]}
+            elif self.path==uri:
+                data={'Sensors':{'@odata.id':sensors}}
+            elif self.path==sensors:
+                tick=getattr(self.server,'reading',0)
+                self.server.reading=tick+1
+                cpu=[53,55,59,63,68,73,81,85,94,91,83,76,66,61,58,54][tick%16]
+                w=math.sin(tick*0.45)
+                specs=[('CPU','CPU temperature','Cel',cpu,80,90),
+                       ('GPU','GPU temperature','Cel',52+11*w,78,88),
+                       ('VRM','VRM temperature','Cel',60+6*w,85,98),
+                       ('DIMM','DIMM temperature','Cel',39+5*w,65,80),
+                       ('V12','12V rail','V',12+0.12*w,11.5,11.1),
+                       ('Fan','CPU fan','RPM',round(1450+320*w),850,550),
+                       ('Power','System power','W',180+60*w,260,300)]
+                members=[]
+                for key,name,unit,value,warn,critical in specs:
+                    prefix='Lower' if key in ('Fan','V12') else 'Upper'
+                    members.append({'@odata.id':sensors+'/'+key,'Id':key,'Name':name,
+                      'ReadingUnits':unit,'Reading':round(value,2),
+                      'Thresholds':{prefix+'Caution':{'Reading':warn},prefix+'Critical':{'Reading':critical}}})
+                data={'Members':members}
+            else:
+                return self.send_error(404)
+            body=json.dumps(data).encode()
+            self.send_response(200)
+            self.send_header('Content-Type','application/json')
+            self.send_header('Content-Length',str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if self.path.startswith('/redfish/v1/Managers'):
             if not self.session():
                 return self.send_error(401)
@@ -85,7 +126,7 @@ class Service(http.server.BaseHTTPRequestHandler):
         time.sleep(cfg.get('delay_ms',0)/1000)
         data = {'@odata.type':'#ServiceRoot.v1_15_0.ServiceRoot','@odata.id':self.path,
                 'Id':'RootService','Name':f'Lab BMC {i:02}','UUID':ident(i),
-                'RedfishVersion':'1.17.0','Managers':{'@odata.id':'/redfish/v1/Managers'}}
+                'Chassis':{'@odata.id':'/redfish/v1/Chassis'},'RedfishVersion':'1.17.0','Managers':{'@odata.id':'/redfish/v1/Managers'}}
         body = json.dumps(data).encode()
         self.send_response(200)
         self.send_header('Content-Type','application/json')
