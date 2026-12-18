@@ -1,4 +1,7 @@
+#include <mutex>
 #include "manage.h"
+#include <thread>
+#include <algorithm>
 #include "transport.h"
 #include "cJSON.h"
 #include <memory>
@@ -94,6 +97,7 @@ struct Client {
 };
 }
 #include "readings.inc"
+#include "power_redfish.inc"
 Device authenticate(Node node,bool lab,string profile,string user,string password,bool remember){
     if(profile.empty() || user.empty()) throw runtime_error("Enter profile and username");
     if(!verifyRoot(node,lab)) throw runtime_error("Certificate, connection or device identity changed");
@@ -120,8 +124,9 @@ Device authenticate(Node node,bool lab,string profile,string user,string passwor
     Device d{node,profile,user,field(m.get(),"Model"),field(m.get(),"FirmwareVersion"),
              field(cJSON_GetObjectItem(m.get(),"Status"),"Health")};
     auto chassis=field(cJSON_GetObjectItem(root.get(),"Chassis"),"@odata.id");
-    if(chassis.empty()) c.logout();
-    else d.sample=[session,chassis]{return collectSensors(*session,chassis);};
+    auto gate=make_shared<mutex>();
+    d.power=[session,node,gate](const string& action){lock_guard<mutex> guard(*gate);return powerRequest(*session,node,action);};
+    if(!chassis.empty()) d.sample=[session,chassis,gate]{lock_guard<mutex> guard(*gate);return collectSensors(*session,chassis);};
     if(remember) vault(profile,user,password);
 
     return d;

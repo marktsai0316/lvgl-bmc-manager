@@ -1,3 +1,6 @@
+#include <deque>
+#include <iomanip>
+#include <sstream>
 #define SDL_MAIN_HANDLED
 #include <SDL.h>
 #include <lvgl.h>
@@ -60,6 +63,8 @@ int ssdp(const Report& r){
     return count_if(r.nodes.begin(),r.nodes.end(),[](auto& n){return n.announced;});
 }
 #include "detail.inc"
+#include "dispatch.inc"
+#include "power_ui.inc"
 void draw(){
     lv_obj_clean(tableBox);
     int n=int(report.nodes.size()),a=ssdp(report);
@@ -136,8 +141,9 @@ void ui(){
     label(rail,24,294,rangeName);
     label(rail,24,324,scope.lab?"10 test endpoints":"IPv4 management",muted);
     dashLive=label(rail,24,406,"",teal);
-    label(rail,24,712,"Desktop  /  0.3.0",muted);
-    label(rail,24,741,"Read only",teal);
+    button(rail,16,506,182,"Power & groups",[](lv_event_t*){openPower();});
+    label(rail,24,712,"Desktop  /  0.4.0",muted);
+    label(rail,24,741,scope.lab?"Simulator":"Management",teal);
     label(root,246,32,"Device discovery",ink,28);
     label(root,246,75,"Redfish service inventory   /   Select a node for sensors and history",muted);
     actionLabel=button(root,1108,36,138,"Discover",[](lv_event_t*){
@@ -205,8 +211,8 @@ int runGui(bool smoke){
     string dir=smoke?"":custom?string(custom)+"/":string(path);
     SDL_free(path);
     testing=smoke;exportDir=dir;
-    openInventory(dir+(scope.lab?"lab.sqlite":"devices.sqlite"),scope.lab);
-    devices=loadDevices(); if(smoke) cout<<"restored="<<devices.size()<<endl;
+    openInventory(dir+(powerTestMode?"power.sqlite":scope.lab?"lab.sqlite":"devices.sqlite"),scope.lab);
+    devices=loadDevices();initPower(); if(smoke) cout<<"restored="<<devices.size()<<endl;
     ui(); begin();
     int phase=0; Uint32 next=0;
     while(!quitting){
@@ -217,6 +223,7 @@ int runGui(bool smoke){
             current.swap(keystrokes);
         }
         for(auto& ev:current){
+            if(powerPanel){powerKey(ev);continue;}
             if(!detail || monitor || pending.valid()) continue;
             auto field=lv_group_get_focused(inputs);
             if(!field) continue;
@@ -232,7 +239,8 @@ int runGui(bool smoke){
             }
         }
         lv_timer_handler();
-        pollLogin();pollStreams();
+        if(quitting)break;
+        pollLogin();pollStreams();tickPower();
         if(active && job.wait_for(chrono::milliseconds(0))==future_status::ready){
             auto result=job.get();
             active=false;
@@ -244,6 +252,9 @@ int runGui(bool smoke){
             draw();finished=true;next=SDL_GetTicks()+300000;
         }
         if(smoke && finished){
+            if(powerTestMode){
+#include "power_test.inc"
+            }
             auto click=[](lv_obj_t* t){lv_obj_send_event(lv_obj_get_parent(t),LV_EVENT_CLICKED,nullptr);};
             if(phase==0){
                 click(filterLabel);
@@ -347,7 +358,7 @@ int runGui(bool smoke){
     cancelFlag=true;
     if(job.valid()) job.wait();
     if(pending.valid()) pending.wait();
-    streams.clear();devices.clear();
+    stopQueue();streams.clear();devices.clear();
     closeInventory();
     SDL_SetEventFilter(nullptr,nullptr);
     lv_deinit();
@@ -364,6 +375,7 @@ int main(int argc,char** argv){
         for(int i=1;i<argc;i++){
             string arg=argv[i];
             if(arg=="--scan") cli=true;
+            else if(arg=="--power-test"){powerTestMode=true;smoke=true;}
             else if(arg=="--smoke") smoke=true;
             else if(arg=="--cancel-test") stop=cli=true;
             else if(arg=="--scope" && i+1<argc) scope=parseScope(rangeName=argv[++i]);
