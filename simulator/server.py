@@ -20,7 +20,7 @@ def certificate():
     Path('test.cnf').write_text('[req]\ndistinguished_name=dn\n[dn]\n')
     subprocess.run([cmd,'req','-config','test.cnf','-x509','-newkey','rsa:2048',
                     '-nodes','-days','2','-subj','/CN=localhost','-addext',
-                    'subjectAltName=IP:127.0.0.1,DNS:localhost','-keyout','test.key',
+                    'subjectAltName=IP:127.0.0.1,IP:127.0.0.2,DNS:localhost','-keyout','test.key',
                     '-out','test.pem'],check=True,stderr=subprocess.PIPE,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
 
 import secrets,math,datetime
@@ -149,13 +149,71 @@ class Service(http.server.BaseHTTPRequestHandler):
         self.send_header('Content-Length',str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+    def config_resource(self):
+        state=self.server.config
+        bios=system_uri+'/Bios'
+        net=manager_uri+'/EthernetInterfaces'
+        accounts='/redfish/v1/AccountService/Accounts'
+        registry='/redfish/v1/Registries'
+        def members(items):
+            return {'Members':[{'@odata.id':self.path+'/'+key} for key in items]}
+        if self.path==bios:
+            return {'Attributes':{'BootMode':'UEFI','HyperThreading':'Enabled','SerialConsole':'Disabled'},
+                    'AttributeRegistry':'LabBios','@Redfish.Settings':{'SettingsObject':{'@odata.id':bios+'/Settings'}}}
+        if self.path==bios+'/Settings': return {'Attributes':state['pending']}
+        if self.path==registry: return members(['LabBios'])
+        if self.path==registry+'/LabBios':
+            return {'Id':'LabBios','Location':[{'Language':'en','Uri':registry+'/LabBios/en'}]}
+        if self.path==registry+'/LabBios/en':
+            return {'RegistryEntries':{'Attributes':[{'AttributeName':key,'Type':'Enumeration','ReadOnly':False,
+                'Value':[{'ValueName':v} for v in vals]} for key,vals in
+                [('BootMode',['UEFI','Legacy']),('HyperThreading',['Enabled','Disabled']),('SerialConsole',['Enabled','Disabled'])]]}}
+        if self.path==net: return members(['eth0'])
+        if self.path==net+'/eth0':
+            return {'HostName':state['hostname'],'MACAddress':'02:00:00:00:01:%02x'%(self.server.server_port%256),
+                    'DHCPv4':{'DHCPEnabled':False},'IPv4StaticAddresses':[{'Address':state['ip'],'SubnetMask':'255.0.0.0','Gateway':'0.0.0.0'}]}
+        if self.path==accounts: return members(state['accounts'])
+        if self.path.startswith(accounts+'/'): return state['accounts'].get(self.path.split('/')[-1])
+    def do_PATCH(self):
+        if not self.session(): return self.send_error(401)
+        state=self.server.config
+        size=int(self.headers.get('Content-Length','0'))
+        if not 0<size<1024: return self.send_error(400)
+        payload=json.loads(self.rfile.read(size))
+        with state['lock']:
+            if self.headers.get('If-Match')!='"%d"'%state['rev']: return self.send_error(412)
+            if self.path==system_uri+'/Bios/Settings':
+                key,value=next(iter(payload['Attributes'].items()))
+                if value not in {'BootMode':['UEFI','Legacy'],'HyperThreading':['Enabled','Disabled'],'SerialConsole':['Enabled','Disabled']}.get(key,[]):return self.send_error(400)
+                state['pending'][key]=value
+            elif self.path==manager_uri+'/EthernetInterfaces/eth0':
+                if 'HostName' in payload: state['hostname']=payload['HostName']
+                else:
+                    addr=payload['IPv4StaticAddresses'][0]['Address']
+                    if addr not in (host,'127.0.0.2'):return self.send_error(400)
+                    state['ip']=addr
+            elif self.path.startswith('/redfish/v1/AccountService/Accounts/'):
+                record=self.config_resource()
+                if not record or record['UserName']=='operator' or set(payload)!={'Enabled'} or type(payload['Enabled']) is not bool:return self.send_error(403)
+                record.update(payload)
+            else:return self.send_error(404)
+            state['rev']+=1
+            audit('config '+self.path)
+        self.send_response(204)
+        self.end_headers()
     def do_GET(self):
+        if self.path=='/redfish/v1/' and self.server.server_address[0]!=self.server.config['ip']:
+            return self.send_error(404)
+        resource=self.config_resource()
+        if resource is not None:
+            if not self.session():return self.send_error(401)
+            return self.respond(dict(resource,**{'@odata.etag':'"%d"'%self.server.config['rev']}))
         if self.path.startswith(('/redfish/v1/EventService','/redfish/v1/Managers/BMC/LogServices')):
             return self.event_feed()
         if self.path in ('/redfish/v1/Systems',system_uri):
             if not self.session(): return self.send_error(401)
             if self.path==system_uri:
-                return self.respond({'PowerState':self.server.power,'LastResetTime':self.server.host_reset,
+                return self.respond({'BiosVersion':'Lab 1.6','Bios':{'@odata.id':system_uri+'/Bios'},'PowerState':self.server.power,'LastResetTime':self.server.host_reset,
                     'Actions':{'#ComputerSystem.Reset':{'target':reset_uri,
                     'ResetType@Redfish.AllowableValues':capabilities(self.server)}}})
             return self.respond({'Members':[{'@odata.id':system_uri}]})
@@ -216,6 +274,8 @@ class Service(http.server.BaseHTTPRequestHandler):
         if self.path != '/redfish/v1/':
             return self.send_error(404)
         i = self.server.server_port - cfg['base']
+        if os.getenv('BMC_SIM_AUDIT') and i==2 and self.server.server_address[0]=='127.0.0.2':
+            i=99  # Deliberate identity mismatch on the test-only second endpoint.
         time.sleep(cfg.get('delay_ms',0)/1000)
         data = {'@odata.type':'#ServiceRoot.v1_15_0.ServiceRoot','@odata.id':self.path,
                 'Id':'RootService','EventService':{'@odata.id':'/redfish/v1/EventService'},'Name':f'Lab BMC {i:02}','UUID':ident(i),
@@ -241,6 +301,16 @@ if __name__ == '__main__':
         server.socket = ctx.wrap_socket(server.socket,server_side=True)
         server.power='On'
         server.bmc_reset=server.host_reset='2026-01-01T00:00:00Z'
+        server.config={'pending':{},'ip':host,'hostname':'lab-%02d'%i,'rev':1,'lock':threading.Lock(),'accounts':{
+            '1':{'UserName':'operator','Enabled':True,'Locked':False,'RoleId':'Administrator'},
+            '2':{'UserName':'standby','Enabled':True,'Locked':False,'RoleId':'Administrator'},
+            '3':{'UserName':'viewer','Enabled':False,'Locked':False,'RoleId':'ReadOnly'}}}
+        alias=http.server.ThreadingHTTPServer(('127.0.0.2',cfg['base']+i),Service)
+        alias.socket=ctx.wrap_socket(alias.socket,server_side=True)
+        alias.config=server.config
+        alias.power=server.power
+        alias.bmc_reset=alias.host_reset=server.host_reset
+        threading.Thread(target=alias.serve_forever,daemon=True).start()
         servers.append(server)
         threading.Thread(target=server.serve_forever,daemon=True).start()
     print('READY',flush=True)
