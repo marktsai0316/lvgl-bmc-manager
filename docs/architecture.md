@@ -1,0 +1,78 @@
+# lvgl-bmc-manager 軟體架構
+
+2026-12-18 ｜ 設計草案 ｜ 對應 [開發計畫](../plan.md)
+
+## v0.2 實作狀態
+
+目前 main.cpp 與 detail.inc 管理畫面，discovery.cpp 執行探索與 UUID 複核，session.cpp 負責單次工作階段，storage.cpp 將資料寫入 SQLite，並包裝 Windows Credential Manager / Linux Secret Service。WinSQLite3 與 libcurl 採用本機函式庫，JSON 解析沿用 cJSON，模擬器使用 Python 標準庫。以下多模組架構為後續目標。
+
+登入按鈕只對本次探索到的相同 UUID 和端點生效。依序 POST SessionService/Sessions，持 Token 讀取根資源、Managers 集合及第一筆成員，以 DELETE 結束工作階段。資源連結僅支援同端點的相對路徑。背景工作回傳資料，LVGL 主執行緒更新畫面。單一登入作業執行中不允許離開詳情。應用程式尚無 RBAC 與遠端設定寫入功能。
+
+## 部署與依賴
+
+單一 C++17 桌面程式直接連線 BMC。Windows 10/11 使用 MSYS2 UCRT64 GCC，Ubuntu 使用 GCC，兩者共用 CMake + Ninja。以套件管理或 Git Submodule 固定相依版本。正式程式不依賴 Python。各平台須先驗證 LVGL 9.x 與 SDL2 後端的版本配對、輸入、縮放及中文顯示。
+
+| 層次 | 目錄 | 責任 |
+|---|---|---|
+| 呈現 | src/gui/{screens,widgets,themes,fonts} | LVGL、SDL2、分頁、可重用清單及趨勢圖 |
+| 協調 | src/app、src/scheduler | 命令派送、排程、取消、進度與資源互斥 |
+| 裝置 | src/discovery、src/device、src/redfish | SSDP、身分比對、群組、能力清單、HTTPS 工作階段 |
+| 功能 | src/{sensor,power,firmware,bios,network,account,kvm} | 各功能的讀寫、驗證與結果判定 |
+| 事件 | src/event、src/notification | 訂閱、輪詢、去重、告警與通知 |
+| 基礎服務 | src/database、src/security、src/platform/{windows,linux} | SQLite3、權限、密鑰庫、系統匣及外部瀏覽器 |
+
+入口為 src/main.cpp。根目錄含 CMakeLists.txt、README.md、LICENSE、plan.md。docs/ 規劃 architecture.md、build.md、user-guide.md、security.md。其他目錄為 cmake/、resources/{icons,languages,images}、third_party/、simulator/、tests/{unit,integration,performance}、scripts/、packaging/{windows,linux}、sbom/。這是預定結構，尚未建立程式骨架。
+
+## 執行緒與資料流
+
+1. SDL2 主迴圈處理輸入及繪圖，僅主執行緒呼叫 LVGL。清單採分頁或可見列重用。畫面發出命令後立即返回。
+2. Controller 驗證操作人、群組範圍及目標能力，建立工作識別碼。探索與週期監控各自排程，透過有容量限制的佇列交付 std::thread 工作池。
+3. libcurl + OpenSSL 處理 HTTPS，nlohmann/json 解析回應。背景工作只回傳資料快照、進度與錯誤。主執行緒依裝置與請求版本丟棄過期結果，合併連續感測器更新。
+4. SQLite 由單一寫入執行緒批次提交。操作及稽核優先於歷史取樣。spdlog 診斷輸出遮蔽密碼、Token、Cookie 與含密鑰的網址。
+5. 完全退出時停止派送、保存未完成工作並關閉工作階段。已交由 BMC 執行的工作可能繼續，重啟時先查明狀態。
+
+## 探索與納管
+
+使用者選擇網卡及授權範圍。在本地鏈路使用 SSDP；跨 VLAN 與未公告節點使用允許範圍內可路由的 Redfish HTTPS 查詢。檢查公告位址及重新導向是否仍在範圍內。無路由、防火牆阻擋或缺少管理服務時列出未驗證原因，不宣稱已找齊。
+
+以 Redfish 服務根連結找到 Managers、Systems、Chassis 等資源，不假設固定裝置編號。區分管理服務、控制器與受管主機。優先比對有效 UUID，搭配序號及已信任身分。IP 僅為連線位置，識別碼缺失或衝突時要求人工核對。能力依實際資源與允許動作建立。
+
+分開記錄納管狀態、連線可達性、TLS、認證、PowerState、Health 及最後成功時間。憑證失敗或拒絕登入不等於離線。BMC 在線時主機仍可關機。
+
+## 建議預設值
+
+| 項目 | 預設與處理 |
+|---|---|
+| 連線 / 請求 | 5 秒 / 15 秒，最多 16 個並行連線，代理關閉 |
+| 重試 | 暫時性讀取失敗最多重試 3 次，退避等待。拒絕認證、憑證錯誤及結果未知的寫入不自動重送 |
+| 探索 / 健康檢查 | 300 秒 / 30 秒，連續 3 輪無法連線判定離線 |
+| 感測器 | 5 秒，錯開節點排程，同一輪未結束不重疊。缺值不補零 |
+| 事件 | 優先訂閱，需可達的回呼端點。無法接收時每 30 秒輪詢。相同告警抑制 5 分鐘，恢復另行通知 |
+| 保存期限 | 感測器 30 天、事件 90 天、稽核 365 天，分批清理 |
+| 登入 | 閒置 15 分鐘鎖定，連續失敗 5 次暫時鎖定 |
+
+## 身分與權限
+
+首次建立應用程式管理員。本機登入使用 Argon2id 雜湊，OS 登入將系統身分對應至應用程式角色。兩者均與 BMC 帳號分開。支援自訂角色及群組範圍。
+
+| 角色 | 預設權限 |
+|---|---|
+| Viewer | 總覽、感測器、事件查詢 |
+| Operator | Viewer 加探索、裝置管理、電源及 KVM |
+| Administrator | 全部操作，含韌體、BIOS、網路、帳號、認證、設定及稽核 |
+
+命令執行時再次檢查權限，敏感操作重新驗證。Windows Credential Manager 或 Ubuntu Secret Service 經 libsecret 保存 BMC 密碼。SQLite 僅保留密鑰參照。找不到或無法解鎖密鑰庫時暫停需認證的工作。TLS 預設驗證憑證，優先使用 Redfish Session，Token 僅存記憶體。外部 KVM 不在網址夾帶密碼或 Token。
+
+## 工作一致性與復原
+
+- 批次操作確認時列出實際目標與差異。建議排程固定已確認的裝置清單，群組擴增不自動加入，執行前重新驗權。錯過的電源工作預設不補跑。高風險操作與批次操作須二次確認。
+- 每台裝置使用互斥控制，更新韌體時禁止衝突的重啟、斷電與設定寫入。先核對型號、供電、版本、雜湊與簽章。雜湊不能證明來源。未確認信任來源時停止自動部署。
+- 保存遠端工作識別碼，區分已接受、執行中、待重連、成功、失敗、結果未知。逐台驗證版本、設定或目標電源狀態。網路或韌體更新失敗時停止新派送，已開始者持續追蹤。
+- 修改網路後驗證原裝置身分才更新 IP。共用密碼若僅部分變更成功，為成功節點建立獨立參照，保留其他節點原設定。
+- SQLite 邏輯資料含裝置與端點、群組與標籤、角色與範圍、認證參照、取樣、事件、稽核、排程、逐台工作及韌體中繼資料。以裝置與時間索引歷史資料。還原後重新綁定密鑰，未驗證前暫停寫入排程。
+
+## 驗證環境
+
+simulator/ 使用 Python、FastAPI、JSON 設定及獨立 SSDP 回應模組，支援原生或 Docker。以不同識別碼和端點模擬登入、動態感測器、電源、韌體進度、事件及 BIOS。注入逾時、斷線、錯誤憑證、重複 UUID 與部分失敗。單元測試驗證資料解析與權限，整合測試驗證操作結果，效能測試量測佇列與儲存壓力。
+
+待實測項目包括平台系統匣可用性、不同廠商 KVM 入口、韌體信任來源與大量節點保存成本。模擬結果不能取代實機相容性驗證。
