@@ -2,6 +2,12 @@
 
 2026-12-18 ｜ 設計草案 ｜ 對應 [開發計畫](../plan.md)
 
+## v0.3 取樣與儲存
+
+登入後由 Device 的 Reader 保留同一個 Redfish 工作階段。readings.inc 走訪 Chassis 與 Sensors，monitor.inc 限制最多四個背景取樣工作，每台裝置只允許一個。取樣完成後由主執行緒在同一筆 SQLite transaction 寫入 samples 與 alerts，依 limits 覆寫本機門檻。查詢範圍為左閉右開，裝置與感測器路徑隔離。重啟僅載入歷史，不自動登入。
+
+Stop、重新登入、裝置移除、取樣錯誤或退出均會釋放工作階段。進行中的取樣完成後才釋放，登出採盡力而為。SQLite 查詢及 CSV 匯出仍在 UI 執行緒，大量資料可能造成操作延遲。後續可移至專用工作佇列。
+
 ## v0.2 實作狀態
 
 目前 main.cpp 與 detail.inc 管理畫面，discovery.cpp 執行探索與 UUID 複核，session.cpp 負責單次工作階段，storage.cpp 將資料寫入 SQLite，並包裝 Windows Credential Manager / Linux Secret Service。WinSQLite3 與 libcurl 採用本機函式庫，JSON 解析沿用 cJSON，模擬器使用 Python 標準庫。以下多模組架構為後續目標。
