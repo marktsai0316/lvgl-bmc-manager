@@ -1,6 +1,6 @@
 """隔離測試所用的暫存金鑰與憑證。"""
 from pathlib import Path
-import secrets, sqlite3, json, os, subprocess as sp, sys, tempfile
+import csv, secrets, sqlite3, json, os, subprocess as sp, sys, tempfile
 manager = Path(sys.argv[1]).resolve()
 server = Path(__file__).resolve().parents[1]/'simulator'/'server.py'
 
@@ -27,14 +27,32 @@ with tempfile.TemporaryDirectory() as d:
         assert 'GUI nodes=10' in first and 'restored=0' in first and 'managed=1' in first
         assert Path('sim.audit').read_text().splitlines()==['login','login','logout']
         db=sqlite3.connect('lab.sqlite')
+        cpu=[53,55,59,63,68,73,81,85,94,91,83,76,66,61,58,54]
+        assert db.execute('select count(*),count(distinct id) from samples').fetchone()==(112,7)
+        assert db.execute("select min(value),avg(value),max(value) from samples where name='CPU temperature'").fetchone()==(min(cpu),sum(cpu)/16,max(cpu))
+        alerts=db.execute("select previous,current from alerts where id like '%/CPU' order by ms").fetchall()
+        assert alerts==[('OK','Warning'),('Warning','Critical'),('Critical','Warning'),('Warning','OK')]
+        exported=next(Path('.').glob('sensors-*.csv'))
+        with exported.open(encoding='utf8') as f:
+            rows=list(csv.DictReader(f))
+        assert [float(r['value']) for r in rows]==cpu
+        assert [(int(r['unix_ms']),r['state']) for r in rows]==db.execute("select ms,state from samples where id like '%/CPU' order by ms").fetchall()
+        assert db.execute("select count(*) from limits").fetchone()==(0,)
+        # 插入過期的測試讀值，確認下次開啟時會清理
+        db.execute("insert into samples(uuid,id,ms) values('expired','old',1)")
+        db.commit()
         assert db.execute('select profile,user,model,firmware,health from devices').fetchall()==[('Lab','operator','Lab Controller','2.0.1','OK')]
         assert [r[1] for r in db.execute('pragma table_info(devices)')]==['uuid','name','endpoint','profile','user','model','firmware','health']
         db.close()
         assert os.environ['BMC_LAB_ONETIME'].encode() not in Path('lab.sqlite').read_bytes()
+        if os.getenv('BMC_CAPTURE'):
+            (original/'first.bmp').write_bytes(Path('dashboard.bmp').read_bytes())
         os.environ['BMC_TEST_REMOVE']='1'
         again=run('--smoke')
         assert 'restored=1' in again and 'managed=1' in again
         db=sqlite3.connect('lab.sqlite')
+        assert db.execute('select count(*) from samples').fetchone()==(224,)
+        assert db.execute('select count(*) from alerts').fetchone()==(8,)
         assert db.execute('select count(*) from devices').fetchone()==(0,)
         db.close()
         assert Path('sim.audit').read_text().splitlines()==['login','login','logout']*2
@@ -59,6 +77,3 @@ with tempfile.TemporaryDirectory() as d:
         os.chdir(original)
         p.terminate()
         p.wait(timeout=5)
-
-
-
