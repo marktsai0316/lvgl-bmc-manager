@@ -1,0 +1,114 @@
+// 與主視窗共用 LVGL 元件。背景登入只傳回資料，不直接操作畫面。
+Inventory devices;
+vector<Node> rows;
+Node selected;
+bool managedOnly=false,remember=false,confirmRemove=false;
+lv_obj_t *detail=nullptr,*profileInput,*userInput,*passwordInput,*note,*saveBtn,*submitBtn,*summary,*listBtn;
+lv_group_t* inputs;
+future<Device> pending;
+void draw();
+void closeDetail(){
+    if(pending.valid()) return;
+    lv_textarea_set_text(passwordInput,"");
+    lv_obj_delete_async(detail);detail=nullptr;
+    draw();
+}
+lv_obj_t* input(int x,int y,const char* title,string value,bool hidden=false){
+    label(detail,x,y,title,muted);
+    auto f=lv_textarea_create(detail);
+    lv_textarea_set_one_line(f,true);
+    lv_textarea_set_max_length(f,hidden?128:48);
+    lv_obj_set_pos(f,x,y+26);lv_obj_set_size(f,390,48);
+    lv_obj_set_style_bg_color(f,lv_color_hex(0x0a1525),0);
+    lv_obj_set_style_text_color(f,lv_color_hex(ink),0);
+    lv_obj_set_style_border_color(f,lv_color_hex(0x385875),0);
+    lv_obj_set_style_border_color(f,lv_color_hex(teal),LV_STATE_FOCUSED);
+    lv_textarea_set_password_mode(f,hidden);
+    if(!hidden) lv_textarea_set_accepted_chars(f,"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-.@ ");
+    lv_textarea_set_text(f,value.c_str());
+    lv_group_add_obj(inputs,f);
+    lv_obj_add_event_cb(f,[](lv_event_t* e){
+        lv_group_focus_obj(static_cast<lv_obj_t*>(lv_event_get_target(e)));
+    },LV_EVENT_CLICKED,nullptr);
+    return f;
+}
+void showSummary(){
+    string text="Unassigned\n\nSign in to read the controller details.";
+    if(devices.count(selected.uuid)){
+        auto& d=devices.at(selected.uuid);
+        text="Managed   /   Last successful read\n\nModel             "+d.model.substr(0,20)+
+             "\n\nFirmware       "+d.firmware.substr(0,20)+"\n\nHealth            "+d.health.substr(0,18);
+    }
+    lv_label_set_text(summary,text.c_str());
+}
+void submit(){
+    if(pending.valid()) return;
+    if(none_of(report.nodes.begin(),report.nodes.end(),[](const Node& n){
+        return n.uuid==selected.uuid && n.endpoint==selected.endpoint;
+    })){
+        lv_label_set_text(note,"This endpoint is outside the current discovery results. Rediscover before signing in.");
+        return;
+    }
+    string pass=lv_textarea_get_text(passwordInput);
+    lv_textarea_set_text(passwordInput,"");
+    lv_label_set_text(note,"Verifying identity and opening a Redfish session...");
+    pending=async(launch::async,authenticate,selected,scope.lab,string(lv_textarea_get_text(profileInput)),
+                  string(lv_textarea_get_text(userInput)),move(pass),remember);
+}
+void pollLogin(){
+    if(!pending.valid() || pending.wait_for(chrono::seconds(0))!=future_status::ready) return;
+    try{
+        auto d=pending.get();
+        devices[d.node.uuid]=d;
+        showSummary();
+        lv_label_set_text(note,"Managed. Session closed. Inventory saved locally.");
+    }catch(const exception& e){lv_label_set_text(note,e.what());}
+}
+void openDetail(Node n){
+    if(detail) return;
+    selected=n;remember=false;confirmRemove=false;
+    detail=box(lv_screen_active(),0,0,1280,800,0x0a1525,0);
+    button(detail,60,40,162,LV_SYMBOL_LEFT "   Device list",[](lv_event_t*){closeDetail();});
+    label(detail,60,120,n.name.substr(0,32),ink,28);
+    label(detail,60,172,n.endpoint+"     /     "+n.uuid,muted);
+    box(detail,60,230,540,445,panel);
+    box(detail,625,230,595,445,panel);
+    label(detail,96,264,"Controller overview",teal,20);
+    summary=label(detail,96,325,"",ink,20);
+    lv_obj_set_width(summary,468);
+    showSummary();
+    if(devices.count(n.uuid)) button(detail,96,595,215,"Remove from list",[](lv_event_t*){
+        if(pending.valid()) return;
+        if(!confirmRemove){confirmRemove=true;lv_label_set_text(note,"Click Remove again to forget this local record. Shared credentials are kept.");return;}
+        try{forgetDevice(selected.uuid);devices.erase(selected.uuid);closeDetail();}
+        catch(const exception& e){lv_label_set_text(note,e.what());}
+    });
+    label(detail,666,264,"Credential profile",teal,20);
+    Device d=devices.count(n.uuid)?devices.at(n.uuid):Device{};
+    if(!devices.empty()) button(detail,1000,249,175,"Next profile",[](lv_event_t*){
+        if(pending.valid()) return;
+        vector<pair<string,string>> profiles;
+        for(auto& item:devices) profiles.emplace_back(item.second.profile,item.second.user);
+        sort(profiles.begin(),profiles.end());
+        profiles.erase(unique(profiles.begin(),profiles.end()),profiles.end());
+        pair<string,string> key{lv_textarea_get_text(profileInput),lv_textarea_get_text(userInput)};
+        auto it=upper_bound(profiles.begin(),profiles.end(),key);
+        if(it==profiles.end()) it=profiles.begin();
+        lv_textarea_set_text(profileInput,it->first.c_str());
+        lv_textarea_set_text(userInput,it->second.c_str());
+        lv_textarea_set_text(passwordInput,"");
+        remember=false;
+        lv_label_set_text(saveBtn,"Save password: Off");
+    });
+    profileInput=input(666,310,"Profile name",d.profile.empty()?(scope.lab?"Lab":""):d.profile);
+    userInput=input(666,394,"Username",d.user.empty() && scope.lab?"operator":d.user);
+    passwordInput=input(666,478,"Password   /   Leave blank to use saved credentials","",true);
+    saveBtn=button(detail,666,585,212,"Save password: Off",[](lv_event_t*){
+        remember=!remember;
+        lv_label_set_text(saveBtn,remember?"Save / replace: On":"Save password: Off");
+    });
+    submitBtn=button(detail,900,585,195,"Sign in & manage",[](lv_event_t*){submit();},true);
+    note=label(detail,60,708,scope.lab?"Simulation only   /   operator   /   "+labCode():"Use a trusted BMC only. Saving replaces the same profile and account.",teal);
+    lv_group_focus_obj(scope.lab?passwordInput:profileInput);
+}
+

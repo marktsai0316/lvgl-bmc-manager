@@ -1,0 +1,14 @@
+#pragma once
+#include "discovery.h"
+#include <map>
+struct Device {
+    Node node;
+    std::string profile,user,model,firmware,health;
+};
+using Inventory=std::map<std::string,Device>;
+void openInventory(const std::string& path,bool lab);
+Inventory loadDevices();
+void forgetDevice(const std::string& uuid);
+void closeInventory();
+Device authenticate(Node node,bool lab,std::string profile,std::string user,std::string password,bool remember);
+bool verifyRoot(const Node&,bool);
