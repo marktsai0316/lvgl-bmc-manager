@@ -116,3 +116,9 @@ simulator/ 使用 Python、FastAPI、JSON 設定及獨立 SSDP 回應模組，�
 ## v0.7.1 本機認證
 
 詳情頁查詢目前命名空間、Profile 與帳號的儲存狀態。新增或取代密碼前顯示已知共用裝置，確認後由背景登入程序呼叫 withPassword。留空只讀，明確輸入且要求儲存時，驗證成功才寫入。Forget password 僅刪除這筆系統認證。移除裝置不連帶清除共用密碼。Windows 認證測試由獨立程序按需執行，避免一般回歸測試寫入使用者認證庫。
+
+## v0.8 Remote
+
+每次僅處理 Power 選定的一台裝置。UI 驗證探索結果、端點、帳號及 Session，背景工作共用裝置鎖，重新檢查 TLS、UUID、管理員狀態和 Lab 能力。僅本機 01、02 提供模擬介面。VirtualMedia 動作與 Boot PATCH 使用共用版本號及 If-Match，回讀媒體和開機設定後才回報成功。失敗不重試。主執行緒負責更新 LVGL、寫入 Audit 及呼叫 SDL_OpenURL。
+
+外部展示頁由模擬器在 127.0.0.1 動態 HTTP 埠提供，只顯示模擬畫面與本頁輸入，不接收 Token 或控制命令。管理 API 維持 HTTPS。映像為固定的 media.invalid 範例，沒有網路取檔功能。此實驗室介面不可直接套用至實機。
