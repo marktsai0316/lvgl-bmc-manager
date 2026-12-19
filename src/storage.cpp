@@ -60,8 +60,33 @@ void openInventory(const string& path,bool lab){
     if(sqlite3_open(path.c_str(),&db)) throw runtime_error("Cannot open local database");
     sqlite3_busy_timeout(db,1500);
     query("CREATE TABLE IF NOT EXISTS devices(uuid TEXT PRIMARY KEY,name TEXT,endpoint TEXT,profile TEXT,user TEXT,model TEXT,firmware TEXT,health TEXT)");
+    query("CREATE TABLE IF NOT EXISTS rack_slots(uuid TEXT PRIMARY KEY NOT NULL,rack INTEGER NOT NULL CHECK(rack BETWEEN 1 AND 99),"
+          "base INTEGER NOT NULL CHECK(base BETWEEN 1 AND 42),height INTEGER NOT NULL CHECK(height BETWEEN 1 AND 43-base))");
     sensorTables();powerTables();eventTables();
     query("CREATE TABLE IF NOT EXISTS config_backup(job INTEGER,uuid TEXT,endpoint TEXT,account TEXT,area INTEGER,path TEXT,name TEXT,current TEXT,pending TEXT,info TEXT)");
+}
+bool canEditRack(){return access09::user.can('g')&&access09::user.can('v');}
+RackLayout rackLayout(){
+    RackLayout result;
+    if(!access09::user.can('v'))return result;
+    auto scope=access09::user.scope;
+    for(auto& r:query("SELECT s.uuid,s.rack,s.base,s.height FROM rack_slots s JOIN devices d ON d.uuid=s.uuid "
+                     "LEFT JOIN membership m ON m.uuid=s.uuid WHERE ?='*' OR m.folder=? OR instr(m.folder,?||'/')=1",
+                     {scope,scope,scope},4))
+        result.emplace(r[0],RackSlot{stoi(r[1]),stoi(r[2]),stoi(r[3])});
+    return result;
+}
+void placeRack(const string& id,RackSlot s){
+    access09::require('g');
+    // One statement keeps the previous position intact on a collision, including concurrent writes.
+    query("INSERT OR REPLACE INTO rack_slots(uuid,rack,base,height) VALUES("
+          "(SELECT uuid FROM devices WHERE uuid=?1 AND NOT EXISTS(SELECT 1 FROM rack_slots "
+          "WHERE uuid<>?1 AND rack=CAST(?2 AS INTEGER) AND base<(?3+?4) AND CAST(?3 AS INTEGER)<base+height)),?2,?3,?4)",
+          {id,to_string(s.rack),to_string(s.base),to_string(s.height)});
+}
+void unplaceRack(const string& id){
+    access09::require('g');
+    query("DELETE FROM rack_slots WHERE uuid=?",{id});
 }
 Inventory loadDevices(){
     Inventory result;
@@ -71,6 +96,7 @@ Inventory loadDevices(){
 }
 void closeInventory(){sqlite3_close(db);db=nullptr;}
 void forgetDevice(const string& uuid){
+    query("DELETE FROM rack_slots WHERE uuid=?",{uuid});
     query("DELETE FROM online_slots WHERE uuid=?",{uuid});
     query("DELETE FROM membership WHERE uuid=?",{uuid});
     query("DELETE FROM devices WHERE uuid=?",{uuid});
@@ -224,12 +250,12 @@ void backup06(const Target& t,int area,const Config06& snapshot,long long job){
 // \u53ea\u63a5\u53d7\u76ee\u524d\u7ba1\u7406\u7a0b\u5f0f\u7684\u8cc7\u6599\u8868\uff0c\u4e0d\u57f7\u884c\u5099\u4efd\u4e2d\u7684 SQL\u3002
 namespace {
 const vector<string> tables09={"devices","membership","samples","limits","alerts","events",
-    "jobs","targets","power_log","config_backup","online_slots"};
+    "jobs","targets","power_log","config_backup","online_slots","rack_slots"};
 void inspect09(const string& schema){
     auto result=query(("PRAGMA "+schema+".integrity_check").c_str(),{},1);
     if(result.size()!=1||result[0][0]!="ok")throw runtime_error("Database integrity check failed");
     auto rows=query(("SELECT name FROM "+schema+".sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").c_str(),{},1);
-    if(rows.size()!=tables09.size()&&!(schema=="saved"&&rows.size()+1==tables09.size()))throw runtime_error("Unexpected inventory schema");
+    if(rows.size()!=tables09.size()&&!(schema=="saved"&&rows.size()+2>=tables09.size()))throw runtime_error("Unexpected inventory schema");
     for(auto& row:rows)if(find(tables09.begin(),tables09.end(),row[0])==tables09.end())throw runtime_error("Unknown table");
     if(!query(("SELECT name FROM "+schema+".sqlite_master WHERE type IN ('trigger','view')").c_str(),{},1).empty())
         throw runtime_error("Unexpected database objects");
@@ -255,12 +281,17 @@ void restore09(const string& path){
         for(auto& table:tables09){
             if(!query(("SELECT 1 FROM main."+table+" LIMIT 1").c_str(),{},1).empty())
                 throw runtime_error("Restore requires an empty inventory");
-            if(table=="online_slots"&&query("SELECT name FROM saved.sqlite_master WHERE type='table' AND name='online_slots'",{},1).empty())continue;
+            if((table=="online_slots"||table=="rack_slots")&&
+               query("SELECT name FROM saved.sqlite_master WHERE type='table' AND name=?",{table},1).empty())continue;
             auto expected=query("SELECT sql FROM main.sqlite_master WHERE type='table' AND name=?",{table},1);
             if(expected.empty()||query("SELECT sql FROM saved.sqlite_master WHERE type='table' AND name=?",{table},1)!=expected)
                 throw runtime_error("Incompatible backup schema");
             query(("INSERT INTO main."+table+" SELECT * FROM saved."+table).c_str());
         }
+        if(!query("SELECT 1 FROM rack_slots a LEFT JOIN devices d ON d.uuid=a.uuid WHERE d.uuid IS NULL OR "
+                    "EXISTS(SELECT 1 FROM rack_slots b WHERE a.uuid<>b.uuid AND a.rack=b.rack "
+                    "AND a.base<b.base+b.height AND b.base<a.base+a.height) LIMIT 1",{},1).empty())
+            throw runtime_error("Invalid rack layout");
         query("UPDATE jobs SET enabled=0");
         query("UPDATE devices SET profile='',user=''");
         inspect09("main");

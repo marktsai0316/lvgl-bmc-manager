@@ -5,6 +5,7 @@
 #include "config.h"
 #include "discovery.h"
 #include <map>
+#include "rack.h"
 enum class SavedState { Missing, Saved, Unavailable };
 SavedState savedState(const std::string&,const std::string&);
 void forgetPassword(const std::string&,const std::string&);

@@ -2,6 +2,13 @@
 
 2026-12-18 ｜ 設計草案 ｜ 對應 [開發計畫](../plan.md)
 
+## v0.12 機櫃檢視
+
+- `src/dashboard.inc` 透過 `snapshot11()` 取得已授權的裝置摘要。`src/rack.inc` 以 UUID 對應位置，沿用健康與離線狀態、詳情入口及監控更新流程。機櫃本身不建立網路連線。
+- `src/rack.h` 定義 RackSlot。SQLite 的 rack_slots 以 UUID 為主鍵，rack 為 1–99，base 為最低 U，height 為連續高度。最高位置為 base + height − 1，最多 U42。
+- `src/storage.cpp` 查詢時套用群組及子群組範圍。寫入時重新驗證全域 g 權限，以單一 SQL 敘述檢查裝置存在、排除自身並拒絕重疊。解除納管會一併移除位置。
+- 啟動時為既有資料庫建立新表。還原時接受缺少 rack_slots 的舊備份，拒絕孤立或重疊的位置，失敗時回滾交易。
+
 ## v0.7 模擬韌體更新
 
 模擬器啟動時以獨立臨時 RSA 2048 金鑰簽署 BMC 和 BIOS 測試清單。清單依序含元件、型號、三段版本、說明與映像 SHA-256，每行以 LF 結尾。金鑰在建立測試庫後刪除。首選套件時讀入測試公鑰，僅在受控的 Demo 暫存目錄中使用，不提供廠商信任保證。
@@ -57,7 +64,7 @@ Stop、重新登入、裝置移除、取樣錯誤或退出均會釋放工作階�
 | 事件 | src/event、src/notification | 訂閱、輪詢、去重、告警與通知 |
 | 基礎服務 | src/database、src/security、src/platform/{windows,linux} | SQLite3、權限、密鑰庫、系統匣及外部瀏覽器 |
 
-入口為 src/main.cpp。根目錄含 CMakeLists.txt、README.md、LICENSE、plan.md。docs/ 規劃 architecture.md、build.md、user-guide.md、security.md。其他目錄為 cmake/、resources/{icons,languages,images}、third_party/、simulator/、tests/{unit,integration,performance}、scripts/、packaging/{windows,linux}、sbom/。這是預定結構，尚未建立程式骨架。
+入口為 src/main.cpp。根目錄含 CMakeLists.txt、README1.md、LICENSE、plan.md。docs/ 規劃 architecture.md、build.md、user-guide.md、security.md。其他目錄為 cmake/、resources/{icons,languages,images}、third_party/、simulator/、tests/{unit,integration,performance}、scripts/、packaging/{windows,linux}、sbom/。這是預定結構，尚未建立程式骨架。
 
 ## 執行緒與資料流
 

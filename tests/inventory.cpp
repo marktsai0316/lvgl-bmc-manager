@@ -61,16 +61,28 @@ int dashboardCheck(){
     observe112("B",now,true);observe112("C",now,true);
     auto all=trend112(now);
     verify09(all[0]==-1&&all[94]==0&&all[95]==-1&&all[96]==3);
+    verify09(canEditRack());
+    placeRack("A",{1,1,2});placeRack("B",{1,3,1});placeRack("C",{2,1,42});
+    auto rejected=[](string id,RackSlot slot){
+        try{placeRack(id,slot);}catch(const runtime_error&){return true;}
+        return false;
+    };
+    verify09(rejected("B",{1,2,1})&&rejected("A",{1,1,3})&&rejected("A",{1,42,2}));
+    verify09(rejected("A",{0,1,1})&&rejected("X",{3,1,1})&&rackLayout().at("B").base==3);
+    unplaceRack("B");verify09(!rackLayout().count("B"));
+    placeRack("B",{1,42,1});placeRack("A",{1,20,4});
     auto backup=(dir/"snap.sqlite").u8string();
     snapshot09(backup);closeInventory();openInventory(":memory:",true);
     restore09(backup);verify09(trend112(now)==all);filesystem::remove(dir/"snap.sqlite");
+    verify09(rackLayout().size()==3&&rackLayout().at("A").top()==23);
     forgetDevice("C");verify09(trend112(now)[96]==2);
     access09::user=access09::Grant{"os:local","Viewer","Lab/A","v","-"};
     verify09(trend112(now)[96]==1);
+    verify09(!canEditRack()&&rackLayout().size()==1&&rackLayout().count("A")&&rejected("A",{1,7,1}));
     auto rows=recentAlerts111();
     verify09(rows.size()==3&&rows[0][2]=="OK"&&rows[1][2]=="Critical"&&rows[2][2]=="Warning");
     for(auto& r:rows)verify09(r[0]=="A");
-    access09::user.rights.clear();verify09(recentAlerts111().empty()&&trend112(now)[96]==-1);
+    access09::user.rights.clear();verify09(rackLayout().empty());verify09(recentAlerts111().empty()&&trend112(now)[96]==-1);
     closeInventory();
     filesystem::remove(access09::policy);filesystem::remove(dir/"access09");filesystem::remove(dir);
     auto parse=[](const char* data){return unique_ptr<cJSON,decltype(&cJSON_Delete)>(cJSON_Parse(data),cJSON_Delete);};

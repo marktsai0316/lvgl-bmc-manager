@@ -221,5 +221,18 @@
   "Now": "现在",
   "All health states": "所有健康状态",
   "All groups": "所有分组",
-  "IP / Hostname / UUID": "IP / 主机名 / UUID"
+  "IP / Hostname / UUID": "IP / 主机名 / UUID",
+  "Rack View": "机柜视图",
+  "Rack": "机柜",
+  "Visible units": "可见设备占用",
+  "Lowest unit": "底部位置 (U)",
+  "Height (U)": "设备高度 (U)",
+  "Unassigned": "尚未分配",
+  "Position saved": "已保存位置",
+  "Outside rack": "设备超出 42U 范围",
+  "Position occupied": "位置已被占用",
+  "Rack update failed": "无法更新机柜位置",
+  "Save position": "保存位置",
+  "Remove position": "移除位置",
+  "Rack hint": "点击空位设置底部位置，点击设备查看详情。移除位置会保留设备。"
 }

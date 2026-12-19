@@ -15,10 +15,11 @@ bool canScan11(){return true;}
 bool lab11(){return true;}
 bool canBatch11(){return true;}
 bool saved11(string){return false;}
-string scopeName11(){return "Operator / Lab";}
+string scopeName11(){return "Administrator / *";}
 string time11(long long t){return t==3?"2026-12-19 10:00:00":t==2?"2026-12-19 09:58:12":"2026-12-19 09:56:41";}
 int inspected=0,staged=0;
-void detail11(Node,bool){inspected++;}
+string inspectedId;
+void detail11(Node n,bool){inspected++;inspectedId=n.uuid;}
 void navigate11(int){}
 void discovery11(){}
 void batch11(const vector<string>& ids){staged=int(ids.size());}
@@ -35,6 +36,13 @@ Trend112 online112(){
         bins[i]=i==96?10:clamp(8+i/25+int(round(1.2*sin(i*.19)))+(i%8==0?1:0),0,12);
     return bins;
 }
+#include "rack.h"
+RackLayout demoRack;
+bool editRackFixture=true;
+bool canEditRack(){return editRackFixture;}
+RackLayout rackLayout(){return demoRack;}
+void placeRack(const string& id,RackSlot s){demoRack[id]=s;}
+void unplaceRack(const string& id){demoRack.erase(id);}
 #include "dashboard.inc"
 vector<dash11::Summary> dash11::snapshot11(){
     vector<Summary> out;
@@ -118,4 +126,21 @@ void testDashboard11(){
     page=1;render();expect(lv_obj_get_child_count(tableBox)==2);
     click(lv_obj_get_parent(reset112));render();expect(!page&&query112.column==-1&&rows.size()==12);
     click(nav[0]);expect(rows.size()==12);
+    demoRack={{"1",{1,41,2}},{"2",{1,36,3}},{"3",{1,30,2}},{"4",{1,25,1}},{"5",{1,19,4}},
+              {"6",{1,13,2}},{"7",{1,9,1}},{"8",{1,3,3}},{"13",{1,1,1}}};
+    click(nav[11]);expect(view==Rack&&rack12::ids.size()==12);
+    auto unit=[](int u){return lv_obj_get_child(rack12::grid,42-u);};
+    expect(lv_obj_get_child_count(unit(1))==2);
+    auto health=[](){return string(lv_label_get_text(lv_obj_get_child(lv_obj_get_child(rack12::grid,0),3)));};
+    expect(health()==tr("Critical"));
+    recovered111=true;render();expect(health()==tr("Normal"));
+    recovered111=false;render();click(unit(41));expect(inspectedId=="1");
+    select(rack12::device,8);click(unit(42-2));select(rack12::height,1);
+    click(rack12::save);expect(!demoRack.count("9"));
+    click(unit(15));click(rack12::save);render();expect(demoRack.at("9").top()==16);
+    click(rack12::remove);render();expect(!demoRack.count("9")&&rows.size()==12);
+    editRackFixture=false;render();expect(lv_obj_has_state(rack12::save,LV_STATE_DISABLED));
+    click(rack12::save);expect(!demoRack.count("9"));
+    editRackFixture=true;empty111=true;render();expect(rack12::ids.empty());
+    empty111=false;render();select(rack12::device,0);
 }

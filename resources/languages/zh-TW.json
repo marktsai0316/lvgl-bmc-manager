@@ -221,5 +221,18 @@
   "Now": "現在",
   "All health states": "所有健康狀態",
   "All groups": "所有群組",
-  "IP / Hostname / UUID": "IP / 主機名稱 / UUID"
+  "IP / Hostname / UUID": "IP / 主機名稱 / UUID",
+  "Rack View": "機櫃檢視",
+  "Rack": "機櫃",
+  "Visible units": "可見設備占用",
+  "Lowest unit": "底部位置 (U)",
+  "Height (U)": "設備高度 (U)",
+  "Unassigned": "尚未配置",
+  "Position saved": "已儲存位置",
+  "Outside rack": "設備超出 42U 範圍",
+  "Position occupied": "位置已被占用",
+  "Rack update failed": "無法更新機櫃位置",
+  "Save position": "儲存位置",
+  "Remove position": "移除位置",
+  "Rack hint": "點選空位設定底部位置，點選設備開啟詳情。移除位置會保留設備。"
 }

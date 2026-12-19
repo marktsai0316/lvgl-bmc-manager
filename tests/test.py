@@ -115,6 +115,12 @@ with tempfile.TemporaryDirectory() as d:
         assert json.loads(next(Path(".").glob("bios-[0-9]*.json")).read_text())["Pending"]=={"BootMode":"Legacy"}
         outcomes=[r[0] for r in db.execute("select result from power_log")]
         db.close()
+        # Verify attribution independently from the operation result.
+        records=[value.rpartition(" / ") for value in outcomes]
+        actors={actor for _,_,actor in records}
+        expected_actor=Path("access09/users.txt").read_text().split()[0]
+        assert actors=={expected_actor} and expected_actor.startswith("os:") and all(sep for _,sep,_ in records)
+        outcomes=[result for result,_,_ in records]
         assert outcomes.count("Verified: reset")==4 and outcomes.count("Cancelled")==3,outcomes
         assert {"Accepted: NMI unverified","Skipped: unsupported","Paused: restart","Missed: not replayed"}<=set(outcomes)
         assert os.environ["BMC_LAB_ONETIME"].encode() not in Path("power.sqlite").read_bytes()

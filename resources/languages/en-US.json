@@ -221,5 +221,18 @@
   "Now": "Now",
   "All health states": "All health states",
   "All groups": "All groups",
-  "IP / Hostname / UUID": "IP / Hostname / UUID"
+  "IP / Hostname / UUID": "IP / Hostname / UUID",
+  "Rack View": "Rack View",
+  "Rack": "Rack",
+  "Visible units": "Visible units",
+  "Lowest unit": "Lowest unit",
+  "Height (U)": "Height (U)",
+  "Unassigned": "Unassigned",
+  "Position saved": "Position saved",
+  "Outside rack": "Outside rack",
+  "Position occupied": "Position occupied",
+  "Rack update failed": "Rack update failed",
+  "Save position": "Save position",
+  "Remove position": "Remove position",
+  "Rack hint": "Select an empty unit to set the base. Select a device for details. Removing its position keeps it managed."
 }

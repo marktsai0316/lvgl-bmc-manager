@@ -221,5 +221,18 @@
   "Now": "現在",
   "All health states": "全ての状態",
   "All groups": "全グループ",
-  "IP / Hostname / UUID": "IP / ホスト名 / UUID"
+  "IP / Hostname / UUID": "IP / ホスト名 / UUID",
+  "Rack View": "ラック表示",
+  "Rack": "ラック",
+  "Visible units": "表示中の使用量",
+  "Lowest unit": "最下段 (U)",
+  "Height (U)": "機器の高さ (U)",
+  "Unassigned": "未割り当て",
+  "Position saved": "位置を保存しました",
+  "Outside rack": "42U を超えています",
+  "Position occupied": "使用中の位置です",
+  "Rack update failed": "位置を更新できません",
+  "Save position": "位置を保存",
+  "Remove position": "割り当て解除",
+  "Rack hint": "空き位置で最下段を指定。機器を押すと詳細を表示します。"
 }

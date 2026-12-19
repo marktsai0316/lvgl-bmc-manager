@@ -221,5 +221,18 @@
   "Now": "현재",
   "All health states": "모든 상태",
   "All groups": "모든 그룹",
-  "IP / Hostname / UUID": "IP / 호스트 이름 / UUID"
+  "IP / Hostname / UUID": "IP / 호스트 이름 / UUID",
+  "Rack View": "랙 보기",
+  "Rack": "랙",
+  "Visible units": "표시된 장치 사용량",
+  "Lowest unit": "시작 위치 (U)",
+  "Height (U)": "장치 높이 (U)",
+  "Unassigned": "미배정",
+  "Position saved": "위치 저장 완료",
+  "Outside rack": "42U 범위를 초과합니다",
+  "Position occupied": "이미 사용 중인 위치입니다",
+  "Rack update failed": "랙 위치 변경 실패",
+  "Save position": "위치 저장",
+  "Remove position": "위치 해제",
+  "Rack hint": "빈 칸에서 시작 위치를 지정하고 장치를 누르면 상세 정보를 봅니다."
 }
