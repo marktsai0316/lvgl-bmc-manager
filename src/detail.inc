@@ -3,8 +3,8 @@ Inventory devices;
 extern map<string,string> lastPower;
 vector<Node> rows;
 Node selected;
-bool managedOnly=false,remember=false,confirmRemove=false;
-lv_obj_t *detail=nullptr,*profileInput,*userInput,*passwordInput,*note,*saveBtn,*submitBtn,*summary,*listBtn;
+bool managedOnly=false,confirmRemove=false;
+lv_obj_t *detail=nullptr,*profileInput,*userInput,*passwordInput,*note,*saveSwitch,*submitBtn,*summary,*listBtn;
 lv_group_t* inputs;
 future<Device> pending;
 void draw();
@@ -29,10 +29,7 @@ lv_obj_t* input(int x,int y,const char* title,string value,bool hidden=false){
     lv_textarea_set_password_mode(f,hidden);
     if(!hidden) lv_textarea_set_accepted_chars(f,"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-.@ ");
     lv_textarea_set_text(f,value.c_str());
-    lv_group_add_obj(inputs,f);
-    lv_obj_add_event_cb(f,[](lv_event_t* e){
-        lv_group_focus_obj(static_cast<lv_obj_t*>(lv_event_get_target(e)));
-    },LV_EVENT_CLICKED,nullptr);
+    bindLoginField(inputs,f);
     return f;
 }
 void showSummary(){
@@ -54,8 +51,7 @@ void refreshSaved(){
         s==SavedState::Missing?"Password saved: No":"Password saved: Unavailable").c_str());
 }
 void resetSave(){
-    remember=false;
-    lv_label_set_text(saveBtn,tr("Save password: Off").c_str());
+    resetPasswordSwitch(saveSwitch);
 }
 void submit(bool save=false){
     if(pending.valid()) return;
@@ -121,7 +117,7 @@ void reviewPassword(bool remove){
     },true);
 }
 void signIn(){
-    if(remember && *lv_textarea_get_text(passwordInput)) reviewPassword(false);
+    if(saveSwitch && lv_obj_has_state(saveSwitch,LV_STATE_CHECKED) && *lv_textarea_get_text(passwordInput)) reviewPassword(false);
     else submit();
 }
 void pollLogin(){
@@ -134,13 +130,14 @@ void pollLogin(){
         lastPower[d.node.uuid]=d.hostPower;
         devices[d.node.uuid]=d;
         showSummary();
-        lv_label_set_text(note,"Managed. Open Sensors for readings and history. Use Stop to end polling.");
+        lv_label_set_text(note,"Managed. Open Sensors for readings and history. Turn Live off to end polling.");
+        if(resumeSensors)openSensors();
     }catch(const exception& e){lv_label_set_text(note,e.what());}
     refreshSaved();
 }
 void openDetail(Node n){
     if(detail) return;
-    selected=n;remember=false;confirmRemove=false;
+    selected=n;resumeSensors=false;saveSwitch=nullptr;confirmRemove=false;
     detail=box(lv_screen_active(),0,0,lv_pct(100),lv_pct(100),0x0a1525,0);
     button(detail,60,40,162,LV_SYMBOL_LEFT "   Device list",[](lv_event_t*){closeDetail();});
     button(detail,1010,40,210,"Sensors & history",[](lv_event_t*){openSensors();},true);
@@ -185,16 +182,12 @@ void openDetail(Node n){
         lv_textarea_set_text(profileInput,it->first.c_str());
         lv_textarea_set_text(userInput,it->second.c_str());
         lv_textarea_set_text(passwordInput,"");
-        remember=false;
-        lv_label_set_text(saveBtn,tr("Save password: Off").c_str());
+        resetSave();
     });
     profileInput=input(666,310,"Profile name",d.profile.empty()?(scope.lab?"Lab":""):d.profile);
     userInput=input(666,394,"Username",d.user.empty() && scope.lab?"operator":d.user);
     passwordInput=input(666,478,"Password   /   Leave blank to use saved credentials","",true);
-    saveBtn=button(detail,666,565,212,"Save password: Off",[](lv_event_t*){
-        remember=!remember;
-        lv_label_set_text(saveBtn,tr(remember?"Save / replace: On":"Save password: Off").c_str());
-    });
+    saveSwitch=passwordSwitch(detail,666,565,access09::user.can('s'));
     submitBtn=button(detail,900,565,195,"Sign in & manage",[](lv_event_t*){signIn();},true);
     savedLabel=label(detail,666,611,"",muted);
     button(detail,666,632,212,"Update password",[](lv_event_t*){reviewPassword(false);});
@@ -205,5 +198,5 @@ void openDetail(Node n){
         },LV_EVENT_VALUE_CHANGED,nullptr);
     refreshSaved();
     note=label(detail,60,708,scope.lab?"Simulation only   /   operator   /   "+labCode():"Use a trusted BMC only. Saving replaces the same profile and account.",teal);
-    lv_group_focus_obj(scope.lab?passwordInput:profileInput);
+    focusLoginField(scope.lab||(!d.profile.empty()&&!d.user.empty())?passwordInput:profileInput);
 }

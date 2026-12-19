@@ -101,16 +101,13 @@ void tickSettings113(SDL_Window* window){
     if(minimized113.exchange(false)&&saved[Tray])minimize113();
     if(wantExit.exchange(false)){
         if(!saved[Confirm]){quitting=true;return;}
-        auto question=tr("Exit BMC Manager?"),yes=tr("Exit"),no=tr("Cancel");
-        SDL_MessageBoxButtonData actions[]={{SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT,0,no.c_str()},{0,1,yes.c_str()}};
-        SDL_MessageBoxData dialog{SDL_MESSAGEBOX_WARNING,window,"BMC Manager",question.c_str(),2,actions,nullptr};
-        int result=0;
-        if(SDL_ShowMessageBox(&dialog,&result)==0&&result==1){quitting=true;return;}
+        exitDialog::open();
         activity113=SDL_GetTicks();
     }
+    if(exitDialog::poll()==exitDialog::Exit){quitting=true;return;}
     auto limit=prefs::minutes[saved[Idle]];
     if(limit&&SDL_GetTicks()-activity113.load()>=Uint32(limit)*60000){quitting=true;return;}
-    if(!overlay)return;
+    if(exitDialog::shade||!overlay)return;
     if(settings::dirty)render();
     auto op=request;request=None;
     try{

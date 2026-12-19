@@ -94,7 +94,7 @@ access_admin 不帶參數只顯示系統身分。全域 OS 管理員可新增 lo
 ## v0.7.1 本機密碼管理（Windows 驗收未完成）
 
 - Password saved 顯示 Yes、No 或 Unavailable。切換 Profile 或帳號會清空密碼欄並關閉 Save password。
-- 第一次或之後登入都可勾選 Save password。密碼留空只讀取已存值。Update password 需輸入新密碼，確認共用清單後登入，驗證成功才儲存。此動作不修改 BMC 密碼。
+- 第一次或之後登入都可開啟 Save password 開關。密碼留空只讀取已存值。Update password 需輸入新密碼，確認共用清單後登入，驗證成功才儲存。此動作不修改 BMC 密碼。
 - Forget password 會列出本機已知共用裝置。Cancel 保留原值，Confirm forget 只刪除該筆本機密碼，不移除裝置或撤銷現有 Session。
 - Demo 重啟會更換密碼。測試跨程序登入時請保持模擬器執行，只重開 manager.exe。
 - 在具備 Windows 認證管理員存取權的測試使用者工作階段，設定下方建置 PATH 後執行 `python tests/test_vault.py build/vault_check.exe`。此獨立測試使用隨機 Profile，檢查跨程序讀寫、覆寫、隔離、刪除與測試 SQLite。它不啟動 BMC，完整驗收項目見 plan.md。
@@ -157,7 +157,7 @@ Windows x64 開發測試版。提供 Redfish 探索、工作階段驗證、裝�
 3. 點選感測器更換曲線，Compare 疊加另一個同單位感測器。輪詢間隔按鈕依序切換 5、10、30、1 秒，適用於所有使用中的裝置，重啟後回到 5 秒。最多四台並行輪詢。返回清單仍會監控，左側顯示使用中裝置、告警感測器及停止取樣數。
 4. 時段按鈕切換 5 分鐘、1 小時或 24 小時。Older、Newer 前後翻頁，Latest 回到當前。點 Export CSV 將所選感測器該時段的資料寫入資料庫所在目錄。CSV 時間為 Unix 毫秒，數值顯示至小數點後兩位，圖表用本地時間。圖形最多 320 個時間格，長時段可能略去短暫尖峰，統計採完整有效讀值。
 5. 以 + / - 調整本機 Warning、Critical，Reset limits 在下一輪恢復硬體公告門檻。設定依裝置 UUID 及感測器路徑保存，不會修改硬體。優先採用上限，只有下限時採用下限，同一感測器尚不能同時設定上下兩組。沒有讀值顯示 Unknown。
-6. Stop 停止該裝置後續輪詢並釋放工作階段。連線失敗會停止取樣，需手動重新登入。重新啟動仍可從 Managed 讀取歷史。取樣期間定期清除超過 30 天的讀值及狀態變化，移除裝置不立即刪除歷史。
+6. 關閉 Live 開關會停止該裝置後續輪詢並釋放工作階段。重新開啟 Live 會回到登入畫面，驗證成功後自動回到 Sensors。連線失敗會停止取樣，需手動重新登入。重新啟動仍可從 Managed 讀取歷史。取樣期間定期清除超過 30 天的讀值及狀態變化，移除裝置不立即刪除歷史。
 
 此版支援 Chassis 指向的 Sensors 集合，包括內嵌讀值與個別成員連結。目前未支援集合分頁、舊式 Thermal / Power 資源或 OEM 專用格式。告警顯示於軟體內並記錄到 SQLite，外部通知設定見 v0.5。
 

@@ -66,6 +66,59 @@ int main(int argc,char** argv){
             {lv_point_t sz;lv_text_get_size(&sz,tr(key).c_str(),font(14),0,0,1000,LV_TEXT_FLAG_NONE);check(sz.x<=180);}
         cout<<id<<" "<<words.size()<<" missing="<<missing<<endl;
         check(!missing&&save());
+        auto group=lv_group_create();
+        auto user=lv_textarea_create(lv_screen_active());
+        auto pass=lv_textarea_create(lv_screen_active());
+        lv_textarea_set_one_line(pass,true);lv_textarea_set_password_mode(pass,true);
+        lv_textarea_set_max_length(pass,128);
+        bindLoginField(group,user);bindLoginField(group,pass);
+        lv_obj_send_event(pass,LV_EVENT_PRESSED,nullptr);
+        check(lv_group_get_focused(group)==pass);
+        SDL_Event typed{};typed.type=SDL_TEXTINPUT;SDL_strlcpy(typed.text.text,"Ab9!",sizeof typed.text.text);
+        loginKey(lv_group_get_focused(group),typed);
+        check(string(lv_textarea_get_text(pass))=="Ab9!"&&!*lv_textarea_get_text(user));
+        SDL_Event k{};k.type=SDL_KEYDOWN;k.key.keysym.sym=SDLK_BACKSPACE;
+        loginKey(pass,k);
+        exitDialog::open();k.key.keysym.sym=SDLK_ESCAPE;exitDialog::key(k);
+        check(exitDialog::poll()==exitDialog::Cancel&&lv_group_get_focused(group)==pass);
+        k.key.keysym.sym=SDLK_v;k.key.keysym.mod=KMOD_CTRL;
+        loginKey(pass,k,[](){return SDL_strdup("X#\r\nignored");});
+        check(string(lv_textarea_get_text(pass))=="Ab9X#");
+        k.key.keysym.sym=SDLK_TAB;k.key.keysym.mod=KMOD_SHIFT;loginKey(pass,k);
+        check(lv_group_get_focused(group)==user);
+        k.key.keysym.mod=0;loginKey(user,k);check(lv_group_get_focused(group)==pass);
+        k.key.keysym.sym=SDLK_KP_ENTER;check(loginKey(pass,k));
+        lv_obj_delete(pass);lv_obj_delete(user);lv_group_delete(group);
+        auto row=lv_obj_create(lv_screen_active());
+        auto sw=passwordSwitch(row,0,0,true);
+        auto checkCaption=[&](bool enabled){
+            lv_obj_update_layout(row);
+            auto caption=lv_obj_get_child(row,0);
+            check(lv_obj_get_width(caption)<156);
+            check(lv_obj_has_state(sw,LV_STATE_CHECKED)==enabled);
+            check(tr(enabled?"Save password":"Don't save password")==lv_label_get_text(caption));
+        };
+        checkCaption(false);
+        for(bool enabled:{true,false,true}){
+            if(enabled)lv_obj_add_state(sw,LV_STATE_CHECKED);
+            else lv_obj_remove_state(sw,LV_STATE_CHECKED);
+            lv_obj_send_event(sw,LV_EVENT_VALUE_CHANGED,nullptr);
+            checkCaption(enabled);
+        }
+        resetPasswordSwitch(sw);checkCaption(false);
+        check(lv_obj_has_state(passwordSwitch(row,0,48,false),LV_STATE_DISABLED));
+        auto checkLive=[&](const char* state){
+            lv_obj_update_layout(row);
+            auto caption=lv_obj_get_child(row,-2);
+            check(tr(state)==lv_label_get_text(caption)&&lv_obj_get_width(caption)<102);
+        };
+        auto live=liveSwitch(row,true,true,[](lv_event_t*){});
+        checkLive("Live");
+        check(lv_obj_has_state(live,LV_STATE_CHECKED));
+        auto history=liveSwitch(row,false,false,[](lv_event_t*){});
+        checkLive("Stopped");
+        check(!lv_obj_has_state(history,LV_STATE_CHECKED)&&lv_obj_has_state(history,LV_STATE_DISABLED));
+        lv_obj_delete(row);
         openAbout10(false);lv_refr_now(display);
         if(argc==2&&string(argv[1])=="--preview"&&id=="zh-TW"){
             auto image=SDL_CreateRGBSurfaceWithFormatFrom(&screen[80][160],960,640,32,1440*4,SDL_PIXELFORMAT_RGB888);
@@ -118,6 +171,22 @@ int main(int argc,char** argv){
                 check(image&&SDL_SaveBMP(image,"dashboard-zh-TW.bmp")==0);
                 SDL_FreeSurface(image);
             }
+            exitDialog::open();auto shade=exitDialog::shade;
+            exitDialog::open();check(shade==exitDialog::shade&&lv_obj_is_clickable(shade));
+            lv_refr_now(display);bounds(bounds,shade);
+            if(argc==2&&string(argv[1])=="--preview"&&id=="zh-TW"&&width==1440){
+                auto image=SDL_CreateRGBSurfaceWithFormatFrom(&screen[324][410],620,252,32,1440*4,SDL_PIXELFORMAT_RGB888);
+                check(image&&SDL_SaveBMP(image,"exit-zh-TW.bmp")==0);
+                SDL_FreeSurface(image);
+            }
+            SDL_Event key{};key.type=SDL_KEYDOWN;key.key.keysym.sym=SDLK_RETURN;
+            exitDialog::key(key);check(exitDialog::poll()==exitDialog::Waiting);
+            key.key.keysym.sym=SDLK_ESCAPE;exitDialog::key(key);
+            check(exitDialog::poll()==exitDialog::Cancel&&!exitDialog::shade);
+            exitDialog::open();lv_obj_send_event(exitDialog::cancelButton,LV_EVENT_CLICKED,nullptr);
+            check(exitDialog::poll()==exitDialog::Cancel&&!exitDialog::shade);
+            exitDialog::open();lv_obj_send_event(exitDialog::exitButton,LV_EVENT_CLICKED,nullptr);
+            check(exitDialog::poll()==exitDialog::Exit&&!exitDialog::shade);
             testDashboard11();
             dash11::go(dash11::InventoryView,0);lv_refr_now(display);
             bounds(bounds,dash11::area);

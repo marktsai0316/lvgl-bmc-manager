@@ -219,12 +219,8 @@ bool password09(const access09::Grant& g){
         vector<SDL_Event> events;
         {lock_guard<mutex> guard(keyMutex);events.swap(keystrokes);}
         for(auto& e:events){
-            if(e.type==SDL_TEXTINPUT)lv_textarea_add_text(field,e.text.text);
-            if(e.type!=SDL_KEYDOWN)continue;
-            auto key=e.key.keysym.sym;
-            if(key==SDLK_BACKSPACE)lv_textarea_delete_char(field);
-            if(key==SDLK_ESCAPE){done=true;break;}
-            if(key==SDLK_RETURN&&!e.key.repeat){
+            if(e.type==SDL_KEYDOWN&&e.key.keysym.sym==SDLK_ESCAPE){done=true;break;}
+            if(loginKey(field,e)){
                 ok=access09::verify(lv_textarea_get_text(field),g.verifier);
                 done=true;break;
             }
@@ -309,23 +305,25 @@ int runGui(bool smoke){
             lock_guard<mutex> guard(keyMutex);
             current.swap(keystrokes);
         }
+        // Process pointer focus before routing credentials. Discard input if the destination changed.
+        if(!current.empty()&&detail&&!exitDialog::shade){
+            auto previous=detail;
+            auto popup=monitor;
+            auto review=credentialDialog;
+            auto panelBefore=powerPanel;
+            lv_timer_handler();
+            if(previous!=detail||popup!=monitor||review!=credentialDialog||panelBefore!=powerPanel)current.clear();
+        }
+        if(detail&&!SDL_IsTextInputActive()&&SDL_GetKeyboardFocus()==window)SDL_StartTextInput();
         for(auto& ev:current){
-            if(about10||settings::overlay)continue;
+            if(exitDialog::shade){exitDialog::key(ev);continue;}
+            if(wantExit||about10||settings::overlay)continue;
             if(powerPanel){powerKey(ev);continue;}
             if(!detail){dash11::key112(ev);continue;}
             if(monitor || credentialDialog || pending.valid() || !access09::user.can('m')) continue;
             auto field=lv_group_get_focused(inputs);
             if(!field) continue;
-            if(ev.type==SDL_TEXTINPUT) {lv_textarea_add_text(field,ev.text.text);}
-            if(ev.type==SDL_KEYDOWN){
-                switch(ev.key.keysym.sym){
-                    case SDLK_BACKSPACE: lv_textarea_delete_char(field);break;
-                    case SDLK_LEFT: lv_textarea_cursor_left(field);break;
-                    case SDLK_RIGHT: lv_textarea_cursor_right(field);break;
-                    case SDLK_TAB: lv_group_focus_next(inputs);break;
-                    case SDLK_RETURN: if(!ev.key.repeat) signIn();break;
-                }
-            }
+            if(loginKey(field,ev))signIn();
         }
         static Uint32 nextPolicy=0;
         if(SDL_TICKS_PASSED(SDL_GetTicks(),nextPolicy)){

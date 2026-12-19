@@ -10,7 +10,7 @@ struct Stream {
 };
 map<string,Stream> streams;
 lv_obj_t *monitor=nullptr;
-bool dirty=false,comparing=false;
+bool dirty=false,comparing=false,resumeSensors=false;
 size_t focusIndex=0;
 int windowIndex=0,period=5;
 long long frozenEnd=0;
@@ -94,7 +94,6 @@ void renderSensors(){
     label(monitor,202,30,"Sensors",ink,28);
     label(monitor,350,39,selected.name.substr(0,18),muted);
     bool live=devices.count(selected.uuid)&&devices.at(selected.uuid).sample && stream.error.empty();
-    label(monitor,718,40,live?"LIVE":"HISTORY",live?teal:muted);
     button(monitor,830,26,110,to_string(period)+" s poll",[](lv_event_t*){
         period=period==5?10:period==10?30:period==30?1:5;
         for(auto& e:streams)e.second.due=0;
@@ -104,7 +103,17 @@ void renderSensors(){
         windowIndex=(windowIndex+1)%3;frozenEnd=0;dirty=true;
     });
     button(monitor,1098,26,150,"Export CSV",[](lv_event_t*){exportSensor();},true);
-    if(live)button(monitor,580,26,110,"Stop",[](lv_event_t*){
+    liveSwitch(monitor,access09::user.can('m'),live,[](lv_event_t* e){
+        auto sw=static_cast<lv_obj_t*>(lv_event_get_current_target(e));
+        if(!monitor||!access09::user.can('m')){dirty=true;return;}
+        if(lv_obj_has_state(sw,LV_STATE_CHECKED)){
+            resumeSensors=true;
+            lv_obj_delete_async(monitor);monitor=nullptr;
+            lv_label_set_text(note,tr("Sign in to resume monitoring").c_str());
+            focusLoginField(passwordInput);
+            return;
+        }
+        if(!devices.count(selected.uuid)){dirty=true;return;}
         auto& d=devices.at(selected.uuid);
         d.sample={};d.power={};d.events={};d.configure={};d.firmwareCall={};d.remote={};
         dirty=true;feedback="Monitoring stopped. Sign in again to resume.";
@@ -219,6 +228,7 @@ void renderSensors(){
 }
 void openSensors(){
     if(monitor||pending.valid())return;
+    resumeSensors=false;
     lv_textarea_set_text(passwordInput,"");
     auto& st=streams[selected.uuid];
     try{if(st.latest.empty())st.latest=lastSamples(selected.uuid);}
