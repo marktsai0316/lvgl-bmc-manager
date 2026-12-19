@@ -147,7 +147,7 @@ void ui(){
     button(rail,16,556,182,"Events",[](lv_event_t*){openPower();navigate04(4);});
     button(rail,16,606,182,"Settings",[](lv_event_t*){open06();});
     eventBadge=label(rail,24,658,"",teal);lv_obj_set_width(eventBadge,170);
-    label(rail,24,712,"Desktop  /  0.7.1-dev",muted);
+    label(rail,24,712,"Desktop  /  0.8.0-dev",muted);
     label(rail,24,741,scope.lab?"Simulator":"Management",teal);
     label(root,246,32,"Device discovery",ink,28);
     label(root,246,75,"Redfish service inventory   /   Select a node for sensors and history",muted);
@@ -358,13 +358,14 @@ int runGui(bool smoke){
             }
             break;
         }
-        if(!work06.valid() && !active && finished && SDL_TICKS_PASSED(SDL_GetTicks(),next)) begin();
+        if(!remotePanel.work.valid() && !work06.valid() && !active && finished && SDL_TICKS_PASSED(SDL_GetTicks(),next)) begin();
         SDL_Delay(8);
     }
     cancelFlag=true;
     if(job.valid()) job.wait();
     if(pending.valid()) pending.wait();
     if(update07.task.valid()){update07.task.wait();tick07();}
+    if(remotePanel.work.valid()){remotePanel.work.wait();poll08(true);}
     if(work06.valid()){work06.wait();poll06();}
     stopQueue();feeds.clear();if(sending.valid())sending.wait();closeNotifications();streams.clear();devices.clear();
     closeInventory();

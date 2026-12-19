@@ -108,6 +108,7 @@ struct Client {
 #include "power_redfish.inc"
 #include "event_reader.inc"
 #include "config_reader.inc"
+#include "remote_reader.inc"
 #include "login_password.h"
 static Device verifyLogin(Node node,bool lab,string profile,string user,const string& password){
     if(profile.empty() || user.empty()) throw runtime_error("Enter profile and username");
@@ -136,6 +137,10 @@ static Device verifyLogin(Node node,bool lab,string profile,string user,const st
     auto chassis=field(cJSON_GetObjectItem(root.get(),"Chassis"),"@odata.id");
     auto gate=make_shared<mutex>();
     if(lab&&regex_match(node.endpoint,regex(R"(127\.0\.0\.[12]:184(4[1-9]|50))"))&&user=="operator"){
+        d.remote=[session,node,gate](string op,string revision){
+            lock_guard<mutex> guard(*gate);
+            return remote08(*session,node,op,revision);
+        };
         d.firmwareCall=[session,node,gate](const fw::Image& img,bool write){
             lock_guard<mutex> guard(*gate);
             if(!verifyRoot(node,true))throw runtime_error("Lab identity mismatch");

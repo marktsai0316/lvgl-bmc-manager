@@ -80,15 +80,17 @@ void editJob(Schedule j){
 #include "event_ui.inc"
 #include "config_ui.inc"
 #include "firmware_ui.inc"
+#include "remote_ui.inc"
 void render04(){
     powerDirty=false;lv_obj_clean(powerPanel);handlers.clear();
     auto p=powerPanel;
-    if(!update07.id&&!work06.valid())act(32,24,112,"Back",[]{update07=FirmwareJob{};lv_obj_delete_async(powerPanel);powerPanel=nullptr;});
+    if(!update07.id&&!work06.valid()&&!remotePanel.work.valid())act(32,24,112,"Back",[]{update07=FirmwareJob{};lv_obj_delete_async(powerPanel);powerPanel=nullptr;});
     label(p,170,31,section==5?(scope.lab?"Settings   /   Lab":"Settings   /   Live"):section==4?(scope.lab?"Events   /   Lab":"Events   /   Live"):(scope.lab?"Power   /   Lab":"Power   /   Live"),ink,20);
-    string tabs[]={"Power","Groups","Schedules","Audit","Events","Settings","Firmware"};
-    if(!update07.id&&!work06.valid())for(int i=0;i<7;i++)act(398+i*122,24,116,tabs[i],[i]{update07=FirmwareJob{};if(i==5)open06();else navigate04(i);},section==i);
+    string tabs[]={"Power","Groups","Schedules","Audit","Events","Settings","Firmware","Remote"};
+    if(!update07.id&&!work06.valid()&&!remotePanel.work.valid())for(int i=0;i<8;i++)act(366+i*110,24,104,tabs[i],[i]{remotePanel=RemotePanel{};update07=FirmwareJob{};if(i==5)open06();else navigate04(i);},section==i);
     box(p,30,88,1216,578,panel);
-    if(section==6)render07();
+    if(section==7)render08();
+    else if(section==6)render07();
     else if(section==5)renderConfig();
     else if(section==4)renderEvents();
     else if(reviewing){
@@ -218,7 +220,7 @@ void tickPower(){
                 if(next!=prior){prior=next;powerDirty=true;}
             }
         }
-        poll06();tick07();if(!update07.id&&!work06.valid())pumpPower();
+        poll06();tick07();poll08();if(!update07.id&&!work06.valid()&&!remotePanel.work.valid())pumpPower();
         if(powerPanel&&powerDirty)render04();
     }catch(const exception& e){
         for(auto& r:runs)r.cancel=true;

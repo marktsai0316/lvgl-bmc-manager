@@ -9,6 +9,10 @@ enum class SavedState { Missing, Saved, Unavailable };
 SavedState savedState(const std::string&,const std::string&);
 void forgetPassword(const std::string&,const std::string&);
 std::string vault(std::string,std::string,const std::string&);
+struct Remote08 {
+    std::string console,image,boot,revision;
+};
+using RemoteCall=std::function<Remote08(std::string,std::string)>;
 struct Device {
     Node node;
     std::string profile,user,model,firmware,health;
@@ -17,6 +21,7 @@ struct Device {
     EventReader events;
     Configure configure;
     fw::Call firmwareCall;
+    RemoteCall remote;
 };
 using Inventory=std::map<std::string,Device>;
 void openInventory(const std::string& path,bool lab);
