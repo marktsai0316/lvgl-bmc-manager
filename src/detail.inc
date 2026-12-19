@@ -46,6 +46,7 @@ lv_obj_t *savedLabel,*credentialDialog=nullptr;
 string currentProfile(){return lv_textarea_get_text(profileInput);}
 string currentUser(){return lv_textarea_get_text(userInput);}
 void refreshSaved(){
+    if(!access09::user.can('s')){lv_label_set_text(savedLabel,"Saved credentials restricted");return;}
     auto s=savedState(currentProfile(),currentUser());
     lv_label_set_text(savedLabel,s==SavedState::Saved?"Password saved: Yes":
         s==SavedState::Missing?"Password saved: No":"Password saved: Unavailable");
@@ -62,6 +63,9 @@ void submit(bool save=false){
         lv_label_set_text(note,"This endpoint is outside the current discovery results. Rediscover before signing in.");
         return;
     }
+    if(!permitted09('m',selected.uuid)||((save||!*lv_textarea_get_text(passwordInput))&&!permitted09('s',selected.uuid))){
+        lv_label_set_text(note,"Access denied. Operators must enter a one-time password.");return;
+    }
     string pass=lv_textarea_get_text(passwordInput);
     lv_textarea_set_text(passwordInput,"");
     lv_label_set_text(note,"Verifying identity and opening a Redfish session...");
@@ -72,6 +76,7 @@ void submit(bool save=false){
 pair<string,string> reviewed;
 bool deletingPassword=false;
 void reviewPassword(bool remove){
+    if(!permitted09('s',selected.uuid)){lv_label_set_text(note,"Credential management restricted");return;}
     if(pending.valid() || credentialDialog)return;
     auto p=currentProfile(),u=currentUser();
     if(p.empty() || u.empty()){lv_label_set_text(note,"Enter profile and username.");return;}
@@ -101,11 +106,14 @@ void reviewPassword(bool remove){
         if(reviewed!=make_pair(currentProfile(),currentUser()) || pending.valid()){
             lv_label_set_text(note,"Login changed. Review again.");return;
         }
-        if(!deletingPassword){submit(true);return;}
         try{
+            sensitive09('s',[]{
+            if(!deletingPassword){submit(true);return;}
             forgetPassword(reviewed.first,reviewed.second);
             lv_textarea_set_text(passwordInput,"");resetSave();
             lv_label_set_text(note,"Saved password removed. Device records kept.");
+            refreshSaved();
+            });
         }catch(const exception& e){lv_label_set_text(note,e.what());}
         refreshSaved();
     },true);
@@ -118,6 +126,7 @@ void pollLogin(){
     if(!pending.valid() || pending.wait_for(chrono::seconds(0))!=future_status::ready) return;
     try{
         auto d=pending.get();
+        if(!permitted09('m',d.node.uuid))throw runtime_error("Login access revoked");
         storeDevice(d);
         streams.erase(d.node.uuid);
         devices[d.node.uuid]=d;
@@ -142,10 +151,18 @@ void openDetail(Node n){
     showSummary();
     if(devices.count(n.uuid)) button(detail,96,595,215,"Remove from list",[](lv_event_t*){
         if(pending.valid()) return;
+        if(!permitted09('m',selected.uuid)||!access09::user.global()){lv_label_set_text(note,"Removal requires global device management");return;}
         if(!confirmRemove){confirmRemove=true;lv_label_set_text(note,"Click Remove again to forget this local record. Shared credentials are kept.");return;}
         try{forgetDevice(selected.uuid);streams.erase(selected.uuid);devices.erase(selected.uuid);closeDetail();}
         catch(const exception& e){lv_label_set_text(note,e.what());}
     });
+    if(!access09::user.can('m')){
+        label(detail,666,264,"Read only   /   Saved sensor history",teal,20);
+        passwordInput=input(666,478,"","",true);
+        lv_obj_set_hidden(passwordInput,true);
+        note=label(detail,60,708,"Device sign-in is restricted for this role.",muted);
+        return;
+    }
     label(detail,666,264,"Credential profile",teal,20);
     Device d=devices.count(n.uuid)?devices.at(n.uuid):Device{};
     if(!devices.empty()) button(detail,1000,249,175,"Next profile",[](lv_event_t*){

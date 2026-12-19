@@ -33,7 +33,7 @@ int accept05(const string& id,const EventBatch& batch){
         count++;
         string summary=(e.level=="OK"?"Recovered":e.level)+"   "+devices.at(id).node.endpoint;
         if(eventBadge)lv_label_set_text(eventBadge,((e.level=="OK"?string("Recovered"):e.level)+"\n"+devices.at(id).node.endpoint).c_str());
-        if(!testing&&!scope.lab&&externalEnabled()){
+        if(access09::user.can('a')&&!testing&&!scope.lab&&externalEnabled()){
             if(outbound.size()<100)outbound.push_back(eventPayload(devices.at(id).node.endpoint,e));
             else eventStatus="Delivery queue full. Event saved locally.";
         }
@@ -58,7 +58,7 @@ void tickFeeds(){
     static long long cleanup=0;
     try{
         tickDelivery();
-        if(now>=cleanup){cleanup=now+3600000;cleanEvents(nowMs());}
+        if(access09::user.can('a')&&now>=cleanup){cleanup=now+3600000;cleanEvents(nowMs());}
         int busy=0;
         for(auto& [id,f]:feeds){
             if(!f.worker.valid())continue;
@@ -99,6 +99,7 @@ string quote05(string s,bool json){
     return out+"\"";
 }
 void export05(bool json){
+    access09::require('m');
     string name="events-"+to_string(nowMs())+(json?".json":".csv");
     ofstream out(filesystem::u8path(exportDir+name),ios::binary);
     out.exceptions(ios::failbit|ios::badbit);

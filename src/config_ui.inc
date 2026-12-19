@@ -19,6 +19,7 @@ void open06(){
     powerMessage="Choose a signed-in device. Changes require review and confirmation.";
 }
 void check06(){
+    if(!permitted09('c',target06.uuid))throw runtime_error("Settings access denied");
     auto problem=checkTarget(target06);
     if(!problem.empty())throw runtime_error(problem);
     if(!devices.at(target06.uuid).configure)throw runtime_error("Sign in again");
@@ -132,7 +133,7 @@ void renderConfig(){
         label(p,52,487,"A local snapshot and an audit entry will be saved. Type APPLY to confirm.",muted);
         act(52,548,160,"Edit",[]{reviewMode06=false;confirm06.clear();});
         edit04(242,548,218,confirm06,"Type here");
-        act(492,548,246,"Apply one change",apply06,true);
+        act(492,548,246,"Apply one change",[]{sensitive09('c',apply06);},true);
         return;
     }
     for(int i=0;i<3;i++)act(744+158*i,102,150,areas06[i],[i]{load06(i);},area06==i);

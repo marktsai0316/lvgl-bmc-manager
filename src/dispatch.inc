@@ -85,7 +85,7 @@ void pumpPower(){
         try{result=powerWork.get();}catch(...){result.result="Unknown: worker error";}
     }else{
         if(!r.cancel && queueMs()<r.ready)return;
-        result.result=r.cancel?"Cancelled":checkTarget(t);
+        result.result=r.cancel?"Cancelled":!permitted09('p',t.uuid)?"Skipped: access denied":checkTarget(t);
         if(result.result.empty()){
             logPower(s.id,t,s.action,"Dispatching");
             powerWork=async(launch::async,devices.at(t.uuid).power,s.action);
@@ -105,8 +105,18 @@ void stopQueue(){
     if(powerWork.valid())powerWork.wait();
     while(!runs.empty())pumpPower();
 }
+bool scopeChanged09(){
+    auto fresh=getGroups();
+    for(auto& item:devices){
+        auto it=fresh.find(item.first);
+        if(it==fresh.end()||!access09::user.covers(it->second.group))return true;
+    }
+    return false;
+}
 void initPower(){
-    groups=getGroups();plans=loadPlans();
+    groups=getGroups();
+    if(!access09::user.can('p')||!access09::user.global())return;
+    plans=loadPlans();
     // 啟動後必須重新確認，不從硬碟直接執行先前核准的電源操作。
     for(auto& entry:plans){
         auto& j=entry.second;

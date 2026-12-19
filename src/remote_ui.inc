@@ -11,6 +11,7 @@ void execute08(string op){
     if(!scope.lab)throw runtime_error("No verified live console adapter. Only loopback simulation is enabled.");
     if(draft.targets.size()!=1)throw runtime_error("Select exactly one signed-in device on Power");
     auto t=draft.targets.front();
+    if(!permitted09(op=="Reload"||op=="KVM"?'k':'c',t.uuid))throw runtime_error("Remote access denied");
     auto issue=checkTarget(t);
     if(!issue.empty())throw runtime_error(issue);
     auto call=devices.at(t.uuid).remote;
@@ -54,6 +55,7 @@ void render08(){
     label(p,56,239,"HTML5 console",teal,20);
     act(344,230,230,"Open in browser",[]{execute08("KVM");},true);
     label(p,600,241,"Local canvas demo only. No credentials in URL.",muted);
+    if(!access09::user.can('c')){label(p,56,321,"Media and boot changes restricted",muted);return;}
     label(p,56,321,"Virtual media",teal,20);
     line04(344,289,820,s.image.empty()?"No media inserted":s.image);
     auto choose=[](int x,int y,string name,string op){
@@ -68,6 +70,6 @@ void render08(){
     if(!r.review.empty()){
         line04(56,577,705,"Confirm "+r.review+"   /   "+t.endpoint+"   /   "+t.account+"   /   revision "+s.revision,0xffbb76);
         act(775,565,170,"Cancel",[]{remotePanel.review.clear();powerMessage="Cancelled";});
-        act(965,565,220,"Confirm change",[]{execute08(remotePanel.review);},true);
+        act(965,565,220,"Confirm change",[]{sensitive09('c',[]{execute08(remotePanel.review);});},true);
     }
 }

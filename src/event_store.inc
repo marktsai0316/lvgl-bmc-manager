@@ -25,12 +25,14 @@ bool saveNotice(const string& uuid,const Notice& n,long long ms){
 LogRows eventRows(string term,string group,string level,long long since,int count,int offset){
     return query("SELECT e.seq,e.ms,coalesce(d.endpoint,e.uuid),e.level,e.source,e.message,e.ack,e.notify,e.created,e.origin,e.uuid "
         "FROM events e LEFT JOIN devices d ON e.uuid=d.uuid LEFT JOIN membership m ON m.uuid=e.uuid "
-        "WHERE instr(lower(e.message||' '||e.origin||' '||e.uuid||' '||coalesce(d.endpoint,'')),lower(?))>0 "
+        "WHERE (?='*' OR (d.uuid IS NOT NULL AND (m.folder=? OR instr(m.folder,?||'/')=1))) AND instr(lower(e.message||' '||e.origin||' '||e.uuid||' '||coalesce(d.endpoint,'')),lower(?))>0 "
         "AND (?='' OR m.folder=? OR instr(m.folder,?||'/')=1) AND (?='All' OR e.level=?) AND e.ms>=? ORDER BY e.seq DESC LIMIT ? OFFSET ?",
-        {term,group,group,group,level,level,to_string(since),to_string(count),to_string(offset)},11);
+        {access09::user.scope,access09::user.scope,access09::user.scope,term,group,group,group,level,level,to_string(since),to_string(count),to_string(offset)},11);
 }
 void acknowledge(const string& seq){
-    query("UPDATE events SET ack=1 WHERE seq=?",{seq});
+    access09::require('m');
+    auto& scope=access09::user.scope;
+    query("UPDATE events SET ack=1 WHERE seq=? AND (?='*' OR uuid IN (SELECT uuid FROM membership WHERE folder=? OR instr(folder,?||'/')=1))",{seq,scope,scope,scope});
 }
 void cleanEvents(long long ms){
     query("DELETE FROM events WHERE seq IN (SELECT seq FROM events WHERE ms<? LIMIT 500)",{to_string(ms-90LL*86400000)});

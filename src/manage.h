@@ -28,6 +28,8 @@ void openInventory(const std::string& path,bool lab);
 Inventory loadDevices();
 void forgetDevice(const std::string& uuid);
 void closeInventory();
+void snapshot09(const std::string& path);
+void restore09(const std::string& path);
 Device authenticate(Node node,bool lab,std::string profile,std::string user,std::string password,bool remember);
 bool verifyRoot(const Node&,bool);
 void storeDevice(const Device&);

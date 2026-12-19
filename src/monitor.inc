@@ -13,7 +13,7 @@ size_t focusIndex=0;
 int windowIndex=0,period=5;
 long long frozenEnd=0;
 const int minutes[]={5,60,1440};
-string exportDir,feedback;
+string feedback;
 bool testing=false;
 long long nowMs(){
     return chrono::duration_cast<chrono::milliseconds>(chrono::system_clock::now().time_since_epoch()).count();
@@ -46,6 +46,7 @@ string csvText(string s){
     return out+"\"";
 }
 void exportSensor(){
+    if(!permitted09('m',selected.uuid)){feedback="Access restricted";dirty=true;return;}
     try{
         auto& s=streams.at(selected.uuid).latest.at(focusIndex);
         auto series=rangeFor(s);
@@ -61,6 +62,7 @@ void exportSensor(){
     dirty=true;
 }
 void adjust(int action){
+    if(!permitted09('c',selected.uuid)){feedback="Access restricted";dirty=true;return;}
     try{
         auto& s=streams.at(selected.uuid).latest.at(focusIndex);
         Sensor updated=s;

@@ -62,6 +62,9 @@ void review04(){
     powerMessage="Check every target. Unsupported devices will be skipped.";
 }
 void approve04(){
+    access09::require('p');
+    for(auto& t:draft.targets)if(!permitted09('p',t.uuid))throw runtime_error("Outside authorized group");
+    if(mode04&&!access09::user.global())throw runtime_error("Schedules require global power access");
     if(!reviewing||confirm04!="YES")throw runtime_error("Type YES to confirm.");
     if(draft.due&&draft.due<=time(nullptr))throw runtime_error("Time elapsed. Edit the start time.");
     if(!draft.id)draft.id=jobId();
@@ -89,7 +92,10 @@ void render04(){
     string tabs[]={"Power","Groups","Schedules","Audit","Events","Settings","Firmware","Remote"};
     if(!update07.id&&!work06.valid()&&!remotePanel.work.valid())for(int i=0;i<8;i++)act(366+i*110,24,104,tabs[i],[i]{remotePanel=RemotePanel{};update07=FirmwareJob{};if(i==5)open06();else navigate04(i);},section==i);
     box(p,30,88,1216,578,panel);
-    if(section==7)render08();
+    const char rights[]={'v','g','p','a','v','c','f','v'};
+    if(section<0||section>7||!access09::user.can(rights[section])||(section==2&&!access09::user.global()))
+        label(p,52,125,"Access denied for this role or group.",muted,20);
+    else if(section==7)render08();
     else if(section==6)render07();
     else if(section==5)renderConfig();
     else if(section==4)renderEvents();
@@ -104,7 +110,7 @@ void render04(){
         }
         act(32,690,132,"Edit",[]{navigate04(0);});
         edit04(184,690,150,confirm04,"YES");
-        act(354,690,244,draft.due?"Confirm schedule":"Confirm and run",approve04,true);
+        act(354,690,244,draft.due?"Confirm schedule":"Confirm and run",[]{sensitive09('p',approve04);},true);
     }else if(section<2){
         vector<Target> items;
         for(auto& [id,d]:devices)items.push_back({id,d.node.endpoint,d.user});
@@ -158,6 +164,9 @@ void render04(){
             act(x+250,488,240,"Detach group",[]{moveGroup(groupPath,"");groups=getGroups();});
             label(p,x,570,"Detaching keeps devices and tags. Ctrl+A clears a field.",muted);
         }else{
+            if(!access09::user.can('p')){
+                label(p,x,114,"Power controls restricted",muted);return;
+            }
             label(p,x,114,draft.id?"Edit schedule":"Choose action",ink,20);
             for(int i=0;i<8;i++)act(x+250*(i%2),158+49*(i/2),238,actions[i],[i]{draft.action=actions[i];},draft.action==actions[i]);
             label(p,x,370,"Timing   /   local time",muted);
@@ -192,6 +201,9 @@ void render04(){
     }else{
         auto logs=powerLogs(offset04);
         label(p,52,114,"Audit   /   newest first",ink,20);
+        act(996,100,216,"Backup inventory",[]{
+            sensitive09('a',[]{powerMessage="Backup created: "+save09(false);});
+        });
         int cols[]={52,240,400,635,765,962,1230};
         string names[]={"TIME","JOB","ENDPOINT","ACCOUNT","ACTION","OUTCOME"};
         for(int i=0;i<6;i++)label(p,cols[i],163,names[i],muted);

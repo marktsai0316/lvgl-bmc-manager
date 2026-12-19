@@ -26,6 +26,7 @@ void start07(){
         throw runtime_error("Select devices on Power and type UPDATE");
     if(!runs.empty()||work06.valid()||active)throw runtime_error("Wait for other work to finish");
     for(auto& t:j.targets){
+        if(!permitted09('f',t.uuid))throw runtime_error("Firmware access denied");
         auto problem=checkTarget(t);
         if(!problem.empty())throw runtime_error(problem);
     }
@@ -54,6 +55,7 @@ void tick07(){
             }
             return;
         }
+        if(!permitted09('f',t.uuid))throw runtime_error("Firmware access denied");
         auto problem=checkTarget(t);
         if(!problem.empty())throw runtime_error(problem);
         auto call=devices.at(t.uuid).firmwareCall;
@@ -100,6 +102,6 @@ void render07(){
     else{
         label(p,52,702,"Type UPDATE to confirm this lab batch",muted);
         edit04(382,690,216,j.confirmation,"Type here");
-        act(620,690,218,"Update in order",start07,true);
+        act(620,690,218,"Update in order",[]{sensitive09('f',start07);},true);
     }
 }

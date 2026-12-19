@@ -1,6 +1,8 @@
 #include "manage.h"
+#include "access.h"
 #include <stdexcept>
 #include <memory>
+#include <filesystem>
 #include <vector>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -190,4 +192,54 @@ void backup06(const Target& t,int area,const Config06& snapshot,long long job){
             query("INSERT INTO config_backup VALUES(?,?,?,?,?,?,?,?,?,?)",{to_string(job),t.uuid,t.endpoint,t.account,to_string(area),r.path,r.name,r.current,r.pending,r.info});
         query("COMMIT");
     }catch(...){query("ROLLBACK");throw;}
+}
+
+// \u53ea\u63a5\u53d7\u76ee\u524d\u7ba1\u7406\u7a0b\u5f0f\u7684\u8cc7\u6599\u8868\uff0c\u4e0d\u57f7\u884c\u5099\u4efd\u4e2d\u7684 SQL\u3002
+namespace {
+const vector<string> tables09={"devices","membership","samples","limits","alerts","events",
+    "jobs","targets","power_log","config_backup"};
+void inspect09(const string& schema){
+    auto result=query(("PRAGMA "+schema+".integrity_check").c_str(),{},1);
+    if(result.size()!=1||result[0][0]!="ok")throw runtime_error("Database integrity check failed");
+    auto rows=query(("SELECT name FROM "+schema+".sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").c_str(),{},1);
+    if(rows.size()!=tables09.size())throw runtime_error("Unexpected inventory schema");
+    for(auto& row:rows)if(find(tables09.begin(),tables09.end(),row[0])==tables09.end())throw runtime_error("Unknown table");
+    if(!query(("SELECT name FROM "+schema+".sqlite_master WHERE type IN ('trigger','view')").c_str(),{},1).empty())
+        throw runtime_error("Unexpected database objects");
+}
+}
+void snapshot09(const string& path){
+    access09::require('a');
+    inspect09("main");
+    if(filesystem::exists(filesystem::u8path(path)))throw runtime_error("Snapshot already exists");
+    auto size=stoull(query("PRAGMA page_count",{},1)[0][0])*stoull(query("PRAGMA page_size",{},1)[0][0]);
+    if(filesystem::space(filesystem::absolute(filesystem::u8path(path)).parent_path()).available<size*2+1048576)
+        throw runtime_error("Insufficient space for snapshot");
+    query("VACUUM INTO ?",{path});
+}
+void restore09(const string& path){
+    access09::require('a');
+    if(!filesystem::is_regular_file(filesystem::u8path(path)))throw runtime_error("Snapshot unavailable");
+    query("PRAGMA trusted_schema=OFF");
+    query("ATTACH DATABASE ? AS saved",{path});
+    try{
+        query("BEGIN");
+        inspect09("saved");
+        for(auto& table:tables09){
+            if(!query(("SELECT 1 FROM main."+table+" LIMIT 1").c_str(),{},1).empty())
+                throw runtime_error("Restore requires an empty inventory");
+            auto expected=query("SELECT sql FROM main.sqlite_master WHERE type='table' AND name=?",{table},1);
+            if(expected.empty()||query("SELECT sql FROM saved.sqlite_master WHERE type='table' AND name=?",{table},1)!=expected)
+                throw runtime_error("Incompatible backup schema");
+            query(("INSERT INTO main."+table+" SELECT * FROM saved."+table).c_str());
+        }
+        query("UPDATE jobs SET enabled=0");
+        query("UPDATE devices SET profile='',user=''");
+        inspect09("main");
+        query("COMMIT");
+    }catch(...){
+        try{query("ROLLBACK");}catch(...){}
+        query("DETACH DATABASE saved");throw;
+    }
+    query("DETACH DATABASE saved");
 }

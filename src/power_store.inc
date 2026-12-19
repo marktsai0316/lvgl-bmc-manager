@@ -11,6 +11,8 @@ Groups getGroups(){
     return groups;
 }
 void assignGroup(const string& id,const Assignment& a){
+    access09::require('g');
+    if(!a.group.empty()&&!access09::pathOK(a.group))throw runtime_error("Invalid group path");
     query("INSERT OR REPLACE INTO membership VALUES(?,?,?)",{id,a.group,a.tags});
 }
 void moveGroup(const string& from,const string& to){
@@ -59,7 +61,7 @@ void removePlan(long long id){
 }
 void logPower(long long id,const Target& t,const string& action,const string& outcome){
     query("INSERT INTO power_log(stamp,job,uuid,endpoint,account,action,result) VALUES(?,?,?,?,?,?,?)",
-        {to_string(time(nullptr)),to_string(id),t.uuid,t.endpoint,t.account,action,outcome});
+        {to_string(time(nullptr)),to_string(id),t.uuid,t.endpoint,t.account,action,outcome+" / "+access09::user.principal});
 }
 LogRows powerLogs(int offset){
     return query("SELECT stamp,job,endpoint,account,action,result FROM power_log ORDER BY id DESC LIMIT 9 OFFSET ?",{to_string(offset)},6);

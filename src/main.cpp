@@ -5,6 +5,7 @@
 #include <SDL.h>
 #include <lvgl.h>
 #include "manage.h"
+#include "access.h"
 #include "cJSON.h"
 #include <future>
 #include <mutex>
@@ -63,6 +64,31 @@ lv_obj_t* button(lv_obj_t* p,int x,int y,int width,string title,lv_event_cb_t cb
 int ssdp(const Report& r){
     return count_if(r.nodes.begin(),r.nodes.end(),[](auto& n){return n.announced;});
 }
+string local09,restoreName09,exportDir;
+function<void()> deferred09;
+void sensitive09(char right,function<void()> fn){
+    access09::require(right);
+    if(access09::user.verifier=="-"){fn();return;}
+    if(deferred09)throw runtime_error("Finish the pending verification");
+    deferred09=[fn,right]{access09::require(right);fn();};
+}
+string save09(bool daily){
+    string name=scope.lab?"lab-":"devices-";
+    name+=daily?"daily-"+to_string(time(nullptr)/86400):"manual-"+to_string(time(nullptr));
+    name+=".sqlite";
+    auto file=exportDir+name;
+    if(daily&&filesystem::exists(filesystem::u8path(file)))return name;
+    snapshot09(file);
+    return name;
+}
+bool permitted09(char right,const string& uuid){
+    try{access09::require(right);}catch(...){return false;}
+    if(access09::user.global())return true;
+    try{
+        auto current=getGroups();
+        return current.count(uuid)&&access09::user.covers(current.at(uuid).group);
+    }catch(...){return false;}
+}
 void sensorEvents05(const string&,const Samples&,const Samples&,long long);
 #include "detail.inc"
 #include "dispatch.inc"
@@ -73,7 +99,7 @@ void draw(){
     int values[]={n,a,n-a,report.failed+report.conflicts};
     for(int i=0;i<4;i++) lv_label_set_text_fmt(cards[i],"%d",values[i]);
     lv_label_set_text(statusLabel,status.c_str());
-    lv_label_set_text(actionLabel,active?"Cancel":"Discover");
+    lv_label_set_text(actionLabel,!access09::user.can('d')?"Read only":active?"Cancel":"Discover");
     lv_label_set_text(filterLabel,filterMode==0?"All sources":filterMode==1?"SSDP only":"HTTPS only");
     rows.clear();
     lv_label_set_text_fmt(listBtn,managedOnly?"Show discovery":"Managed  /  %d",int(devices.size()));
@@ -121,10 +147,34 @@ void draw(){
     }
 }
 void begin(){
+    if(!access09::user.can('d')||!access09::unchanged()){
+        managedOnly=true;status="Discovery restricted   /   Saved devices only";draw();return;
+    }
     cancelFlag=false;
     active=true;
     status="Discovery in progress";
-    job=async(launch::async,discover,scope,ref(cancelFlag));
+    if(access09::user.global())job=async(launch::async,discover,scope,ref(cancelFlag));
+    else{
+        vector<Node> allowed;
+        for(auto& item:devices){
+            auto& n=item.second.node;
+            bool valid=false;
+            if(scope.lab)valid=regex_match(n.endpoint,regex(R"(127\.0\.0\.[12]:184(4[1-9]|50))"));
+            else try{
+                auto ip=parseScope(n.endpoint+"/32").first;
+                valid=ip>=scope.first&&ip-scope.first<scope.count;
+            }catch(...){}
+            if(valid&&permitted09('d',n.uuid))allowed.push_back(n);
+        }
+        job=async(launch::async,[allowed]{
+            Report r;
+            for(auto& n:allowed){
+                if(cancelFlag)break;
+                if(verifyRoot(n,scope.lab))r.nodes.push_back(n);
+            }
+            return r;
+        });
+    }
     draw();
 }
 void ui(){
@@ -140,6 +190,8 @@ void ui(){
         managedOnly=!managedOnly;page=filterMode=0;draw();
     });
     label(rail,24,265,"TARGET",muted);
+    label(rail,24,355,access09::user.role.substr(0,20),teal);
+    label(rail,24,377,"Scope: "+access09::user.scope.substr(0,15),muted);
     label(rail,24,294,rangeName);
     label(rail,24,324,scope.lab?"10 test endpoints":"IPv4 management",muted);
     dashLive=label(rail,24,406,"",teal);
@@ -147,7 +199,7 @@ void ui(){
     button(rail,16,556,182,"Events",[](lv_event_t*){openPower();navigate04(4);});
     button(rail,16,606,182,"Settings",[](lv_event_t*){open06();});
     eventBadge=label(rail,24,658,"",teal);lv_obj_set_width(eventBadge,170);
-    label(rail,24,712,"Desktop  /  0.8.0-dev",muted);
+    label(rail,24,712,"Desktop  /  0.9.0-dev",muted);
     label(rail,24,741,scope.lab?"Simulator":"Management",teal);
     label(root,246,32,"Device discovery",ink,28);
     label(root,246,75,"Redfish service inventory   /   Select a node for sensors and history",muted);
@@ -195,6 +247,50 @@ int SDLCALL onEvent(void*,SDL_Event* event){
     }
     return 1;
 }
+string data09(bool smoke){
+    if(smoke)return "";
+    if(auto custom=SDL_getenv("BMC_DATA_DIR")){
+        if(!*custom)throw runtime_error("Empty data path");
+        return string(custom)+"/";
+    }
+    auto path=SDL_GetPrefPath("LVGL","BMCManager");
+    if(!path)throw runtime_error("No data directory");
+    string result(path);SDL_free(path);return result;
+}
+bool password09(const access09::Grant& g){
+    auto overlay=box(lv_screen_active(),0,0,1280,800,0x0a1525,0);
+    lv_obj_set_size(overlay,lv_pct(100),lv_pct(100));
+    lv_obj_set_clickable(overlay,true);
+    auto card=box(overlay,344,210,592,350,panel);
+    label(card,42,38,"BMC Manager   /   Local sign-in",teal,20);
+    label(card,42,94,g.principal,ink);
+    auto field=lv_textarea_create(card);
+    lv_obj_set_pos(field,42,132);lv_obj_set_size(field,505,52);
+    lv_textarea_set_one_line(field,true);lv_textarea_set_password_mode(field,true);
+    lv_textarea_set_max_length(field,128);
+    label(card,42,220,"Enter to verify     /     Esc to cancel",muted);
+    bool done=false,ok=false;
+    while(!quitting&&!done){
+        lv_timer_handler();
+        vector<SDL_Event> events;
+        {lock_guard<mutex> guard(keyMutex);events.swap(keystrokes);}
+        for(auto& e:events){
+            if(e.type==SDL_TEXTINPUT)lv_textarea_add_text(field,e.text.text);
+            if(e.type!=SDL_KEYDOWN)continue;
+            auto key=e.key.keysym.sym;
+            if(key==SDLK_BACKSPACE)lv_textarea_delete_char(field);
+            if(key==SDLK_ESCAPE){done=true;break;}
+            if(key==SDLK_RETURN&&!e.key.repeat){
+                ok=access09::verify(lv_textarea_get_text(field),g.verifier);
+                done=true;break;
+            }
+        }
+        SDL_Delay(8);
+    }
+    lv_textarea_set_text(field,"");lv_obj_delete(overlay);
+    {lock_guard<mutex> guard(keyMutex);keystrokes.clear();}
+    return ok;
+}
 int runGui(bool smoke){
     SDL_SetMainReady();
     lv_init();
@@ -211,14 +307,49 @@ int runGui(bool smoke){
 
     bindNotificationWindow(SDL_GetWindowID(window));
     SDL_StartTextInput();
-    const char* custom=SDL_getenv("BMC_DATA_DIR");
-    auto path=smoke || custom?nullptr:SDL_GetPrefPath("LVGL","BMCManager");
-    if(!custom && !path && !smoke){ SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"BMC Manager","Cannot access user data directory.",window);return 10; }
-    string dir=smoke?"":custom?string(custom)+"/":string(path);
-    SDL_free(path);
+    auto dir=data09(smoke);
+    try{
+        access09::initialize(dir);
+        auto g=access09::lookup(access09::policy,local09.empty()?access09::osIdentity():"local:"+local09);
+        if(!local09.empty()&&!password09(g))throw runtime_error("Sign-in failed");
+        if(smoke&&(!g.global()||g.role!="Administrator"))throw runtime_error("Test access denied");
+        access09::user=g;
+    }catch(const exception& e){
+        if(!smoke&&!quitting)SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"BMC Manager",e.what(),window);
+        return 12;
+    }
     testing=smoke;exportDir=dir;
-    openInventory(dir+(powerTestMode?"power.sqlite":scope.lab?"lab.sqlite":"devices.sqlite"),scope.lab);
-    devices=loadDevices();initPower(); if(smoke) cout<<"restored="<<devices.size()<<endl;
+    string dbPath=dir+(powerTestMode?"power.sqlite":scope.lab?"lab.sqlite":"devices.sqlite");
+    bool existing=filesystem::exists(filesystem::u8path(dbPath));
+    try{
+        if(!restoreName09.empty()){
+            access09::require('a');
+            if(smoke||existing||!regex_match(restoreName09,regex(string(scope.lab?"lab-":"devices-")+R"((daily|manual)-[0-9]+\.sqlite)")))
+                throw runtime_error("Restore needs a matching snapshot and no existing inventory. Preserve your original first.");
+        }
+        if(!restoreName09.empty()){
+            auto staging=dbPath+".restore-"+to_string(time(nullptr));
+            if(filesystem::exists(filesystem::u8path(staging)))throw runtime_error("Restore staging path already exists");
+            openInventory(staging,scope.lab);
+            restore09(dir+restoreName09);
+            closeInventory();
+            filesystem::copy_file(filesystem::u8path(staging),filesystem::u8path(dbPath));
+            filesystem::remove(filesystem::u8path(staging));
+        }
+        openInventory(dbPath,scope.lab);
+        if(existing&&!smoke&&access09::user.can('a'))save09(true);
+    }catch(const exception& e){
+        if(!smoke)SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"Inventory",e.what(),window);
+        return 13;
+    }
+    devices=loadDevices();initPower();
+    if(!access09::user.global()){
+        for(auto it=devices.begin();it!=devices.end();){
+            if(!groups.count(it->first)||!access09::user.covers(groups.at(it->first).group))it=devices.erase(it);
+            else ++it;
+        }
+    }
+    if(smoke) cout<<"restored="<<devices.size()<<endl;
     ui(); begin();
     int phase=0; Uint32 next=0;
     while(!quitting){
@@ -230,7 +361,7 @@ int runGui(bool smoke){
         }
         for(auto& ev:current){
             if(powerPanel){powerKey(ev);continue;}
-            if(!detail || monitor || credentialDialog || pending.valid()) continue;
+            if(!detail || monitor || credentialDialog || pending.valid() || !access09::user.can('m')) continue;
             auto field=lv_group_get_focused(inputs);
             if(!field) continue;
             if(ev.type==SDL_TEXTINPUT) {lv_textarea_add_text(field,ev.text.text);}
@@ -244,13 +375,39 @@ int runGui(bool smoke){
                 }
             }
         }
+        static Uint32 nextPolicy=0;
+        if(SDL_TICKS_PASSED(SDL_GetTicks(),nextPolicy)){
+            nextPolicy=SDL_GetTicks()+1000;
+            try{
+                if(!access09::unchanged()||(!access09::user.global()&&scopeChanged09())){quitting=true;break;}
+            }catch(...){quitting=true;break;}
+        }
         lv_timer_handler();
         if(quitting)break;
+        if(deferred09){
+            auto action=move(deferred09);deferred09={};
+            {lock_guard<mutex> guard(keyMutex);keystrokes.clear();}
+            try{
+                if(!password09(access09::user))throw runtime_error("Verification cancelled or failed");
+                action();
+            }catch(const exception& e){
+                if(detail)lv_label_set_text(note,e.what());
+                else powerMessage=e.what();
+            }
+            powerDirty=true;
+        }
         pollLogin();pollStreams();tickFeeds();tickPower();
         if(active && job.wait_for(chrono::milliseconds(0))==future_status::ready){
             auto result=job.get();
             active=false;
             if(!cancelFlag){
+                if(!access09::user.global()){
+                    auto& nodes=result.nodes;
+                    nodes.erase(remove_if(nodes.begin(),nodes.end(),[](const Node& n){
+                        return !devices.count(n.uuid)||devices.at(n.uuid).node.endpoint!=n.endpoint;
+                    }),nodes.end());
+                    result.failed=result.conflicts=0;
+                }
                 report=move(result);
                 status="Complete  /  "+to_string(report.failed)+" unverified  /  "+
                     to_string(report.conflicts)+" conflicts  "+report.error;
@@ -383,7 +540,12 @@ int main(int argc,char** argv){
     try {
         for(int i=1;i<argc;i++){
             string arg=argv[i];
-            if(arg=="--scan") cli=true;
+            if(arg=="--local"&&i+1<argc){
+                local09=argv[++i];
+                if(!regex_match(local09,regex("[a-zA-Z0-9_.-]{1,40}")))return 2;
+            }
+            else if(arg=="--restore"&&i+1<argc)restoreName09=argv[++i];
+            else if(arg=="--scan") cli=true;
             else if(arg=="--power-test"){powerTestMode=true;smoke=true;}
             else if(arg=="--smoke") smoke=true;
             else if(arg=="--cancel-test") stop=cli=true;
@@ -393,6 +555,11 @@ int main(int argc,char** argv){
         if(smoke && (!scope.lab || labCode().size()!=12 || !SDL_getenv("BMC_SIM_AUDIT"))) return 2;
         int rc=0;
         if(cli){
+            if(!local09.empty()||!restoreName09.empty())return 2;
+            access09::initialize(data09(false));
+            access09::user=access09::lookup(access09::policy,access09::osIdentity());
+            access09::require('d');
+            if(!access09::user.global())return 2;
             auto f=async(launch::async,discover,scope,ref(cancelFlag));
             if(stop){SDL_Delay(70);cancelFlag=true;}
             auto r=f.get();
