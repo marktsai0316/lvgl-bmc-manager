@@ -1,173 +1,251 @@
-# lvgl-bmc-manager 軟體架構
+# LVGL BMC Manager 系統架構
+
+> 適用於 v0.12.0-dev-rack · 程式基準 [2603b50](https://github.com/marktsai0316/lvgl-bmc-manager/commit/2603b50) · 讀者為開發、測試與部署維護人員
+
+LVGL BMC Manager 是一套在管理者電腦執行的桌面應用程式。它直接與 BMC 通訊，在本機保存設備清單、量測歷史與作業紀錄。理解整個系統的關鍵是區分三件事：**認得哪台設備、目前能否操作它、操作者是否有權這樣做**。三者分別由設備 UUID、登入後取得的功能與本機授權規則決定。
+
+本文從執行中的程式出發。操作步驟見[使用手冊](BMC-Manager-v0.12-zh-TW.html)，後續規劃見[開發計畫](../plan.md)。
+
+## 1. 系統邊界與部署
+
+```mermaid
+flowchart LR
+    U[管理者] --> UI
+    subgraph Desktop[管理者電腦]
+        subgraph Manager[manager 行程]
+            UI[SDL2 與 LVGL] --> Core[主迴圈與工作調度]
+            Core --> Net[探索與工作階段]
+            Core --> Store[本機資料存取]
+            Core --> Policy[帳號與群組授權]
+            Core --> Notify[通知派送]
+        end
+        Store --> DB[(SQLite)]
+        Store --> Vault[作業系統認證庫]
+        Policy --> Rules[本機存取規則]
+        Net -. 展示模式 .-> Lab[回送位址模擬器]
+    end
+    Net -->|SSDP 與 HTTPS| BMC[BMC 管理網路]
+    Notify -->|依設定啟用| Out[Webhook 或郵件服務]
+```
+
+圖中的方塊表示職責。`manager` 將介面、調度、通訊和儲存連結為同一個執行檔。Windows 的 `Demo` 負責啟動展示環境，`access_admin` 是獨立的權限管理工具。一般管理流程不依賴常駐的中央伺服器。
+
+這個部署方式有兩項直接影響。
+
+- **執行時間**。感測器取樣、事件輪詢與排程派送都依賴桌面主迴圈。縮到系統匣後仍可執行，完全退出後沒有背景服務接手。資料庫內有排程紀錄，不代表程式關閉期間會準時派送。
+- **資料範圍**。不同工作區有各自的清單與歷史。兩台工作站即使連到同一台 BMC，也不能假設彼此的群組、機櫃位置、備份或認證會同步。
+
+## 2. 設計理念與取捨
+
+| 設計選擇 | 解決的問題 | 維護時要注意 |
+| --- | --- | --- |
+| 以 UUID 串接資料 | 位址變動時仍能辨識設備並保留歷史 | 執行寫入前仍須檢查目前端點與身分，不能只靠舊 UUID |
+| 將設備資料與可呼叫的功能放在同一個 `Device` | 畫面能先顯示已納管設備，登入後再啟用操作 | 從資料庫載入的設備可能沒有任何可用回呼 |
+| 主迴圈更新介面，背景工作處理慢速通訊 | 單台控制器延遲時仍能處理輸入與重繪 | 非同步結果可能晚於切頁、取消或權限變更 |
+| 在查詢和執行階段限制範圍 | 避免從統計值、排程或位置資料越權取得資訊 | 隱藏按鈕只是介面提示，查詢與寫入也要各自檢查 |
+| 分開保存業務資料與密碼 | 可以備份設備和歷史，同時讓作業系統管理密碼 | 換機還原後要重新確認認證是否存在 |
+| 模擬器與實機共用部分通訊流程 | 可以重現錯誤與中斷，驗證 UI 如何處理結果 | 模擬器專用協定通過測試，仍不能推論特定廠牌支援該功能 |
+
+## 3. 程式如何組成
+
+### 3.1 編譯單元與模組關係
+
+[CMakeLists.txt](../CMakeLists.txt) 決定哪些 `.cpp` 各自編譯。多數畫面及部分協定實作採用 `#include` 引入 `.inc`，在引入端的命名空間內編譯。下圖的實線表示直接或間接引入，虛線表示跨編譯單元的呼叫。
+
+```mermaid
+flowchart TD
+    M[main.cpp] --> D[detail.inc]
+    D --> Mon[monitor.inc]
+    M --> Dash[dashboard.inc]
+    Dash --> Q[query112.inc / overview.inc]
+    Dash --> R[rack.inc]
+    M --> P[dispatch.inc / power_ui.inc]
+    P --> Ops[event_ui / config_ui / firmware_ui / remote_ui]
+    M -. 探索 .-> Disc[discovery.cpp]
+    D -. authenticate .-> S[session.cpp]
+    S --> Read[readings / event_reader / power_redfish]
+    S --> Change[config_reader / remote_reader]
+    M -. 載入與保存 .-> DB[storage.cpp]
+    R -. placeRack .-> DB
+    DB --> Tables[event_store / power_store]
+    DB -. 授權 .-> A[access.cpp]
+```
+
+例如 `rack.inc` 位於 `dash11` 內，能直接讀取儀表板的 `visible` 清單。這樣可以沿用既有篩選和選取狀態，但也形成隱含依賴。把該檔獨立編譯前，須先釐清誰提供可見設備、誰持有 LVGL 控制項，以及何時觸發重新整理。
+
+### 3.2 主要介面與責任
+
+| 模組 | 主要責任 | 與其他模組的關係 |
+| --- | --- | --- |
+| [main.cpp](../src/main.cpp)、[widgets.inc](../src/widgets.inc) | 啟動、輸入、畫面生命週期與事件迴圈 | 收取背景結果，調用各功能的輪詢函式 |
+| [discovery.cpp](../src/discovery.cpp)、[discovery.h](../src/discovery.h) | 限定探索範圍、解析回應、確認服務根節點 | 產生 `Report` 與 `Node`，登入前可再次確認設備 |
+| [manage.h](../src/manage.h)、[session.cpp](../src/session.cpp) | 定義 `Device`、建立已驗證的工作階段 | 將工作階段封裝在操作回呼中，供監控、電源及設定等模組使用 |
+| [access.h](../src/access.h)、[access.cpp](../src/access.cpp) | 解析角色、動作權限與群組範圍 | 對清單、群組、作業與管理功能施加限制 |
+| [storage.cpp](../src/storage.cpp) | SQLite、認證庫、快照與還原 | 提供查詢與寫入函式，亦引入事件及電源資料表實作 |
+| [monitor.inc](../src/monitor.inc)、[event_ui.inc](../src/event_ui.inc) | 取樣、閾值狀態、事件與確認 | 透過設備回呼讀取，結果供歷史查詢及通知使用 |
+| [notifications.cpp](../src/notifications.cpp)、[delivery.cpp](../src/delivery.cpp) | 桌面通知、系統匣及外部派送 | 桌面提示和外部收件端各有自己的執行條件 |
+| [preferences.h](../src/preferences.h)、[settings_runtime.inc](../src/settings_runtime.inc)、[language.h](../src/language.h) | 偏好設定、執行期套用與語系資源 | 共用設定影響多個畫面，翻譯文字不作為資料識別碼 |
+
+## 4. 執行模型與狀態所有權
+
+啟動時，程式依模式選擇工作區，套用本機存取規則，開啟資料庫並載入設備。主迴圈持續處理 SDL2 輸入、執行 `lv_timer_handler()`、檢查政策與收取背景結果。正常退出時，程式等待未結束的作業、停止佇列、釋放工作階段，再關閉資料庫。
+
+| 狀態 | 存放位置 | 有效期間 |
+| --- | --- | --- |
+| 探索結果 `Report` | 探索工作與主迴圈 | 反映一次探索，後續掃描可能產生不同結果 |
+| 納管清單 `Inventory` | 記憶體中的 UUID 對照表、SQLite 的 `devices` | 持久化的是設備欄位，重新啟動後可載入 |
+| 工作階段與回呼 | `Device` 中捕捉工作階段的函式物件 | 只在行程內有效，不能從 SQLite 重建已登入狀態 |
+| 感測器工作與畫面選取 | `streams`、各畫面的 LVGL 物件 | 工作完成與畫面關閉可能發生在不同時間 |
+| 設備位置 `RackLayout` | `rack_slots` 與畫面取得的快照 | 重新整理時根據可見設備重建顯示 |
+
+`pollLogin()`、`pollStreams()`、`tickFeeds()` 與 `tickPower()` 把多種作業接回同一主迴圈。`std::async` 和 `future` 用於移出網路等待時間。同一工作階段的多個回呼共用互斥鎖，限制同時使用連線的操作。感測器輪詢另有最多四個進行中工作的限制，該限制只適用於取樣。
 
-2026-12-18 ｜ 設計草案 ｜ 對應 [開發計畫](../plan.md)
+**新增背景功能時**，讓工作接收穩定的設備識別與必要參數，回傳資料或錯誤。主迴圈收件後再確認畫面仍存在、選取目標仍相符，最後更新元件。這可避免把已關閉對話框的指標交給尚未完成的工作。
 
-## v0.12 機櫃檢視
+## 5. 從探索到登入
 
-- `src/dashboard.inc` 透過 `snapshot11()` 取得已授權的裝置摘要。`src/rack.inc` 以 UUID 對應位置，沿用健康與離線狀態、詳情入口及監控更新流程。機櫃本身不建立網路連線。
-- `src/rack.h` 定義 RackSlot。SQLite 的 rack_slots 以 UUID 為主鍵，rack 為 1–99，base 為最低 U，height 為連續高度。最高位置為 base + height − 1，最多 U42。
-- `src/storage.cpp` 查詢時套用群組及子群組範圍。寫入時重新驗證全域 g 權限，以單一 SQL 敘述檢查裝置存在、排除自身並拒絕重疊。解除納管會一併移除位置。
-- 啟動時為既有資料庫建立新表。還原時接受缺少 rack_slots 的舊備份，拒絕孤立或重疊的位置，失敗時回滾交易。
+```mermaid
+sequenceDiagram
+    actor U as 操作者
+    participant M as 主迴圈與設備畫面
+    participant D as 探索模組
+    participant S as 登入與工作階段
+    participant V as 系統認證庫
+    participant B as BMC
+    participant DB as SQLite
+    M->>D: 在指定範圍探索
+    D->>B: SSDP 或 HTTPS 探測
+    D-->>M: Report 內的候選 Node
+    U->>M: 選定設備並送出登入
+    M->>S: authenticate
+    opt 密碼欄空白
+        S->>V: 依 profile 與 user 讀取
+        V-->>S: 既有密碼或錯誤
+    end
+    S->>B: 再驗證服務根節點與登入資訊
+    alt 驗證失敗
+        S-->>M: 回報錯誤，保留原認證
+    else 驗證成功
+        opt 本次輸入新密碼且選擇儲存
+            S->>V: 寫入新認證
+        end
+        S-->>M: 回傳具備操作回呼的 Device
+        M->>DB: storeDevice 保存設備資料
+    end
+```
 
-## v0.7 模擬韌體更新
+[login_password.h](../src/login_password.h) 的 `withPassword()` 定義讀寫次序。空白欄位只觸發讀取，若認證不存在即停止。輸入新密碼但關閉儲存開關時，該次登入不覆寫也不刪除舊值。要清除已保存的認證，需走 `forgetPassword()`。
 
-模擬器啟動時以獨立臨時 RSA 2048 金鑰簽署 BMC 和 BIOS 測試清單。清單依序含元件、型號、三段版本、說明與映像 SHA-256，每行以 LF 結尾。金鑰在建立測試庫後刪除。首選套件時讀入測試公鑰，僅在受控的 Demo 暫存目錄中使用，不提供廠商信任保證。
+認證鍵由前綴、`profile`、`user` 組成。若兩台設備使用相同的鍵，變更其中一台保存的密碼也會影響另一台下次的空白登入。需要隔離時，應採用不同的設定檔名稱。Windows 使用 Credential Manager，Linux 使用 libsecret。認證庫無法使用時，畫面應區分讀取失敗與 BMC 拒絕登入。
 
-Windows MinGW x64 優先使用 Git for Windows 附帶的 OpenSSL 4 DLL，其他環境使用 OpenSSL 開發套件。firmware.h 以 OpenSSL EVP 核對簽章、雜湊與數值版本。firmware_ui.inc 固定已驗證的記憶體內容及有序目標，先檢查全部再逐台更新。session.cpp 限制為已登入的本機 operator、回送端點、相符的 TLS 與 UUID，使用模擬器自訂 LabPush。每次寫入後重新 GET UpdateService，比對型號和版本。發生錯誤停止，未嘗試自動重送、降版或回滾。回應為同步模擬，沒有實際寫入 Flash。
+## 6. 監控、歷史與告警
 
-## v0.6 單台設定
+### 6.1 同一台設備的三種觀測
 
-config_ui.inc 管理裝置選取、載入、草稿、差異及確認流程。每次以 UUID、端點、登入帳號綁定設定快照。由 GUI 執行緒保存 config_backup 及 power_log 稽核，背景工作與感測器、電源操作共用同裝置的互斥鎖。切換頁面不會自動送出草稿。
+| 問題 | 資料來源 | 判讀限制 |
+| --- | --- | --- |
+| 現在能否通訊？ | 探索結果、工作階段與近期取樣結果 | 曾納管不代表現在連線正常 |
+| 哪個感測器異常？ | [readings.inc](../src/readings.inc) 讀值、`limits`、`samples`、`alerts` | 必須同時保留感測器識別、單位與觀測時間 |
+| 控制器記錄了什麼？ | [event_reader.inc](../src/event_reader.inc) 與 [event_store.inc](../src/event_store.inc) | 控制器事件與本機閾值轉換有不同來源，確認事件不能代替重新取樣 |
 
-config_reader.inc 在 PATCH 前重新驗證 TLS、裝置識別及當前值，以 If-Match 限定資源版本。不使用無條件覆寫。BIOS 僅接受可寫的 Registry 列舉值，讀回 Settings 確認待生效值。config_json.inc 匯入受限於 256 KiB 及相同 UUID，差異畫面保留完整支援欄位快照供備份。帳號管理限可核對操作者身分的本機管理員，禁止修改自身，帳號集合分頁或超過 32 筆時停止。各資源間不具跨裝置交易保證。
+感測器畫面透過 `Device.sample` 取樣。主迴圈收取結果，更新記憶體中的最新讀值，並經儲存模組維護歷史。儀表板與機櫃檢視消費已有狀態，切換畫面無須另建一組設備連線。機櫃顯示時先判斷離線，再使用健康狀態，避免把舊的正常讀值當成當下狀態。
 
-靜態 IPv4 只修改目前連線介面。新端點只讀取公開 ServiceRoot，不轉送舊 Token。TLS 與 UUID 均符合時才更換本機端點，原排程的目標快照不跟著改動。無法驗證則保留原紀錄，重新探索並登入後再操作。模擬器利用兩個回送位址驗證此流程，測試模式下第二台故意回傳不同 UUID。
+### 6.2 Online Trend 如何計算
 
-## v0.5 事件與通知
+[sensors.h](../src/sensors.h) 將時段定為 900,000 毫秒，即 15 分鐘。`observe112()` 以 `(uuid, slot)` 為主鍵，只有時間較新或相同的觀測才能更新該筆資料。查詢取最近 24 小時，依目前仍納管的設備和目前群組範圍過濾，再逐時段加總 `online`。
 
-event_reader.inc 使用已登入工作階段建立獨立 HTTPS 讀取請求，從 EventService 的 ServerSentEventUri 接收 SSE，不需開啟外部回呼埠。每次讀取最多 6 秒，僅解析完整訊息，再重新連線。失敗立即以 Manager LogServices 補收，之後約每 30 秒重試。正常串流也定期核對日誌。最多四個事件背景工作。
+例如 A 在 10:02 在線、10:11 離線，B 在 10:08 在線。10:00 這一格對兩台設備各取最後一次觀測，合計為 **1 台在線**。若下一格完全沒有觀測，查詢保留 `-1` 表示缺值。這條曲線呈現各時段觀測到的在線台數，不能直接換算成設備可用率。24 小時視窗兩端可能各含部分時段，因此結果陣列預留 97 個位置。
 
-event_store.inc 以 UUID、事件識別碼及來源時間去重，以來源資源及等級抑制 300 秒內重複通知。OK 在已通知的告警後產生恢復通知。感測器狀態變化也進入同一張 events 表。每小時分批清理超過 90 天的事件及超過 365 天的電源稽核。Ack 僅更新本機旗標。
+## 7. 機櫃配置如何跨越多個模組
 
-event_ui.inc 在主執行緒更新 LVGL、查詢與輸出。notifications.cpp 管理 Windows 系統匣與提示音。delivery.cpp 以獨立 libcurl 連線傳送 HTTPS 或 SMTPS，不沿用裝置認證，不跟隨轉址。最多排隊 100 筆，退出時等待正在傳送的一筆，其餘不重送。
+[群組與作業儲存](../src/power_store.inc) 中的 `membership` 描述設備屬於哪個管理群組。[rack.h](../src/rack.h) 的 `RackSlot` 描述實體位置。兩者共用 UUID，改變位置不會自動調整權限。
 
-## v0.4 電源控制
+1. **讀取**。`rackLayout()` 將 `rack_slots` 與 `devices`、`membership` 關聯，依操作者可見範圍回傳位置。限制群組的帳號看不到其他群組占用的 U 位。
+2. **呈現**。[rack.inc](../src/rack.inc) 把每台設備展開到占用的 U 位。左欄從 42U 到 22U，右欄從 21U 到 1U。若起點為 20U、高度為 4U，便占用 20–23U。跨欄顯示仍只有一筆位置紀錄。
+3. **授權**。畫面先確認設備仍可見，`canEditRack()` 需要 `v` 和 `g`。`Grant::can()` 對非全域帳號排除 `g`，儲存函式還會執行 `require('g')`。
+4. **寫入**。`placeRack()` 在同一個 SQL 陳述式中檢查設備是否存在，以及同櫃其他 UUID 是否重疊。資料表限制櫃號為 1–99，最低位置為 1U，最高位置 `base + height - 1` 不得超過 42U。
+5. **衝突與移除**。若另一台已占用 23U，上述 4U 配置會被拒絕，原位置保留。`unplaceRack()` 只移除位置。解除納管則同時清除該設備的機櫃紀錄。
 
-power_ui.inc 產生有序的 UUID、端點與帳號快照。dispatch.inc 在 GUI 執行緒處理本機時間排程、以單調時鐘控制間隔。每次只派送一筆背景工作，同一工作階段的感測與控制以互斥鎖序列化。停止時等待已派送工作並取消後續項目。
+**設計取捨**。畫面只知道可見的占用情況，因此不能自行宣告空白列可用。最後的衝突檢查採用完整位置表，也可防止使用過期畫面覆蓋其他配置。
 
-power_redfish.inc 重新核對 TLS、UUID、唯一資源、標準 Action 路徑、支援值與狀態。每次最多一次 POST，成功後最多讀取四次，區分驗證成功、已接受但未驗證、略過與結果不明。沒有自動重送。BMC Reset 指 Manager 的 GracefulRestart。
+## 8. 有副作用的操作
 
-power_store.inc 在原 SQLite 加入 membership、jobs、targets、power_log。每個排程與有序清單在同一交易寫入。先保存下次時間才排隊，避免重新啟動後重播。歷史紀錄含端點、帳號、工作編號、動作與結果，不保存密碼或 Token。稽核資料為一般本機紀錄，未提供防竄改或自動清理。
+電源、設定、韌體和遠端功能共用設備身分及工作階段，但各自有不同的完成條件。接到 HTTP 回應、確認動作生效、完成整批作業，應分開判斷。
 
-## v0.3 取樣與儲存
+| 操作 | 執行路徑 | 失敗與支援邊界 |
+| --- | --- | --- |
+| 電源與排程 | [dispatch.inc](../src/dispatch.inc) → `Device.power` → [power_redfish.inc](../src/power_redfish.inc) | 派送前重新比對權限、UUID 對應的端點、帳號、登入及探索狀態。目標變更會跳過，背景工作異常可記為 `Unknown` |
+| 單台設定 | [config_ui.inc](../src/config_ui.inc) → `Device.configure` → [config_reader.inc](../src/config_reader.inc) | 依控制器支援的資源處理。變更管理位址會影響後續連線，須在新端點核對設備身分 |
+| BMC／BIOS 韌體 | [firmware_ui.inc](../src/firmware_ui.inc) → [firmware.h](../src/firmware.h) → `Device.firmwareCall` | 目前只對指定實驗環境建立派送回呼，未提供實機刷寫介面 |
+| 遠端主控台與虛擬媒體 | [remote_ui.inc](../src/remote_ui.inc) → `Device.remote` → [remote_reader.inc](../src/remote_reader.inc) | 依賴模擬器的 OEM 欄位、固定路徑與範例映像，不能當成通用 KVM 或實機掛載功能 |
 
-登入後由 Device 的 Reader 保留同一個 Redfish 工作階段。readings.inc 走訪 Chassis 與 Sensors，monitor.inc 限制最多四個背景取樣工作，每台裝置只允許一個。取樣完成後由主執行緒在同一筆 SQLite transaction 寫入 samples 與 alerts，依 limits 覆寫本機門檻。查詢範圍為左閉右開，裝置與感測器路徑隔離。重啟僅載入歷史，不自動登入。
+### 8.1 電源作業的兩個時間點
 
-Stop、重新登入、裝置移除、取樣錯誤或退出均會釋放工作階段。進行中的取樣完成後才釋放，登出採盡力而為。SQLite 查詢及 CSV 匯出仍在 UI 執行緒，大量資料可能造成操作延遲。後續可移至專用工作佇列。
+建立作業時，`jobs` 保存動作與時間，`targets` 保存目標及當時的端點和帳號。到期時，[dispatch.inc](../src/dispatch.inc) 重新判斷目標是否適用，先記錄派送，再逐台交給背景工作。相同作業尚在執行時，重疊的觸發會跳過。結果可從 `power_log` 追查。
 
-## v0.2 實作狀態
+若送出後連線中斷，控制器可能已執行操作。處理不明結果時應先重讀狀態，尤其不能將重新開機視為可無條件重送的請求。
 
-目前 main.cpp 與 detail.inc 管理畫面，discovery.cpp 執行探索與 UUID 複核，session.cpp 負責單次工作階段，storage.cpp 將資料寫入 SQLite，並包裝 Windows Credential Manager / Linux Secret Service。WinSQLite3 與 libcurl 採用本機函式庫，JSON 解析沿用 cJSON，模擬器使用 Python 標準庫。以下多模組架構為後續目標。
+### 8.2 韌體派送的停止條件
 
-登入按鈕只對本次探索到的相同 UUID 和端點生效。依序 POST SessionService/Sessions，持 Token 讀取根資源、Managers 集合及第一筆成員，以 DELETE 結束工作階段。資源連結僅支援同端點的相對路徑。背景工作回傳資料，LVGL 主執行緒更新畫面。單一登入作業執行中不允許離開詳情。應用程式尚無 RBAC 與遠端設定寫入功能。
+`fw::run()` 前的映像載入流程透過 OpenSSL 驗證清單簽章，並核對映像的 SHA-256。開始派送後有兩輪檢查。
 
-## 部署與依賴
+- 第一輪先讀取**全部目標**的型號與版本。任一型號不符、版本格式不明、降版或重裝，都會在首台送出前中止。
+- 第二輪依序處理每台設備。送出前重查一次，送出後再讀型號與版本。只有兩者皆符合預期才進入下一台。
 
-單一 C++17 桌面程式直接連線 BMC。Windows 10/11 使用 MSYS2 UCRT64 GCC，Ubuntu 使用 GCC，兩者共用 CMake + Ninja。以套件管理或 Git Submodule 固定相依版本。正式程式不依賴 Python。各平台須先驗證 LVGL 9.x 與 SDL2 後端的版本配對、輸入、縮放及中文顯示。
+任一步驟拋出錯誤便停止後續派送。若第二台失敗，第一台可能已更新成功。這是逐台驗證和停止機制，沒有跨設備的整批回滾。
 
-| 層次 | 目錄 | 責任 |
-|---|---|---|
-| 呈現 | src/gui/{screens,widgets,themes,fonts} | LVGL、SDL2、分頁、可重用清單及趨勢圖 |
-| 協調 | src/app、src/scheduler | 命令派送、排程、取消、進度與資源互斥 |
-| 裝置 | src/discovery、src/device、src/redfish | SSDP、身分比對、群組、能力清單、HTTPS 工作階段 |
-| 功能 | src/{sensor,power,firmware,bios,network,account,kvm} | 各功能的讀寫、驗證與結果判定 |
-| 事件 | src/event、src/notification | 訂閱、輪詢、去重、告警與通知 |
-| 基礎服務 | src/database、src/security、src/platform/{windows,linux} | SQLite3、權限、密鑰庫、系統匣及外部瀏覽器 |
+## 9. 資料保存、安全與還原
 
-入口為 src/main.cpp。根目錄含 CMakeLists.txt、README1.md、LICENSE、plan.md。docs/ 規劃 architecture.md、build.md、user-guide.md、security.md。其他目錄為 cmake/、resources/{icons,languages,images}、third_party/、simulator/、tests/{unit,integration,performance}、scripts/、packaging/{windows,linux}、sbom/。這是預定結構，尚未建立程式骨架。
+### 9.1 主要資料關係
 
-## 執行緒與資料流
+```mermaid
+erDiagram
+    devices ||--o| membership : "群組與標籤"
+    devices ||--o| rack_slots : "機櫃位置"
+    devices ||--o{ samples : "感測器歷史"
+    devices ||--o{ online_slots : "在線觀測"
+    devices ||--o{ events : "控制器事件"
+    jobs ||--o{ targets : "作業目標"
+    jobs ||--o{ power_log : "執行紀錄"
+    devices ||--o{ targets : "建立時的設備"
+```
 
-1. SDL2 主迴圈處理輸入及繪圖，僅主執行緒呼叫 LVGL。清單採分頁或可見列重用。畫面發出命令後立即返回。
-2. Controller 驗證操作人、群組範圍及目標能力，建立工作識別碼。探索與週期監控各自排程，透過有容量限制的佇列交付 std::thread 工作池。
-3. libcurl + OpenSSL 處理 HTTPS，nlohmann/json 解析回應。背景工作只回傳資料快照、進度與錯誤。主執行緒依裝置與請求版本丟棄過期結果，合併連續感測器更新。
-4. SQLite 由單一寫入執行緒批次提交。操作及稽核優先於歷史取樣。spdlog 診斷輸出遮蔽密碼、Token、Cookie 與含密鑰的網址。
-5. 完全退出時停止派送、保存未完成工作並關閉工作階段。已交由 BMC 執行的工作可能繼續，重啟時先查明狀態。
+此圖描述邏輯關係。作業目標包含建立當時的資料，執行時仍可能找不到原設備。不要把圖中的連線視為 SQLite 已設定的外鍵或連鎖刪除規則。
 
-## 探索與納管
+### 9.2 三層不同的信任判斷
 
-使用者選擇網卡及授權範圍。在本地鏈路使用 SSDP；跨 VLAN 與未公告節點使用允許範圍內可路由的 Redfish HTTPS 查詢。檢查公告位址及重新導向是否仍在範圍內。無路由、防火牆阻擋或缺少管理服務時列出未驗證原因，不宣稱已找齊。
+- **誰在使用桌面程式**。`access09::Grant` 結合角色、動作與範圍。群組 `Lab/A` 涵蓋 `Lab/A/One`，不涵蓋 `Lab/AB`。主迴圈定期檢查政策與受限範圍變更，條件改變時結束本次執行，避免繼續沿用舊授權。
+- **目前連到哪台設備**。探索所得端點仍需經 HTTPS 與 `verifyRoot()` 核對。實機連線可使用 `BMC_CA_FILE` 指定信任來源，展示環境使用測試 CA。兩者不可互相替代。
+- **設備允許什麼動作**。BMC 接受的帳號、Redfish 資源與設備能力決定實際可執行項目。本機管理者權限無法替代設備端授權。
 
-以 Redfish 服務根連結找到 Managers、Systems、Chassis 等資源，不假設固定裝置編號。區分管理服務、控制器與受管主機。優先比對有效 UUID，搭配序號及已信任身分。IP 僅為連線位置，識別碼缺失或衝突時要求人工核對。能力依實際資源與允許動作建立。
+### 9.3 資料庫生命週期
 
-分開記錄納管狀態、連線可達性、TLS、認證、PowerState、Health 及最後成功時間。憑證失敗或拒絕登入不等於離線。BMC 在線時主機仍可關機。
+正常模式使用 `devices.sqlite`，展示模式使用 `lab.sqlite`。備份名稱以 `devices-` 或 `lab-` 區分來源。`snapshot09()` 與 `restore09()` 負責資料庫快照與還原，系統認證庫中的密碼不隨快照搬移。快照仍含設備位址、帳號、作業及設定紀錄，應按管理資料保護。
 
-## 建議預設值
+啟動時指定 `--restore`，若目標資料庫已存在或備份名稱與模式不相符，程式會拒絕還原。還原先建立暫存資料庫，檢查來源結構與資料表，再將成功建立的資料庫複製到目標路徑。相容舊版備份時，允許缺少 `online_slots` 或 `rack_slots`。因此還原後清單存在但機櫃空白，可能只是來源備份沒有位置資料。
 
-| 項目 | 預設與處理 |
-|---|---|
-| 連線 / 請求 | 5 秒 / 15 秒，最多 16 個並行連線，代理關閉 |
-| 重試 | 暫時性讀取失敗最多重試 3 次，退避等待。拒絕認證、憑證錯誤及結果未知的寫入不自動重送 |
-| 探索 / 健康檢查 | 300 秒 / 30 秒，連續 3 輪無法連線判定離線 |
-| 感測器 | 5 秒，錯開節點排程，同一輪未結束不重疊。缺值不補零 |
-| 事件 | 優先使用 SSE，無需回呼端點。無法接收時每 30 秒輪詢。相同告警抑制 5 分鐘，恢復另行通知 |
-| 保存期限 | 感測器 30 天、事件 90 天、稽核 365 天，分批清理 |
-| 登入 | 閒置 15 分鐘鎖定，連續失敗 5 次暫時鎖定 |
+## 10. 維護與驗證
 
-## 身分與權限
+### 10.1 修改功能時從哪裡開始
 
-首次建立應用程式管理員。本機登入使用 Argon2id 雜湊，OS 登入將系統身分對應至應用程式角色。兩者均與 BMC 帳號分開。支援自訂角色及群組範圍。
+| 需求 | 先追查的路徑 | 最容易遺漏的情境 |
+| --- | --- | --- |
+| 新增設備讀值 | `sensors.h` → `readings.inc` → `monitor.inc` → `storage.cpp` → 畫面 | 缺值、單位不同、設備離線與舊資料庫 |
+| 新增批次操作 | `manage.h` → `session.cpp` → 調度與操作畫面 → 稽核 | 排程到期前帳號、端點或群組已改變 |
+| 增加位置欄位 | `rack.h` → `storage.cpp` → `rack.inc` → 備份還原 | 可見範圍以外的衝突及舊版快照 |
+| 變更語系或設定 | `resources/languages/` → `language.h` → `settings.inc` 與使用畫面 | 翻譯後文字長度、重新載入與取消未套用變更 |
 
-| 角色 | 預設權限 |
-|---|---|
-| Viewer | 總覽、感測器、事件查詢 |
-| Operator | Viewer 加探索、裝置管理、電源及 KVM |
-| Administrator | 全部操作，含韌體、BIOS、網路、帳號、認證、設定及稽核 |
+### 10.2 測試能證明什麼
 
-命令執行時再次檢查權限，敏感操作重新驗證。Windows Credential Manager 或 Ubuntu Secret Service 經 libsecret 保存 BMC 密碼。SQLite 僅保留密鑰參照。找不到或無法解鎖密鑰庫時暫停需認證的工作。TLS 預設驗證憑證，優先使用 Redfish Session，Token 僅存記憶體。外部 KVM 不在網址夾帶密碼或 Token。
+下表列出現有 CTest 入口與對應程式，供修改後選擇回歸範圍。
 
-## 工作一致性與復原
+| CTest 名稱 | 可追查的測試 | 主要驗證對象 |
+| --- | --- | --- |
+| `login_policy` | [login_password.cpp](../tests/login_password.cpp) | 空白讀取、驗證和儲存的順序 |
+| `access_policy` | [access_check.cpp](../tests/access_check.cpp) | 帳號、權限與群組邊界 |
+| `dashboard_offline`、`inventory_load` | [inventory.cpp](../tests/inventory.cpp)、[test_inventory.py](../tests/test_inventory.py) | 離線清單、趨勢、機櫃限制與資料載入 |
+| `integration` | [test.py](../tests/test.py) | 主程式與本機模擬器的整合行為 |
+| `firmware`、`remote` | [test_firmware.py](../tests/test_firmware.py)、[test_remote.py](../tests/test_remote.py) | 模擬環境中的派送、失敗處理與遠端操作 |
+| `ui_languages` | [ui_check.cpp](../tests/ui_check.cpp) | 多語介面與資源檢查 |
 
-- 批次操作確認時列出實際目標與差異。建議排程固定已確認的裝置清單，群組擴增不自動加入，執行前重新驗權。錯過的電源工作預設不補跑。高風險操作與批次操作須二次確認。
-- 每台裝置使用互斥控制，更新韌體時禁止衝突的重啟、斷電與設定寫入。先核對型號、供電、版本、雜湊與簽章。雜湊不能證明來源。未確認信任來源時停止自動部署。
-- 保存遠端工作識別碼，區分已接受、執行中、待重連、成功、失敗、結果未知。逐台驗證版本、設定或目標電源狀態。網路或韌體更新失敗時停止新派送，已開始者持續追蹤。
-- 修改網路後驗證原裝置身分才更新 IP。共用密碼若僅部分變更成功，為成功節點建立獨立參照，保留其他節點原設定。
-- SQLite 邏輯資料含裝置與端點、群組與標籤、角色與範圍、認證參照、取樣、事件、稽核、排程、逐台工作及韌體中繼資料。以裝置與時間索引歷史資料。還原後重新綁定密鑰，未驗證前暫停寫入排程。
-
-## 驗證環境
-
-simulator/ 使用 Python、FastAPI、JSON 設定及獨立 SSDP 回應模組，支援原生或 Docker。以不同識別碼和端點模擬登入、動態感測器、電源、韌體進度、事件及 BIOS。注入逾時、斷線、錯誤憑證、重複 UUID 與部分失敗。單元測試驗證資料解析與權限，整合測試驗證操作結果，效能測試量測佇列與儲存壓力。
-
-待實測項目包括平台系統匣可用性、不同廠商 KVM 入口、韌體信任來源與大量節點保存成本。模擬結果不能取代實機相容性驗證。
-
-## v0.7.1 本機認證
-
-詳情頁查詢目前命名空間、Profile 與帳號的儲存狀態。新增或取代密碼前顯示已知共用裝置，確認後由背景登入程序呼叫 withPassword。留空只讀，明確輸入且要求儲存時，驗證成功才寫入。Forget password 僅刪除這筆系統認證。移除裝置不連帶清除共用密碼。Windows 認證測試由獨立程序按需執行，避免一般回歸測試寫入使用者認證庫。
-
-## v0.8 Remote
-
-每次僅處理 Power 選定的一台裝置。UI 驗證探索結果、端點、帳號及 Session，背景工作共用裝置鎖，重新檢查 TLS、UUID、管理員狀態和 Lab 能力。僅本機 01、02 提供模擬介面。VirtualMedia 動作與 Boot PATCH 使用共用版本號及 If-Match，回讀媒體和開機設定後才回報成功。失敗不重試。主執行緒負責更新 LVGL、寫入 Audit 及呼叫 SDL_OpenURL。
-
-外部展示頁由模擬器在 127.0.0.1 動態 HTTP 埠提供，只顯示模擬畫面與本頁輸入，不接收 Token 或控制命令。管理 API 維持 HTTPS。映像為固定的 media.invalid 範例，沒有網路取檔功能。此實驗室介面不可直接套用至實機。
-
-## v0.9 身分與資料流程
-
-access09/users.txt 以四欄記錄主體、角色、群組與驗證資料。首次由工作區擁有者的 OS 身分建立全域管理員。系統登入使用 Windows SID 或 Linux UID。本機帳號經 OpenSSL Argon2id 驗證，使用 16 位元組隨機鹽、64 MiB、3 輪、1 lane 和 32 位元組結果，需 OpenSSL 3.2 以上。OS 模式不代替系統要求再次輸入 Windows 密碼。授權檔依賴 OS 檔案存取控制，與 SQLite 分離。管理工具僅接受全域 OS Administrator 新增帳號。
-
-受限探索只重新驗證已授權 UUID 的已知端點。事件查詢先套用群組條件再分頁。已登入的群組失效或政策變更時關閉應用程式，派送前重新核對。電源、設定、韌體、媒體、儲存或刪除密碼及手動備份在本機登入模式下要求再次驗證。系統登入模式會重查程序身分及政策。既有 BMC 工作階段不等於應用程式授權。
-
-備份使用 SQLite VACUUM INTO，檢查容量、完整性與資料表。還原至新的暫存庫，核對各表定義，拒絕非預期檢視和觸發器，以交易複製已知資料表，取消認證綁定並暫停排程，完成後才複製至不存在的目標。授權檔及認證庫均不隨庫還原。備份需要另行設定 OS 權限、保存及清理政策。
-
-## v0.10 About 與語言
-
-語系由 resources/languages 的 UTF-8 JSON 提供，缺詞時顯示英文。language.txt 只儲存使用者的語言選擇。主迴圈在 LVGL 事件回呼結束後重建畫面與字型，保留裝置連線。About 從建置標頭及執行期函式讀取版本，不查詢裝置。
-
-## v0.10.1
-
-src/about.inc 使用 LVGL 元件繪製圖示與六個分頁，切換分頁只重建內容區。SBOM 讀取執行檔旁的 sbom.cdx.json，限制 1 MiB，未提供時顯示提示。
-
-## v0.11 Dashboard
-
-src/dashboard.inc 從已授權的本機清單產生摘要，探索結果獨立顯示。每台取樣成功且工作階段有效時記為在線，取樣時無法連線或逾時記為離線，憑證錯誤、登入失敗或尚未取樣則為連線未知。健康採最近登入的管理控制器狀態與感測器的最高嚴重度，失去連線後顯示未知。頁尾時間為可見範圍最近一次成功取樣時間。
-
-統計卡與篩選共用判斷式。側欄、各頁頁碼及篩選條件保留於工作階段。批次選取只保存 UUID，建立電源草稿前再次檢查權限並查回目前帳號及端點。離線測試使用 tests/dashboard_fixture.inc 替換資料來源與外部操作，覆蓋同一份 LVGL 畫面程式。
-
-## v0.11.3 設定中心
-
-preferences.h 定義 22 個欄位、預設值、範圍及權限。設定檔以帳號識別碼的十六進位字串分隔，僅保存選項索引。檔名編碼不提供保密性，資料目錄仍應以作業系統權限保護。沒有個人偏好時沿用既有 language.txt。啟動選項讀取 Windows 目前使用者的實際設定，載入偏好檔不會自行寫入登入啟動項。
-
-settings.inc 編輯草稿。settings_runtime.inc 在 GUI 主迴圈重新驗證權限，載入語言資源並以暫存檔替換偏好。切換畫面時先刪除使用舊字型的物件，然後釋放舊字型。取樣間隔、資料保留及通知等偏好由各元件使用，背景工作的逾時與外部通道開關透過原子變數傳遞。
-
-config_entry.inc 重新檢查裝置識別、帳號、端點及授權，然後交由既有的設定流程讀取。模擬開機操作使用獨立的單台目標，不覆蓋電源批次草稿。離線測試以模擬身分及測試資料夾驗證套用、重載、診斷匯出及目標隔離，不寫入 Windows 啟動項或實體 BMC。
-
-## Dashboard 監控摘要（v0.11.1）
-
-overview.inc 依 dashboard.inc 的授權摘要建立兩份互斥分類，先計數、後分頁。健康以 LVGL arc 分段呈現，電源以比例條呈現。各類別另列精確台數。event_store.inc 以裝置及群組關聯篩選通知事件，按序號倒序取三筆，畫面再以可見 UUID 核對。收到新告警或完成電源操作後，由 GUI 主迴圈更新摘要。
-
-host_power.h 只接受本機會話所指的標準 Systems 集合和唯一成員，拒絕分頁或不明確的集合。登入時的唯讀查詢沿用既有 TLS 與工作階段。無法讀取時不推論電源狀態。上次讀值只留在記憶體，重新登入時覆寫，移除裝置時清除。
-
-### v0.11.2 在線趨勢與裝置查詢
-
-SQLite 的 online_slots 依 UUID 和 15 分鐘時段保留時間戳最新的連線結果。成功採樣記為在線，明確無法連線記為離線。查詢使用過去 24 小時（不含起點，包含現在），首尾可能為部分時段，因此最多 97 點。依目前仍納管的裝置及可檢視群組聚合。缺樣以 LV_CHART_POINT_NONE 留白，不延用上一筆。舊備份缺少此表時從空歷史開始。
-
-裝置清單從授權後的完整快照先篩選、排序，再分頁。搜尋比對 ASCII 大小寫不敏感的子字串。群組以斜線為階層邊界。排序以 UUID 打破平手，缺值置末。首頁摘要不受清單條件影響。
+已完成建置時，在專案根目錄執行 `ctest --test-dir build --output-on-failure`。Windows 認證庫的實際讀寫另見 [test_vault.py](../tests/test_vault.py)。登入邏輯測試不會證明目前 Windows 使用者能讀寫認證庫。模擬測試也不涵蓋實體管理網路的多播傳遞、特定 BMC 的 Redfish 差異或硬體更新行為。
