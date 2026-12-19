@@ -19,3 +19,4 @@ bios-*.json
 *.p12
 /firmware/
 /lab-signing.pub
+access09/

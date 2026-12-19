@@ -1,4 +1,40 @@
-# lvgl-bmc-manager 0.8.0-dev
+# lvgl-bmc-manager 0.9.0-dev
+
+## v0.9 權限及備份
+
+第一次開啟新資料目錄時，程式將目前 Windows SID 或 Linux UID 登記為該工作區的 Administrator。更新舊版請先備份，再由預定管理員首次啟動。預設 Windows 目錄為 `%APPDATA%/LVGL/BMCManager`。若有指定 BMC_DATA_DIR，請使用該目錄。角色及群組顯示在左側。BMC 的 operator 帳號與應用程式角色分開。
+
+**信任邊界**　這是桌面應用程式內的權限檢查。資料目錄、資料庫和 access09 目錄須由可信任的 OS 帳號管理，禁止其他人修改授權規則或替換目錄。可直接存取資料庫或以相同系統身分執行其他程式的人仍可接觸資料。不要將同一 Windows 帳戶交給不可信的使用者共用。刪除整個 access09 目錄會觸發首次建立流程。
+
+關閉管理程式後，在 Windows 套件資料夾用 PowerShell 執行以下範例。請先在 Groups 將要顯示的裝置指派至 Lab/Rack1，再新增受限帳號。
+
+```powershell
+$dir = Join-Path $env:APPDATA 'LVGL/BMCManager'
+.\access_admin.exe
+.\access_admin.exe $dir local:reader Viewer Lab/Rack1
+.\manager.exe --local reader
+```
+
+access_admin 不帶參數只顯示系統身分。全域 OS 管理員可新增 local:名稱 或 os:SID，指定角色及單一群組子樹。全域範圍填 `"*"`。本機密碼請在工具提示時輸入兩次，限 12–128 個可列印 ASCII 字元，登入時按 Enter 送出。管理員可在程式關閉時編輯 access09/users.txt 調整角色、範圍或移除一整列撤銷帳號。請保留可登入的 OS 管理員。帳號重複或格式錯誤會拒絕登入。不可公開或提交這個檔案。
+
+| 角色 | 操作 |
+|---|---|
+| Viewer | 已納管清單、歷史感測器、事件查詢 |
+| Operator | Viewer 加探索、手動輸入 BMC 密碼登入、管理裝置、電源、KVM、事件確認與匯出 |
+| Administrator | 包含設定、韌體、媒體、開機、認證、群組與稽核。群組限定時仍禁止共用認證、跨群組管理、刪除裝置、排程、稽核和備份 |
+| Custom:vdmp | 自訂權限範例。v 查閱、d 探索、m 納管與匯出、p 電源、k 主控台、c 設定與媒體、f 韌體、s 共用認證、g 群組、a 稽核與備份。須含 v。需登入 BMC 的動作也需要 d 和 m |
+
+群組比對區分大小寫。規則中的路徑不含空格。受限使用者只對已納管且在授權群組及目前網段內的端點重新驗證，不能列舉其他群組。管理整個網段的 CLI 探索需要全域 d。修改權限後請重新登入。
+
+### 備份及還原
+
+全域具 a 權限者開啟既有庫時每天自動備份一次（UTC 日期）。Power & groups → Audit → Backup inventory 可手動建立。快照留在資料目錄，請另行保護及安排保留期限。備份含管理資料、帳號、事件、歷史與群組，不含系統認證庫或 access09 規則。檔案沒有加密或簽章，僅可使用可信來源的備份。
+
+1. 關閉所有使用中程式，保留原始庫及其 SQLite 附屬檔。建議在獨立測試目錄演練。還原不覆蓋現有資料庫。
+2. 將完整備份放入對應資料目錄。執行 `.\manager.exe --restore lab-manual-時間戳.sqlite`，將檔名換成實際名稱。正式管理庫需指定原先核准的 --scope，使用 devices- 開頭的備份。
+3. 還原會清空裝置的 Profile 和帳號綁定，停用所有排程。重新驗證裝置及登入後，逐項檢查並核准排程。失敗時檢查資料目錄是否留下 .restore- 暫存庫。
+
+測試指令與結果見 [v0.9 測試紀錄](docs/validation-0.9.md)。
 
 ## v0.8 Remote 本機展示
 
