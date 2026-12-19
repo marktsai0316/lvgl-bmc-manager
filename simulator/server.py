@@ -23,6 +23,30 @@ def certificate():
                     'subjectAltName=IP:127.0.0.1,IP:127.0.0.2,DNS:localhost','-keyout','test.key',
                     '-out','test.pem'],check=True,stderr=subprocess.PIPE,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
 
+    # Disposable signing authority for this loopback demo only.
+    import hashlib
+    def sign(*args,data=None):
+        return subprocess.run([cmd,*args],input=data,check=True,capture_output=True,
+            creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0)).stdout
+    private=sign('genpkey','-algorithm','RSA','-pkeyopt','rsa_keygen_bits:2048')
+    Path('lab-signing.pub').write_bytes(sign('pkey','-pubout',data=private))
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        keyfile=Path(tmp)/'sign.key'
+        keyfile.write_bytes(private)
+        for kind,version in [('BMC','2.1.0'),('BIOS','1.7.0')]:
+            folder=Path('firmware')/kind
+            folder.mkdir(parents=True,exist_ok=True)
+            image=f'LAB-{kind}-{version}'.encode()
+            digest=hashlib.sha256(image).hexdigest()
+            manifest=('\n'.join([kind,'Lab Controller',version,'Simulator release '+version,digest,''])).encode()
+            (folder/'manifest').write_bytes(manifest)
+            (folder/'image.bin').write_bytes(image)
+            (folder/'signature').write_bytes(sign('dgst','-sha256','-sign',str(keyfile),
+                str(folder/'manifest')))
+            images[kind]=(image,version)
+
+images={}
 import secrets,math,datetime
 sessions={}
 lab_code=os.environ.get("BMC_LAB_ONETIME") or secrets.token_hex(6)
@@ -52,6 +76,19 @@ class Service(http.server.BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_POST(self):
+        if self.path=='/redfish/v1/UpdateService/LabPush':
+            if not self.session():return self.send_error(401)
+            size=int(self.headers.get('Content-Length',0))
+            if not 0<size<=1024:return self.send_error(400)
+            data=json.loads(self.rfile.read(size))
+            kind=data.get('Component')
+            if kind not in images or data.get('Image')!=images[kind][0].hex():return self.send_error(400)
+            audit(f'firmware {self.server.server_port} {kind}')
+            if self.server.server_port==cfg['base']+3:return self.send_error(503)
+            with self.server.config['lock']:
+                if self.server.config[kind]==images[kind][1]:return self.send_error(409)
+                self.server.config[kind]=images[kind][1]
+            return self.respond({'TaskState':'Completed'})
         if self.path=='/test-event' and os.getenv('BMC_SIM_AUDIT'):
             payload=json.loads(self.rfile.read(min(2048,int(self.headers.get('Content-Length',0)))))
             if payload.get('severity')=='Critical' and not self.headers.get('X-Auth-Token'):
@@ -202,6 +239,11 @@ class Service(http.server.BaseHTTPRequestHandler):
         self.send_response(204)
         self.end_headers()
     def do_GET(self):
+        if self.path=='/redfish/v1/UpdateService':
+            if not self.session():return self.send_error(401)
+            return self.respond({'LabPush':'/redfish/v1/UpdateService/LabPush',
+                'Model':'Other' if self.server.server_port==cfg['base']+4 else 'Lab Controller',
+                'BMC':self.server.config['BMC'],'BIOS':self.server.config['BIOS']})
         if self.path=='/redfish/v1/' and self.server.server_address[0]!=self.server.config['ip']:
             return self.send_error(404)
         resource=self.config_resource()
@@ -213,7 +255,7 @@ class Service(http.server.BaseHTTPRequestHandler):
         if self.path in ('/redfish/v1/Systems',system_uri):
             if not self.session(): return self.send_error(401)
             if self.path==system_uri:
-                return self.respond({'BiosVersion':'Lab 1.6','Bios':{'@odata.id':system_uri+'/Bios'},'PowerState':self.server.power,'LastResetTime':self.server.host_reset,
+                return self.respond({'BiosVersion':self.server.config['BIOS'],'Bios':{'@odata.id':system_uri+'/Bios'},'PowerState':self.server.power,'LastResetTime':self.server.host_reset,
                     'Actions':{'#ComputerSystem.Reset':{'target':reset_uri,
                     'ResetType@Redfish.AllowableValues':capabilities(self.server)}}})
             return self.respond({'Members':[{'@odata.id':system_uri}]})
@@ -262,7 +304,7 @@ class Service(http.server.BaseHTTPRequestHandler):
             if self.path=='/redfish/v1/Managers':
                 data={'Members':[{'@odata.id':url}]}
             elif self.path==url:
-                data={'LastResetTime':self.server.bmc_reset,'Actions':{'#Manager.Reset':{'target':bmc_uri,'ResetType@Redfish.AllowableValues':['GracefulRestart']}},'Model':'Lab Controller','FirmwareVersion':'2.0.1','Status':{'Health':'OK'}}
+                data={'LastResetTime':self.server.bmc_reset,'Actions':{'#Manager.Reset':{'target':bmc_uri,'ResetType@Redfish.AllowableValues':['GracefulRestart']}},'Model':'Lab Controller','FirmwareVersion':self.server.config['BMC'],'Status':{'Health':'OK'}}
             else:
                 return self.send_error(404)
             self.send_response(200)
@@ -301,7 +343,7 @@ if __name__ == '__main__':
         server.socket = ctx.wrap_socket(server.socket,server_side=True)
         server.power='On'
         server.bmc_reset=server.host_reset='2026-01-01T00:00:00Z'
-        server.config={'pending':{},'ip':host,'hostname':'lab-%02d'%i,'rev':1,'lock':threading.Lock(),'accounts':{
+        server.config={'BMC':'2.0.1','BIOS':'1.6.0','pending':{},'ip':host,'hostname':'lab-%02d'%i,'rev':1,'lock':threading.Lock(),'accounts':{
             '1':{'UserName':'operator','Enabled':True,'Locked':False,'RoleId':'Administrator'},
             '2':{'UserName':'standby','Enabled':True,'Locked':False,'RoleId':'Administrator'},
             '3':{'UserName':'viewer','Enabled':False,'Locked':False,'RoleId':'ReadOnly'}}}
