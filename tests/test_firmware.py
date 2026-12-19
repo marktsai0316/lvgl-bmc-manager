@@ -1,0 +1,23 @@
+"""Run the C++ firmware checks against disposable HTTPS endpoints."""
+import os
+from pathlib import Path
+import secrets
+import subprocess
+import sys
+import tempfile
+
+binary = Path(sys.argv[1]).resolve()
+server = Path(__file__).resolve().parents[1]/"simulator"/"server.py"
+env = dict(os.environ, BMC_LAB_ONETIME=secrets.token_hex(6), BMC_SIM_AUDIT="1")
+with tempfile.TemporaryDirectory() as tmp:
+    proc = subprocess.Popen([sys.executable, server], cwd=tmp, env=env, stdout=subprocess.PIPE)
+    try:
+        assert proc.stdout.readline().strip()==b"READY"
+        subprocess.run([binary], cwd=tmp, env=env, check=True, timeout=40)
+        audit=(Path(tmp)/"sim.audit").read_text().splitlines()
+        assert [v for v in audit if v.startswith("firmware ")]==[
+            "firmware 18443 BMC","firmware 18441 BMC","firmware 18442 BMC","firmware 18441 BIOS"]
+        assert audit.count("logout")==4
+    finally:
+        proc.terminate()
+        proc.wait(timeout=5)
