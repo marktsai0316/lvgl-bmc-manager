@@ -66,7 +66,36 @@ def capabilities(server):
         values=['On','GracefulShutdown','GracefulRestart']
     return values
 
+media_uri=manager_uri+'/VirtualMedia/1'
+images08={'https://media.invalid/rescue.iso','https://media.invalid/boot.img'}
+
+class Console08(http.server.BaseHTTPRequestHandler):
+    # Static loopback demo only. No Redfish session, network requests or host input.
+    def log_message(self,*args): pass
+    def do_GET(self):
+        if self.path not in ('/1','/2'):return self.send_error(404)
+        page="""<!doctype html><meta charset=utf-8><title>Lab console</title>
+        <body style="background:#0a1525;color:#51dfcd;font:20px monospace;padding:6vw">
+        <h1>Lab BMC 0%s / HTML5 console</h1><p>Simulation only. Input stays in this tab.</p>
+        <canvas width="800" height="300" style="background:#122437;max-width:100%%"></canvas>
+        <script>const c=document.querySelector('canvas'),g=c.getContext('2d');
+        g.font='22px monospace';g.fillStyle='#efffff';
+        function show(t){g.clearRect(0,0,800,300);g.fillText('Lab POST   /   Memory OK',32,55);g.fillText(t,32,122)}
+        show('Press a key or click here');onkeydown=e=>show('Key: '+e.key);c.onclick=e=>show('Pointer: '+e.offsetX+', '+e.offsetY)</script>"""%self.path[1:]
+        self.send_response(200)
+        self.send_header('Content-Type','text/html; charset=utf-8')
+        self.send_header('Cache-Control','no-store')
+        self.send_header('Content-Security-Policy',"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'")
+        self.end_headers()
+        self.wfile.write(page.encode())
+
 class Service(http.server.BaseHTTPRequestHandler):
+    def remote08(self):
+        return self.server.server_port-cfg['base'] in (1,2)
+    def allowed08(self):
+        a=self.server.config['accounts']['1']
+        return self.remote08() and a['Enabled'] and not a['Locked'] and a['RoleId']=='Administrator'
+
     def respond(self,obj):
         data=json.dumps(obj).encode()
         self.send_response(200)
@@ -76,6 +105,23 @@ class Service(http.server.BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_POST(self):
+        if self.path.startswith(media_uri+'/Actions/VirtualMedia.'):
+            if not self.session() or not self.allowed08():return self.send_error(403)
+            n=int(self.headers.get('Content-Length',0))
+            if not 0<n<512:return self.send_error(400)
+            payload=json.loads(self.rfile.read(n))
+            state=self.server.config
+            with state['lock']:
+                if self.headers.get('If-Match')!='"%d"'%state['rev']:return self.send_error(412)
+                op=self.path.split('.')[-1]
+                if op=='InsertMedia' and not state['image'] and payload.get('Image') in images08 and payload.get('WriteProtected') is True:
+                    state['image']=payload['Image']
+                elif op=='EjectMedia' and state['image'] and payload=={}:
+                    state['image']=''
+                else:return self.send_error(400)
+                state['rev']+=1
+                audit('media '+op)
+            return self.respond({})
         if self.path=='/redfish/v1/UpdateService/LabPush':
             if not self.session():return self.send_error(401)
             size=int(self.headers.get('Content-Length',0))
@@ -110,6 +156,9 @@ class Service(http.server.BaseHTTPRequestHandler):
             elif kind!='Nmi':
                 self.server.power='On'
                 self.server.host_reset=stamp
+                with self.server.config['lock']:
+                    self.server.config['boot']=''
+                    self.server.config['rev']+=1
             self.send_response(204)
             self.end_headers()
             return
@@ -219,7 +268,12 @@ class Service(http.server.BaseHTTPRequestHandler):
         payload=json.loads(self.rfile.read(size))
         with state['lock']:
             if self.headers.get('If-Match')!='"%d"'%state['rev']: return self.send_error(412)
-            if self.path==system_uri+'/Bios/Settings':
+            if self.path==system_uri:
+                if not self.allowed08():return self.send_error(403)
+                target=payload.get('Boot',{}).get('BootSourceOverrideTarget')
+                if target not in ('Cd','Usb','Pxe') or payload!={'Boot':{'BootSourceOverrideTarget':target,'BootSourceOverrideEnabled':'Once'}}:return self.send_error(400)
+                state['boot']=target
+            elif self.path==system_uri+'/Bios/Settings':
                 key,value=next(iter(payload['Attributes'].items()))
                 if value not in {'BootMode':['UEFI','Legacy'],'HyperThreading':['Enabled','Disabled'],'SerialConsole':['Enabled','Disabled']}.get(key,[]):return self.send_error(400)
                 state['pending'][key]=value
@@ -239,6 +293,12 @@ class Service(http.server.BaseHTTPRequestHandler):
         self.send_response(204)
         self.end_headers()
     def do_GET(self):
+        if self.path==media_uri:
+            if not self.session() or not self.allowed08():return self.send_error(403)
+            state=self.server.config
+            with state['lock']:
+                return self.respond({'Image':state['image'],'Inserted':bool(state['image']),'WriteProtected':True,
+                    '@odata.etag':'"%d"'%state['rev'],'Actions':{'#VirtualMedia.'+op:{'target':media_uri+'/Actions/VirtualMedia.'+op} for op in ('InsertMedia','EjectMedia')}})
         if self.path=='/redfish/v1/UpdateService':
             if not self.session():return self.send_error(401)
             return self.respond({'LabPush':'/redfish/v1/UpdateService/LabPush',
@@ -255,7 +315,11 @@ class Service(http.server.BaseHTTPRequestHandler):
         if self.path in ('/redfish/v1/Systems',system_uri):
             if not self.session(): return self.send_error(401)
             if self.path==system_uri:
-                return self.respond({'BiosVersion':self.server.config['BIOS'],'Bios':{'@odata.id':system_uri+'/Bios'},'PowerState':self.server.power,'LastResetTime':self.server.host_reset,
+                state=self.server.config
+                with state['lock']:
+                    extra={'Boot':{'BootSourceOverrideTarget':state['boot'],'BootSourceOverrideEnabled':'Once' if state['boot'] else 'Disabled',
+                        'BootSourceOverrideTarget@Redfish.AllowableValues':['Cd','Usb','Pxe']},'@odata.etag':'"%d"'%state['rev']} if self.remote08() else {}
+                return self.respond({**extra,'BiosVersion':self.server.config['BIOS'],'Bios':{'@odata.id':system_uri+'/Bios'},'PowerState':self.server.power,'LastResetTime':self.server.host_reset,
                     'Actions':{'#ComputerSystem.Reset':{'target':reset_uri,
                     'ResetType@Redfish.AllowableValues':capabilities(self.server)}}})
             return self.respond({'Members':[{'@odata.id':system_uri}]})
@@ -304,7 +368,9 @@ class Service(http.server.BaseHTTPRequestHandler):
             if self.path=='/redfish/v1/Managers':
                 data={'Members':[{'@odata.id':url}]}
             elif self.path==url:
-                data={'LastResetTime':self.server.bmc_reset,'Actions':{'#Manager.Reset':{'target':bmc_uri,'ResetType@Redfish.AllowableValues':['GracefulRestart']}},'Model':'Lab Controller','FirmwareVersion':self.server.config['BMC'],'Status':{'Health':'OK'}}
+                data={'LastResetTime' :self.server.bmc_reset,'Actions':{'#Manager.Reset':{'target':bmc_uri,'ResetType@Redfish.AllowableValues':['GracefulRestart']}},'Model':'Lab Controller','FirmwareVersion':self.server.config['BMC'],'Status':{'Health':'OK'}}
+                if self.remote08():
+                    data['Oem']={'Lab':{'ConsolePort':console08.server_port,'Media':media_uri}}
             else:
                 return self.send_error(404)
             self.send_response(200)
@@ -337,13 +403,15 @@ if __name__ == '__main__':
     ctx.load_cert_chain('test.pem','test.key')
     udp = socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
     udp.bind((host,19190))
+    console08=http.server.ThreadingHTTPServer((host,0),Console08)
+    threading.Thread(target=console08.serve_forever,daemon=True).start()
     servers = []
     for i in range(1,cfg['count']+1):
         server = http.server.ThreadingHTTPServer((host,cfg['base']+i),Service)
         server.socket = ctx.wrap_socket(server.socket,server_side=True)
         server.power='On'
         server.bmc_reset=server.host_reset='2026-01-01T00:00:00Z'
-        server.config={'BMC':'2.0.1','BIOS':'1.6.0','pending':{},'ip':host,'hostname':'lab-%02d'%i,'rev':1,'lock':threading.Lock(),'accounts':{
+        server.config={'image':'','boot':'','BMC':'2.0.1','BIOS':'1.6.0','pending':{},'ip':host,'hostname':'lab-%02d'%i,'rev':1,'lock':threading.Lock(),'accounts':{
             '1':{'UserName':'operator','Enabled':True,'Locked':False,'RoleId':'Administrator'},
             '2':{'UserName':'standby','Enabled':True,'Locked':False,'RoleId':'Administrator'},
             '3':{'UserName':'viewer','Enabled':False,'Locked':False,'RoleId':'ReadOnly'}}}
