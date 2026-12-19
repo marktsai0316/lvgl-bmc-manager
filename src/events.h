@@ -9,6 +9,7 @@ struct EventBatch {
 };
 using EventReader=std::function<EventBatch(bool,bool)>;
 void eventTables();
+LogRows recentAlerts111();
 bool saveNotice(const std::string&,const Notice&,long long);
 LogRows eventRows(std::string,std::string,std::string,long long,int,int);
 void acknowledge(const std::string&);
@@ -16,5 +17,7 @@ void cleanEvents(long long);
 void bindNotificationWindow(unsigned);
 void desktopNotice(const std::string&,bool);
 void closeNotifications();
+bool startup113(bool,bool);
+void minimize113();
 bool externalEnabled();
 bool deliverNotice(std::string,bool);

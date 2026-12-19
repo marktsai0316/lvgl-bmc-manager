@@ -1,3 +1,4 @@
+#include "preferences.h"
 #include "events.h"
 #include "transport.h"
 #include <memory>
@@ -61,13 +62,13 @@ bool sendOne(bool mail,bool test,string url,string payload){
 }
 }
 bool externalEnabled(){
-    return setting("BMC_NOTIFY")=="1"&&(!setting("BMC_WEBHOOK").empty()||!setting("BMC_SMTP").empty());
+    return setting("BMC_NOTIFY")=="1"&&((prefs::hook&&!setting("BMC_WEBHOOK").empty())||(prefs::mail&&!setting("BMC_SMTP").empty()));
 }
 bool deliverNotice(string payload,bool test){
     try{
         if(!test&&!externalEnabled())return false;
-        bool hook=sendOne(false,test,test?"https://127.0.0.1:18441/test-event":setting("BMC_WEBHOOK"),payload);
-        bool mail=sendOne(true,test,test?"smtps://127.0.0.1:18451":setting("BMC_SMTP"),payload);
+        bool hook=(!test&&!prefs::hook)||sendOne(false,test,test?"https://127.0.0.1:18441/test-event":setting("BMC_WEBHOOK"),payload);
+        bool mail=(!test&&!prefs::mail)||sendOne(true,test,test?"smtps://127.0.0.1:18451":setting("BMC_SMTP"),payload);
         return hook&&mail;
     }catch(...){return false;}
 }

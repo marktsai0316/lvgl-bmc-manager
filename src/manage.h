@@ -22,6 +22,7 @@ struct Device {
     Configure configure;
     fw::Call firmwareCall;
     RemoteCall remote;
+    std::string hostPower;
 };
 using Inventory=std::map<std::string,Device>;
 void openInventory(const std::string& path,bool lab);

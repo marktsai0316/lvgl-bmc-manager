@@ -1,0 +1,121 @@
+// \u50c5\u5728\u8a18\u61b6\u9ad4\u6a21\u64ec\u8cc7\u6599\u8207\u64cd\u4f5c\uff0c\u7121\u7db2\u8def\u8207\u8a2d\u5099\u5beb\u5165\u3002
+#include "discovery.h"
+#include "power.h"
+#include "sensors.h"
+#include "access.h"
+int page=0,filterMode=0;
+bool active=false,managedOnly=false;
+string status="Ready",rangeName="Local demo";
+Report report;
+vector<Node> rows;
+lv_obj_t *tableBox,*statusLabel,*actionLabel,*pager,*filterLabel,*listBtn,*eventBadge;
+string fmt(double v){return to_string(int(v));}
+int hue(string s){return s=="OK"?teal:s=="Warning"?0xffc467:s=="Critical"?0xff818a:muted;}
+bool canScan11(){return true;}
+bool lab11(){return true;}
+bool canBatch11(){return true;}
+bool saved11(string){return false;}
+string scopeName11(){return "Operator / Lab";}
+string time11(long long t){return t==3?"2026-12-19 10:00:00":t==2?"2026-12-19 09:58:12":"2026-12-19 09:56:41";}
+int inspected=0,staged=0;
+void detail11(Node,bool){inspected++;}
+void navigate11(int){}
+void discovery11(){}
+void batch11(const vector<string>& ids){staged=int(ids.size());}
+namespace dash11 {struct Summary;vector<Summary> snapshot11();}
+bool recovered111=false,empty111=false;
+LogRows alerts111(){
+    if(empty111)return {};
+    return {{"1","3",recovered111?"OK":"Critical",recovered111?"CPU temperature normal":"CPU temperature high"},
+            {"2","2","Warning","Fan speed low"},{"5","1","OK","Voltage normal"},{"13","0","Critical","Hidden device"}};
+}
+Trend112 online112(){
+    Trend112 bins;bins.fill(-1);
+    if(!empty111)for(int i=0;i<97;i++)if(i<39||i>45)
+        bins[i]=i==96?10:clamp(8+i/25+int(round(1.2*sin(i*.19)))+(i%8==0?1:0),0,12);
+    return bins;
+}
+#include "dashboard.inc"
+vector<dash11::Summary> dash11::snapshot11(){
+    vector<Summary> out;
+    if(empty111)return out;
+    access09::Grant grant{"local","Operator","Lab","vp","-"};
+    for(int i=1;i<=13;i++){
+        if(!grant.allows('v',i==13?"LabOther":"Lab/A"))continue;
+        string n=to_string(i);
+        Samples s={{"CPU","CPU temperature","C",i==1&&!recovered111?95.:i==2?83.:41.+i,80,90},
+                   {"Fan","CPU fan","RPM",1200.+i*50,850,550,true}};
+        out.push_back(summarize({n,"Server "+n,"192.0.2."+n,false},"1.0."+n,
+            i==3?"Off":i==4?"":"On",i!=4,i==3,"OK",s,i==4?0:3));
+        out.back().group=i<=6?"Lab/A":"Lab/B/West";
+    }
+    return out;
+}
+void testDashboard11(){
+    using namespace dash11;
+    auto expect=[](bool v,int line=__builtin_LINE()){if(!v)throw runtime_error("Dashboard check failed "+to_string(line));};
+    auto click=[](lv_obj_t* o){lv_obj_send_event(o,LV_EVENT_CLICKED,nullptr);};
+    auto unknown=summarize({"X","Test","",false},"","",false,false,"OK",{},0);
+    expect(unknown.link=="Unknown"&&unknown.health=="Unknown"&&unknown.cpu=="-"&&unknown.power=="-");
+    auto critical=summarize({"Y","Test","",false},"","",true,false,"OK",
+        {{"Fan","Fan","RPM",400,800,500,true},{"CPU","CPU","C",85,80,90}},1);
+    expect(critical.health=="Critical"&&critical.fan=="400"&&critical.cpu=="85 C");
+    auto totals=[](){
+        Distribution d;
+        for(auto& r:visible)d.add(r);
+        return d;
+    };
+    expect(shownAlerts==3&&lv_obj_get_child_count(tableBox)==3);
+    auto first=totals();
+    expect(first.health==array<int,4>{8,1,1,2}&&first.power==array<int,3>{10,1,1});
+    page=3;render();expect(lv_obj_get_child_count(tableBox)==3&&rows[9].uuid=="10");
+    page=0;recovered111=true;render();
+    expect(totals().health==array<int,4>{9,1,0,2}&&totals().power==first.power);
+    expect(string(lv_label_get_text(lv_obj_get_child(lv_obj_get_child(overview,1),5)))==tr("Recovered"));
+    empty111=true;render();expect(rows.empty()&&!shownAlerts&&totals().power==array<int,3>{});
+    empty111=false;recovered111=false;render();
+    int counts[]={12,10,1,1,1,2};
+    for(int i=0;i<6;i++){
+        expect(atoi(lv_label_get_text(numbers[i]))==counts[i]);
+        click(stats[i]);expect(view==InventoryView&&int(rows.size())==counts[i]);
+        if(i==4)expect(rows[0].uuid=="1"&&visible[0].link=="Online");
+    }
+    click(stats[0]);
+    click(lv_obj_get_child(lv_obj_get_child(tableBox,0),0));
+    page++;render();
+    click(lv_obj_get_child(lv_obj_get_child(tableBox,0),0));
+    expect(string(lv_label_get_text(batch))==tr("Batch Power Control")+"  (2)");
+    click(lv_obj_get_parent(batch));expect(staged==2);
+    picked.resize(1000);selection();lv_obj_update_layout(batch);
+    expect(lv_obj_get_width(batch)+16<=lv_obj_get_width(lv_obj_get_parent(batch)));
+    picked.resize(2);selection();
+    report.nodes={{"A","Lab A","192.0.2.30",true},{"B","Lab B","192.0.2.31",false}};
+    click(nav[1]);expect(rows.size()==2);
+    click(lv_obj_get_parent(filterLabel));expect(rows.size()==1&&rows[0].uuid=="A");
+    click(nav[2]);expect(page==1&&rows.size()==12);
+    click(lv_obj_get_parent(clearBtn));expect(picked.empty());
+    click(nav[4]);inspected=0;click(lv_obj_get_child(tableBox,0));expect(inspected==1);
+    click(lv_obj_get_parent(foldBtn));expect(folded);
+    click(lv_obj_get_parent(foldBtn));expect(!folded);
+    click(nav[2]);resetQuery112();render();
+    auto type=[](const char* s){lv_textarea_set_text(search112,s);render();};
+    auto select=[](lv_obj_t* o,int n){
+        lv_dropdown_set_selected(o,n);lv_obj_send_event(o,LV_EVENT_VALUE_CHANGED,nullptr);render();
+    };
+    auto probe=visible.front();probe.node.uuid="ABC-XYZ";
+    query112.term="c-xy";expect(satisfies112(probe));
+    page=1;type("SERVER 1");expect(rows.size()==4&&page==0);
+    type("192.0.2.12");expect(rows.size()==1&&rows.front().uuid=="12");
+    click(search112);SDL_Event esc{};esc.type=SDL_KEYDOWN;esc.key.keysym.sym=SDLK_ESCAPE;
+    key112(esc);render();expect(rows.size()==12);
+    select(group112,2);expect(rows.size()==6);
+    select(health112,4);expect(rows.size()==2);
+    select(group112,3);expect(rows.empty());select(health112,1);expect(rows.size()==6);
+    type("192.0.2.1");expect(rows.size()==3);
+    click(lv_obj_get_parent(reset112));render();expect(rows.size()==12);
+    click(lv_obj_get_child(head,1));render();expect(rows[1].uuid=="2"&&rows[9].uuid=="10");
+    click(lv_obj_get_child(head,1));render();expect(rows.front().uuid=="12");
+    page=1;render();expect(lv_obj_get_child_count(tableBox)==2);
+    click(lv_obj_get_parent(reset112));render();expect(!page&&query112.column==-1&&rows.size()==12);
+    click(nav[0]);expect(rows.size()==12);
+}

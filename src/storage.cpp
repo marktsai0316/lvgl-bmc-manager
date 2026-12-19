@@ -1,3 +1,4 @@
+#include "preferences.h"
 #include "manage.h"
 #include "access.h"
 #include <stdexcept>
@@ -70,6 +71,7 @@ Inventory loadDevices(){
 }
 void closeInventory(){sqlite3_close(db);db=nullptr;}
 void forgetDevice(const string& uuid){
+    query("DELETE FROM online_slots WHERE uuid=?",{uuid});
     query("DELETE FROM membership WHERE uuid=?",{uuid});
     query("DELETE FROM devices WHERE uuid=?",{uuid});
 }
@@ -135,7 +137,30 @@ string vault(string profile,string user,const string& password){
     return {};
 }
 
+void observe112(const string& id,long long ms,bool online){
+    query("INSERT INTO online_slots(uuid,slot,ms,online) VALUES(?,?,?,?) "
+          "ON CONFLICT(uuid,slot) DO UPDATE SET ms=excluded.ms,online=excluded.online "
+          "WHERE excluded.ms>=online_slots.ms",
+          {id,to_string(ms/slot112),to_string(ms),online?"1":"0"});
+}
+Trend112 trend112(long long now){
+    Trend112 result;result.fill(-1);
+    if(!access09::user.can('v'))return result;
+    auto& scope=access09::user.scope;
+    auto first=now/slot112-96;
+    auto rows=query("SELECT s.slot,sum(s.online) FROM online_slots s "
+        "JOIN devices d ON d.uuid=s.uuid LEFT JOIN membership m ON m.uuid=s.uuid "
+        "WHERE s.ms>? AND s.ms<=? AND (?='*' OR m.folder=? OR instr(m.folder,?||'/')=1) "
+        "GROUP BY s.slot",{to_string(now-96*slot112),to_string(now),scope,scope,scope},2);
+    for(auto& r:rows){
+        auto pos=stoll(r[0])-first;
+        if(pos>=0&&pos<97)result[pos]=stoi(r[1]);
+    }
+    return result;
+}
 void sensorTables(){
+    query("CREATE TABLE IF NOT EXISTS online_slots(uuid TEXT,slot INTEGER,ms INTEGER,online INTEGER,PRIMARY KEY(uuid,slot))");
+    query("CREATE INDEX IF NOT EXISTS online_time ON online_slots(ms)");
     query("CREATE TABLE IF NOT EXISTS samples(uuid TEXT,id TEXT,ms INTEGER,value REAL,state TEXT,name TEXT,unit TEXT,w REAL,c REAL,low INTEGER,PRIMARY KEY(uuid,id,ms))");
     query("CREATE INDEX IF NOT EXISTS sample_time ON samples(ms)");
     query("CREATE INDEX IF NOT EXISTS sample_latest ON samples(uuid,ms)");
@@ -153,11 +178,13 @@ void record(const string& uuid,Samples& batch,long long ms){
     try{
         static long long prune=0;
         if(ms>=prune){
-            auto cutoff=to_string(ms-30LL*86400000);
+            auto cutoff=to_string(ms-prefs::days[prefs::saved[prefs::Retention]]*86400000LL);
+            query("DELETE FROM online_slots WHERE ms<=?",{to_string(ms-96*slot112)});
             query("DELETE FROM samples WHERE ms<?",{cutoff});
             query("DELETE FROM alerts WHERE ms<?",{cutoff});
             prune=ms+3600000;
         }
+        if(!batch.empty())observe112(uuid,ms,true);
         for(auto& s:batch){
             auto limits=query("SELECT w,c FROM limits WHERE uuid=? AND id=?",{uuid,s.id},2);
             if(!limits.empty()){s.warn=realValue(limits[0][0]);s.critical=realValue(limits[0][1]);}
@@ -197,12 +224,12 @@ void backup06(const Target& t,int area,const Config06& snapshot,long long job){
 // \u53ea\u63a5\u53d7\u76ee\u524d\u7ba1\u7406\u7a0b\u5f0f\u7684\u8cc7\u6599\u8868\uff0c\u4e0d\u57f7\u884c\u5099\u4efd\u4e2d\u7684 SQL\u3002
 namespace {
 const vector<string> tables09={"devices","membership","samples","limits","alerts","events",
-    "jobs","targets","power_log","config_backup"};
+    "jobs","targets","power_log","config_backup","online_slots"};
 void inspect09(const string& schema){
     auto result=query(("PRAGMA "+schema+".integrity_check").c_str(),{},1);
     if(result.size()!=1||result[0][0]!="ok")throw runtime_error("Database integrity check failed");
     auto rows=query(("SELECT name FROM "+schema+".sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").c_str(),{},1);
-    if(rows.size()!=tables09.size())throw runtime_error("Unexpected inventory schema");
+    if(rows.size()!=tables09.size()&&!(schema=="saved"&&rows.size()+1==tables09.size()))throw runtime_error("Unexpected inventory schema");
     for(auto& row:rows)if(find(tables09.begin(),tables09.end(),row[0])==tables09.end())throw runtime_error("Unknown table");
     if(!query(("SELECT name FROM "+schema+".sqlite_master WHERE type IN ('trigger','view')").c_str(),{},1).empty())
         throw runtime_error("Unexpected database objects");
@@ -228,6 +255,7 @@ void restore09(const string& path){
         for(auto& table:tables09){
             if(!query(("SELECT 1 FROM main."+table+" LIMIT 1").c_str(),{},1).empty())
                 throw runtime_error("Restore requires an empty inventory");
+            if(table=="online_slots"&&query("SELECT name FROM saved.sqlite_master WHERE type='table' AND name='online_slots'",{},1).empty())continue;
             auto expected=query("SELECT sql FROM main.sqlite_master WHERE type='table' AND name=?",{table},1);
             if(expected.empty()||query("SELECT sql FROM saved.sqlite_master WHERE type='table' AND name=?",{table},1)!=expected)
                 throw runtime_error("Incompatible backup schema");

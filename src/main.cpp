@@ -1,9 +1,14 @@
+#include "preferences.h"
 #include <deque>
 #include <iomanip>
 #include <sstream>
 #define SDL_MAIN_HANDLED
 #include <SDL.h>
 #include <lvgl.h>
+#include "language.h"
+#include "build_info.h"
+using lang10::tr;
+extern "C" const char* OpenSSL_version(int);
 #include "manage.h"
 #include "access.h"
 #include "cJSON.h"
@@ -29,38 +34,8 @@ Report report;
 bool active=false, finished=false;
 int page=0, filterMode=0;
 string status="Ready";
-lv_obj_t *tableBox,*statusLabel,*actionLabel,*cards[4],*pager,*filterLabel;
-constexpr int ink=0xe8f1fb, muted=0x99adc5, teal=0x46e0bf, panel=0x132338;
-
-lv_obj_t* box(lv_obj_t* p,int x,int y,int w,int h,int bg,int radius=10){
-    auto o=lv_obj_create(p);
-    lv_obj_remove_style_all(o);
-    lv_obj_set_pos(o,x,y);
-    lv_obj_set_size(o,w,h);
-    lv_obj_set_style_radius(o,radius,0);
-    lv_obj_set_style_bg_color(o,lv_color_hex(bg),0);
-    lv_obj_set_style_bg_opa(o,LV_OPA_COVER,0);
-    lv_obj_set_scrollable(o,false);
-    return o;
-}
-lv_obj_t* label(lv_obj_t* p,int x,int y,string s,int color=ink,int size=14){
-    auto o=lv_label_create(p);
-    lv_obj_set_style_text_font(o,size==28?&lv_font_montserrat_28:
-        size==20?&lv_font_montserrat_20:&lv_font_montserrat_14,0);
-    lv_obj_set_style_text_color(o,lv_color_hex(color),0);
-    lv_label_set_text(o,s.c_str());
-    lv_obj_set_pos(o,x,y);
-    return o;
-}
-lv_obj_t* button(lv_obj_t* p,int x,int y,int width,string title,lv_event_cb_t cb,bool primary=false){
-    auto o=box(p,x,y,width,40,primary?teal:0x203851,8);
-    lv_obj_set_clickable(o,true);
-    lv_obj_set_style_bg_color(o,lv_color_hex(0x3b8a93),LV_STATE_PRESSED);
-    lv_obj_add_event_cb(o,cb,LV_EVENT_CLICKED,nullptr);
-    auto t=label(o,0,0,title,primary?0x071922:ink);
-    lv_obj_center(t);
-    return t;
-}
+lv_obj_t *tableBox,*statusLabel,*actionLabel,*pager,*filterLabel;
+#include "widgets.inc"
 int ssdp(const Report& r){
     return count_if(r.nodes.begin(),r.nodes.end(),[](auto& n){return n.announced;});
 }
@@ -92,60 +67,73 @@ bool permitted09(char right,const string& uuid){
 void sensorEvents05(const string&,const Samples&,const Samples&,long long);
 #include "detail.inc"
 #include "dispatch.inc"
+void openAbout10(bool language=false);
 #include "power_ui.inc"
-void draw(){
-    lv_obj_clean(tableBox);
-    int n=int(report.nodes.size()),a=ssdp(report);
-    int values[]={n,a,n-a,report.failed+report.conflicts};
-    for(int i=0;i<4;i++) lv_label_set_text_fmt(cards[i],"%d",values[i]);
-    lv_label_set_text(statusLabel,status.c_str());
-    lv_label_set_text(actionLabel,!access09::user.can('d')?"Read only":active?"Cancel":"Discover");
-    lv_label_set_text(filterLabel,filterMode==0?"All sources":filterMode==1?"SSDP only":"HTTPS only");
-    rows.clear();
-    lv_label_set_text_fmt(listBtn,managedOnly?"Show discovery":"Managed  /  %d",int(devices.size()));
-    if(managedOnly){
-        for(auto& entry:devices) rows.push_back(entry.second.node);
-        lv_label_set_text(filterLabel,"Saved list");
-    }else
-    for(auto& item:report.nodes)
-        if(!filterMode || (filterMode==1)==item.announced) rows.push_back(item);
-    int pages=max(1,(int(rows.size())+9)/10);
-    page=clamp(page,0,pages-1);
-    lv_label_set_text_fmt(pager,"%d / %d",page+1,pages);
-    if(rows.empty()) {
-        auto t=label(tableBox,0,0,active?"Discovering Redfish services...":"No matching nodes",muted,20);
-        lv_obj_center(t);
+#include "about.inc"
+#include "settings.inc"
+#include "config_entry.inc"
+void openSettings113();
+void discovery11();
+bool lab11(){return scope.lab;}
+bool canBatch11(){return access09::user.can('p');}
+void batch11(const vector<string>& ids){
+    if(ids.empty()||!access09::user.can('p')||!access09::unchanged())return;
+    vector<Target> targets;
+    for(auto& id:ids){
+        auto it=devices.find(id);
+        if(it==devices.end()||!permitted09('p',id))return;
+        targets.push_back({id,it->second.node.endpoint,it->second.user});
     }
-    for(int i=0;i<10 && page*10+i<int(rows.size());i++){
-        auto& node=rows[page*10+i];
-        auto row=box(tableBox,0,41*i,1000,41,i%2?0x15283e:panel,0);
-        box(row,21,17,7,7,teal,4);
-        label(row,40,12,node.name.substr(0,18));
-        label(row,230,12,node.endpoint);
-        label(row,427,12,managedOnly?"Saved":node.announced?"SSDP + HTTPS":"HTTPS",node.announced?teal:0x9fbaff);
-        label(row,610,12,node.uuid.substr(0,13),muted);
-        bool saved=devices.count(node.uuid);
-        string state=saved?"Managed":"Discovered";
-        if(saved && streams.count(node.uuid)){
-            auto& live=streams.at(node.uuid);
-            if(!live.error.empty())state="Stopped";
-            else if(devices.at(node.uuid).sample){
-                state="Live";
-                for(auto& v:live.latest){
-                    if(v.state()=="Critical"){state="Critical";break;}
-                    if(v.state()=="Warning")state="Warning";
-                }
-            }
-        }
-        label(row,813,12,state,state=="Managed"||state=="Live"?teal:hue(state));
-        label(row,966,12,LV_SYMBOL_RIGHT,muted);
-        lv_obj_set_clickable(row,true);
-        lv_obj_add_event_cb(row,[](lv_event_t* e){
-            auto index=reinterpret_cast<uintptr_t>(lv_event_get_user_data(e));
-            if(index<rows.size()) openDetail(rows[index]);
-        },LV_EVENT_CLICKED,reinterpret_cast<void*>(uintptr_t(page*10+i)));
-    }
+    draft=Schedule{};mode04=0;when04.clear();
+    draft.targets=move(targets);
+    openPower();
 }
+void navigate11(int j){
+    if(j==10){openAbout10();return;}
+    if(j==9){openSettings113();return;}
+    openPower();
+    if(j==3)navigate04(1);
+    if(j==6)navigate04(6);
+    if(j==7){remotePanel=RemotePanel{};navigate04(7);}
+    if(j==8)navigate04(4);
+}
+void detail11(Node n,bool history){
+    openDetail(n);
+    if(history)openSensors();
+}
+bool canScan11(){return access09::user.can('d');}
+bool saved11(const string& id){return devices.count(id);}
+string scopeName11(){return access09::user.role+" / "+access09::user.scope;}
+string time11(long long t){
+    time_t stamp=t/1000;
+    if(!prefs::saved[prefs::Clock])return dateText(stamp);
+    char b[64];strftime(b,sizeof(b),"%Y-%m-%d %I:%M:%S %p",localtime(&stamp));return b;
+}
+namespace dash11 {struct Summary;vector<Summary> snapshot11();}
+LogRows alerts111(){return recentAlerts111();}
+long long trendDeadline112=0;
+Trend112 online112(){
+    static Trend112 cache;
+    auto& until=trendDeadline112;
+    auto now=nowMs();
+    if(now>=until||until-now>10000){
+        until=now+10000;cache.fill(-1);cache=trend112(now);
+    }
+    return cache;
+}
+#include "dashboard.inc"
+vector<dash11::Summary> dash11::snapshot11(){
+    vector<Summary> result;
+    for(auto& [id,d]:devices){
+        if(!access09::user.allows('v',groups.count(id)?groups.at(id).group:""))continue;
+        auto& stream=streams[id];
+        result.push_back(summarize(d.node,d.firmware,lastPower.count(id)?lastPower.at(id):"",
+            d.sample&&stream.error.empty(),stream.offline,d.health,stream.latest,stream.sampled));
+        if(groups.count(id))result.back().group=groups.at(id).group;
+    }
+    return result;
+}
+void draw(){dash11::render();}
 void begin(){
     if(!access09::user.can('d')||!access09::unchanged()){
         managedOnly=true;status="Discovery restricted   /   Saved devices only";draw();return;
@@ -177,73 +165,29 @@ void begin(){
     }
     draw();
 }
-void ui(){
-    auto root=lv_screen_active();
-    lv_obj_set_style_bg_color(root,lv_color_hex(0x0a1525),0);
-    auto rail=box(root,0,0,214,800,0x101f32,0);
-    box(rail,23,32,7,25,teal,3);
-    label(rail,42,32,"BMC Manager",ink,20);
-    label(rail,24,119,"WORKSPACE",muted);
-    auto tab=box(rail,16,150,182,45,0x193d49);
-    label(tab,15,14,LV_SYMBOL_HOME "   Dashboard",teal);
-    listBtn=button(rail,16,201,182,"Managed",[](lv_event_t*){
-        managedOnly=!managedOnly;page=filterMode=0;draw();
-    });
-    label(rail,24,265,"TARGET",muted);
-    label(rail,24,355,access09::user.role.substr(0,20),teal);
-    label(rail,24,377,"Scope: "+access09::user.scope.substr(0,15),muted);
-    label(rail,24,294,rangeName);
-    label(rail,24,324,scope.lab?"10 test endpoints":"IPv4 management",muted);
-    dashLive=label(rail,24,406,"",teal);
-    button(rail,16,506,182,"Power & groups",[](lv_event_t*){openPower();});
-    button(rail,16,556,182,"Events",[](lv_event_t*){openPower();navigate04(4);});
-    button(rail,16,606,182,"Settings",[](lv_event_t*){open06();});
-    eventBadge=label(rail,24,658,"",teal);lv_obj_set_width(eventBadge,170);
-    label(rail,24,712,"Desktop  /  0.9.0-dev",muted);
-    label(rail,24,741,scope.lab?"Simulator":"Management",teal);
-    label(root,246,32,"Device discovery",ink,28);
-    label(root,246,75,"Redfish service inventory   /   Select a node for sensors and history",muted);
-    actionLabel=button(root,1108,36,138,"Discover",[](lv_event_t*){
-        if(!active) begin();
-        else {cancelFlag=true;status="Cancelling...";draw();}
-    },true);
-    const char* titles[]={"Discovered","SSDP + HTTPS","HTTPS only","Unverified"};
-    int colors[]={ink,teal,0x9fbaff,0xf5c979};
-    for(int i=0;i<4;i++){
-        auto card=box(root,246+254*i,115,238,97,panel);
-        label(card,18,16,titles[i],muted);
-        cards[i]=label(card,18,46,"0",colors[i],28);
-        box(card,207,22,10,10,colors[i],5);
-    }
-    label(root,246,242,"Device nodes",ink,20);
-    filterLabel=button(root,1108,234,138,"All sources",[](lv_event_t*){
-        if(managedOnly) managedOnly=false; else filterMode=(filterMode+1)%3;page=0;draw();
-    });
-    auto head=box(root,246,288,1000,42,0x1c324a,0);
-    label(head,40,12,"NAME",muted);
-    label(head,230,12,"ENDPOINT",muted);
-    label(head,427,12,"SOURCE",muted);
-    label(head,610,12,"UUID PREFIX",muted);
-    label(head,813,12,"STATE",muted);
-    tableBox=box(root,246,330,1000,410,panel,0);
-    statusLabel=label(root,246,762,status,muted);
-    button(root,1052,750,58,LV_SYMBOL_LEFT,[](lv_event_t*){page--;draw();});
-    pager=label(root,1123,762,"1 / 1");
-    button(root,1188,750,58,LV_SYMBOL_RIGHT,[](lv_event_t*){page++;draw();});
+void discovery11(){
+    if(!active)begin();
+    else{cancelFlag=true;status="Cancelling...";draw();}
 }
+void ui(){dash11::create();}
 // 攔截視窗關閉，等待背景工作結束後才釋放資源。
-atomic_bool quitting{false};
+atomic_bool quitting{false},wantExit{false},minimized113{false},canExit113{false};
+atomic<Uint32> activity113{0};
 // 過濾器可能在其他執行緒觸發，文字事件交給主迴圈處理。
 mutex keyMutex;
 vector<SDL_Event> keystrokes;
 int SDLCALL onEvent(void*,SDL_Event* event){
+    if(event->type==SDL_WINDOWEVENT&&event->window.event==SDL_WINDOWEVENT_MINIMIZED)minimized113=true;
+    if(event->type==SDL_KEYDOWN||event->type==SDL_MOUSEMOTION||event->type==SDL_MOUSEBUTTONDOWN||event->type==SDL_MOUSEWHEEL)
+        activity113=SDL_GetTicks();
     if(event->type==SDL_TEXTINPUT || event->type==SDL_KEYDOWN){
         lock_guard<mutex> guard(keyMutex);
         if(keystrokes.size()<256) keystrokes.push_back(*event);
         return 0;
     }
     if(event->type==SDL_QUIT || (event->type==SDL_WINDOWEVENT && event->window.event==SDL_WINDOWEVENT_CLOSE)){
-        quitting=true;return 0;
+        if(canExit113)wantExit=true;else quitting=true;
+        return 0;
     }
     return 1;
 }
@@ -258,7 +202,7 @@ string data09(bool smoke){
     string result(path);SDL_free(path);return result;
 }
 bool password09(const access09::Grant& g){
-    auto overlay=box(lv_screen_active(),0,0,1280,800,0x0a1525,0);
+    auto overlay=box(lv_screen_active(),0,0,lv_pct(100),lv_pct(100),0x0a1525,0);
     lv_obj_set_size(overlay,lv_pct(100),lv_pct(100));
     lv_obj_set_clickable(overlay,true);
     auto card=box(overlay,344,210,592,350,panel);
@@ -270,7 +214,7 @@ bool password09(const access09::Grant& g){
     lv_textarea_set_max_length(field,128);
     label(card,42,220,"Enter to verify     /     Esc to cancel",muted);
     bool done=false,ok=false;
-    while(!quitting&&!done){
+    while(!quitting&&!wantExit&&!done){
         lv_timer_handler();
         vector<SDL_Event> events;
         {lock_guard<mutex> guard(keyMutex);events.swap(keystrokes);}
@@ -291,16 +235,18 @@ bool password09(const access09::Grant& g){
     {lock_guard<mutex> guard(keyMutex);keystrokes.clear();}
     return ok;
 }
+#include "settings_runtime.inc"
 int runGui(bool smoke){
     SDL_SetMainReady();
     lv_init();
-    auto disp=lv_sdl_window_create(1280,800);
+    auto disp=lv_sdl_window_create(smoke?1280:1440,smoke?800:900);
     if(!disp) return 3;
-    lv_sdl_window_set_title(disp,"BMC Manager | Device discovery");
+    lv_sdl_window_set_title(disp,"BMC Manager");
     lv_sdl_window_set_resizeable(disp,true);
     auto window=lv_sdl_window_get_window(disp);
     if(!window) return 3;
     SDL_SetWindowMinimumSize(window,1280,800);
+    about::setWindowIcon(window);
     SDL_SetEventFilter(onEvent,nullptr);
     lv_sdl_mouse_create();
     inputs=lv_group_create();
@@ -308,6 +254,7 @@ int runGui(bool smoke){
     bindNotificationWindow(SDL_GetWindowID(window));
     SDL_StartTextInput();
     auto dir=data09(smoke);
+    lang10::init(dir,smoke);
     try{
         access09::initialize(dir);
         auto g=access09::lookup(access09::policy,local09.empty()?access09::osIdentity():"local:"+local09);
@@ -319,6 +266,7 @@ int runGui(bool smoke){
         return 12;
     }
     testing=smoke;exportDir=dir;
+    initSettings113(window);
     string dbPath=dir+(powerTestMode?"power.sqlite":scope.lab?"lab.sqlite":"devices.sqlite");
     bool existing=filesystem::exists(filesystem::u8path(dbPath));
     try{
@@ -337,7 +285,7 @@ int runGui(bool smoke){
             filesystem::remove(filesystem::u8path(staging));
         }
         openInventory(dbPath,scope.lab);
-        if(existing&&!smoke&&access09::user.can('a'))save09(true);
+        if(existing&&!smoke&&prefs::saved[prefs::Backup]&&access09::user.can('a'))save09(true);
     }catch(const exception& e){
         if(!smoke)SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"Inventory",e.what(),window);
         return 13;
@@ -350,7 +298,9 @@ int runGui(bool smoke){
         }
     }
     if(smoke) cout<<"restored="<<devices.size()<<endl;
-    ui(); begin();
+    if(smoke)dash11::view=dash11::Scan;
+    ui(); if(smoke||prefs::saved[prefs::AutoScan])begin();
+    activity113=SDL_GetTicks();canExit113=!smoke;
     int phase=0; Uint32 next=0;
     while(!quitting){
         vector<SDL_Event> current;
@@ -360,8 +310,10 @@ int runGui(bool smoke){
             current.swap(keystrokes);
         }
         for(auto& ev:current){
+            if(about10||settings::overlay)continue;
             if(powerPanel){powerKey(ev);continue;}
-            if(!detail || monitor || credentialDialog || pending.valid() || !access09::user.can('m')) continue;
+            if(!detail){dash11::key112(ev);continue;}
+            if(monitor || credentialDialog || pending.valid() || !access09::user.can('m')) continue;
             auto field=lv_group_get_focused(inputs);
             if(!field) continue;
             if(ev.type==SDL_TEXTINPUT) {lv_textarea_add_text(field,ev.text.text);}
@@ -384,6 +336,9 @@ int runGui(bool smoke){
         }
         lv_timer_handler();
         if(quitting)break;
+        if(!smoke)tickSettings113(window);
+        if(dash11::update112)draw();
+        if(quitting)break;
         if(deferred09){
             auto action=move(deferred09);deferred09={};
             {lock_guard<mutex> guard(keyMutex);keystrokes.clear();}
@@ -391,12 +346,25 @@ int runGui(bool smoke){
                 if(!password09(access09::user))throw runtime_error("Verification cancelled or failed");
                 action();
             }catch(const exception& e){
-                if(detail)lv_label_set_text(note,e.what());
+                if(settings::overlay)settings::feedback(e.what());
+                else if(detail)lv_label_set_text(note,e.what());
                 else powerMessage=e.what();
             }
             powerDirty=true;
         }
+        if(!detail&&!powerPanel&&lv_obj_is_hidden(dash11::rail))draw();
+        if(bool(detail||powerPanel)!=lv_obj_is_hidden(dash11::rail)){
+            lv_obj_set_hidden(dash11::rail,detail||powerPanel);
+            lv_obj_set_hidden(dash11::area,detail||powerPanel);
+        }
         pollLogin();pollStreams();tickFeeds();tickPower();
+        if(dash11::view==dash11::Home&&nowMs()>=trendDeadline112)summaryDirty111=true;
+        static long long bucket112=nowMs()/slot112;
+        if(bucket112!=nowMs()/slot112){bucket112=nowMs()/slot112;summaryDirty111=true;}
+        if(summaryDirty111&&!powerPanel&&!detail){
+            summaryDirty111=false;
+            if(dash11::view!=dash11::Scan)draw();
+        }
         if(active && job.wait_for(chrono::milliseconds(0))==future_status::ready){
             auto result=job.get();
             active=false;
@@ -515,9 +483,11 @@ int runGui(bool smoke){
             }
             break;
         }
-        if(!remotePanel.work.valid() && !work06.valid() && !active && finished && SDL_TICKS_PASSED(SDL_GetTicks(),next)) begin();
+        if(prefs::saved[prefs::AutoScan] && !remotePanel.work.valid() && !work06.valid() && !active && finished && SDL_TICKS_PASSED(SDL_GetTicks(),next)) begin();
         SDL_Delay(8);
     }
+    canExit113=false;
+    if(!smoke)saveWindow113(window);
     cancelFlag=true;
     if(job.valid()) job.wait();
     if(pending.valid()) pending.wait();
@@ -527,6 +497,7 @@ int runGui(bool smoke){
     stopQueue();feeds.clear();if(sending.valid())sending.wait();closeNotifications();streams.clear();devices.clear();
     closeInventory();
     SDL_SetEventFilter(nullptr,nullptr);
+    lv_obj_clean(lv_screen_active());lang10::fonts.reset();
     lv_deinit();
     SDL_Quit();
     return 0;

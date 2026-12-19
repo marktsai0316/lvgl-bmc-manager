@@ -1,5 +1,6 @@
 // 與主視窗共用 LVGL 元件。背景登入只傳回資料，不直接操作畫面。
 Inventory devices;
+extern map<string,string> lastPower;
 vector<Node> rows;
 Node selected;
 bool managedOnly=false,remember=false,confirmRemove=false;
@@ -7,6 +8,7 @@ lv_obj_t *detail=nullptr,*profileInput,*userInput,*passwordInput,*note,*saveBtn,
 lv_group_t* inputs;
 future<Device> pending;
 void draw();
+void configure113();
 #include "monitor.inc"
 void closeDetail(){
     if(pending.valid()) return;
@@ -20,10 +22,10 @@ lv_obj_t* input(int x,int y,const char* title,string value,bool hidden=false){
     lv_textarea_set_one_line(f,true);
     lv_textarea_set_max_length(f,hidden?128:48);
     lv_obj_set_pos(f,x,y+26);lv_obj_set_size(f,390,48);
-    lv_obj_set_style_bg_color(f,lv_color_hex(0x0a1525),0);
-    lv_obj_set_style_text_color(f,lv_color_hex(ink),0);
-    lv_obj_set_style_border_color(f,lv_color_hex(0x385875),0);
-    lv_obj_set_style_border_color(f,lv_color_hex(teal),LV_STATE_FOCUSED);
+    lv_obj_set_style_bg_color(f,lv_color_hex(prefs::color(0x0a1525)),0);
+    lv_obj_set_style_text_color(f,lv_color_hex(prefs::color(ink)),0);
+    lv_obj_set_style_border_color(f,lv_color_hex(prefs::color(0x385875)),0);
+    lv_obj_set_style_border_color(f,lv_color_hex(prefs::color(teal)),LV_STATE_FOCUSED);
     lv_textarea_set_password_mode(f,hidden);
     if(!hidden) lv_textarea_set_accepted_chars(f,"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-.@ ");
     lv_textarea_set_text(f,value.c_str());
@@ -48,12 +50,12 @@ string currentUser(){return lv_textarea_get_text(userInput);}
 void refreshSaved(){
     if(!access09::user.can('s')){lv_label_set_text(savedLabel,"Saved credentials restricted");return;}
     auto s=savedState(currentProfile(),currentUser());
-    lv_label_set_text(savedLabel,s==SavedState::Saved?"Password saved: Yes":
-        s==SavedState::Missing?"Password saved: No":"Password saved: Unavailable");
+    lv_label_set_text(savedLabel,tr(s==SavedState::Saved?"Password saved: Yes":
+        s==SavedState::Missing?"Password saved: No":"Password saved: Unavailable").c_str());
 }
 void resetSave(){
     remember=false;
-    lv_label_set_text(saveBtn,"Save password: Off");
+    lv_label_set_text(saveBtn,tr("Save password: Off").c_str());
 }
 void submit(bool save=false){
     if(pending.valid()) return;
@@ -129,6 +131,7 @@ void pollLogin(){
         if(!permitted09('m',d.node.uuid))throw runtime_error("Login access revoked");
         storeDevice(d);
         streams.erase(d.node.uuid);
+        lastPower[d.node.uuid]=d.hostPower;
         devices[d.node.uuid]=d;
         showSummary();
         lv_label_set_text(note,"Managed. Open Sensors for readings and history. Use Stop to end polling.");
@@ -138,11 +141,16 @@ void pollLogin(){
 void openDetail(Node n){
     if(detail) return;
     selected=n;remember=false;confirmRemove=false;
-    detail=box(lv_screen_active(),0,0,1280,800,0x0a1525,0);
+    detail=box(lv_screen_active(),0,0,lv_pct(100),lv_pct(100),0x0a1525,0);
     button(detail,60,40,162,LV_SYMBOL_LEFT "   Device list",[](lv_event_t*){closeDetail();});
     button(detail,1010,40,210,"Sensors & history",[](lv_event_t*){openSensors();},true);
+    if(devices.count(n.uuid)&&access09::user.can('c'))
+        button(detail,736,40,250,"Configuration",[](lv_event_t*){configure113();});
     label(detail,60,120,n.name.substr(0,32),ink,28);
-    label(detail,60,172,n.endpoint+"     /     "+n.uuid,muted);
+    string source=n.announced?"SSDP + HTTPS":tr("Unknown");
+    for(auto& entry:report.nodes)if(entry.uuid==n.uuid&&entry.endpoint==n.endpoint)
+        source=entry.announced?"SSDP + HTTPS":"HTTPS";
+    label(detail,60,172,n.endpoint+"     /     "+n.uuid+"     /     "+source,muted);
     box(detail,60,230,540,460,panel);
     box(detail,625,230,595,460,panel);
     label(detail,96,264,"Controller overview",teal,20);
@@ -153,7 +161,7 @@ void openDetail(Node n){
         if(pending.valid()) return;
         if(!permitted09('m',selected.uuid)||!access09::user.global()){lv_label_set_text(note,"Removal requires global device management");return;}
         if(!confirmRemove){confirmRemove=true;lv_label_set_text(note,"Click Remove again to forget this local record. Shared credentials are kept.");return;}
-        try{forgetDevice(selected.uuid);streams.erase(selected.uuid);devices.erase(selected.uuid);closeDetail();}
+        try{forgetDevice(selected.uuid);lastPower.erase(selected.uuid);streams.erase(selected.uuid);devices.erase(selected.uuid);closeDetail();}
         catch(const exception& e){lv_label_set_text(note,e.what());}
     });
     if(!access09::user.can('m')){
@@ -178,14 +186,14 @@ void openDetail(Node n){
         lv_textarea_set_text(userInput,it->second.c_str());
         lv_textarea_set_text(passwordInput,"");
         remember=false;
-        lv_label_set_text(saveBtn,"Save password: Off");
+        lv_label_set_text(saveBtn,tr("Save password: Off").c_str());
     });
     profileInput=input(666,310,"Profile name",d.profile.empty()?(scope.lab?"Lab":""):d.profile);
     userInput=input(666,394,"Username",d.user.empty() && scope.lab?"operator":d.user);
     passwordInput=input(666,478,"Password   /   Leave blank to use saved credentials","",true);
     saveBtn=button(detail,666,565,212,"Save password: Off",[](lv_event_t*){
         remember=!remember;
-        lv_label_set_text(saveBtn,remember?"Save / replace: On":"Save password: Off");
+        lv_label_set_text(saveBtn,tr(remember?"Save / replace: On":"Save password: Off").c_str());
     });
     submitBtn=button(detail,900,565,195,"Sign in & manage",[](lv_event_t*){signIn();},true);
     savedLabel=label(detail,666,611,"",muted);

@@ -30,7 +30,7 @@ int accept05(const string& id,const EventBatch& batch){
     int count=0;
     for(auto& e:batch.entries){
         if(!saveNotice(id,e,nowMs()))continue;
-        count++;
+        count++;summaryDirty111=true;
         string summary=(e.level=="OK"?"Recovered":e.level)+"   "+devices.at(id).node.endpoint;
         if(eventBadge)lv_label_set_text(eventBadge,((e.level=="OK"?string("Recovered"):e.level)+"\n"+devices.at(id).node.endpoint).c_str());
         if(access09::user.can('a')&&!testing&&!scope.lab&&externalEnabled()){

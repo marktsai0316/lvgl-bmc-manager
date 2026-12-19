@@ -100,10 +100,12 @@ void poll06(){
     if(request)logPower(request,target06,action06,powerMessage);
     powerDirty=true;
 }
+void boot113();
 void renderConfig(){
     auto p=powerPanel;
     if(work06.valid()){label(p,62,130,powerMessage,teal,20);return;}
     if(target06.uuid.empty()){
+
         label(p,54,116,"Device configuration",ink,20);
         label(p,54,165,"MANAGED ENDPOINT                                 ACCOUNT                                     SESSION",muted);
         pages04(int(devices.size()));
@@ -120,8 +122,10 @@ void renderConfig(){
         if(devices.empty())label(p,54,211,"Sign in from Discovery first.",teal);
         return;
     }
-    line04(52,112,661,target06.account+"  @  "+target06.endpoint+"     /     "+target06.uuid,teal);
+    auto it=devices.find(target06.uuid);
+    line04(52,112,661,(it==devices.end()?target06.uuid:it->second.node.name.substr(0,24))+" / "+target06.endpoint+" / "+target06.account,teal);
     if(reviewMode06){
+        line04(716,112,480,target06.uuid,muted);
         auto& r=snapshot06.rows.at(index06);
         label(p,52,166,"Review   /   "+areas06[area06],ink,28);
         line04(52,221,1130,r.path,muted);
@@ -136,7 +140,8 @@ void renderConfig(){
         act(492,548,246,"Apply one change",[]{sensitive09('c',apply06);},true);
         return;
     }
-    for(int i=0;i<3;i++)act(744+158*i,102,150,areas06[i],[i]{load06(i);},area06==i);
+    for(int i=0;i<3;i++)act(706+132*i,102,126,areas06[i],[i]{load06(i);},area06==i);
+    act(1102,102,132,"Boot once",boot113);
     label(p,52,164,snapshot06.title.empty()?areas06[area06]:snapshot06.title,ink,20);
     if(area06==0&&!snapshot06.rows.empty()&&imported06.empty()){
         act(890,153,154,"Export JSON",[]{exportBios06();});

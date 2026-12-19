@@ -1,5 +1,8 @@
 #pragma once
+#include <stdexcept>
 #include <vector>
+#include <array>
+struct Unreachable11:std::runtime_error { using std::runtime_error::runtime_error; };
 #include <string>
 #include <functional>
 #include <cmath>
@@ -24,3 +27,7 @@ Series history(const std::string&,const std::string&,long long,long long);
 Samples lastSamples(const std::string&);
 void limitsFor(const std::string&,Sensor&,bool reset);
 void sensorTables();
+constexpr long long slot112=900000;
+using Trend112=std::array<int,97>;
+void observe112(const std::string&,long long,bool);
+Trend112 trend112(long long);

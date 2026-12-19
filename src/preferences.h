@@ -1,0 +1,93 @@
+#pragma once
+#include <array>
+#include <atomic>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <algorithm>
+#include <vector>
+namespace prefs {
+using namespace std;
+enum Key {Language,Theme,Temp,Clock,Start,Tray,Remember,Confirm,Size,Font,Fold,
+          AutoScan,Timeout,Poll,Retention,Desktop,Sound,Mail,Hook,Idle,Backup,Debug,Count};
+using Values=array<int,Count>;
+struct Field {int tab;const char* name;int max;char right=0;};
+inline constexpr Field fields[]={
+    {0,"Language",5},{0,"Theme",1},{0,"Temperature",1},{0,"Time format",1},
+    {0,"Start with Windows",1,'a'},{0,"Minimize to tray",1},{0,"Remember window size",1},{0,"Confirm exit",1},
+    {1,"Window size",2},{1,"Table font",1},{1,"Collapse sidebar",1},
+    {2,"Automatic discovery",1,'d'},{2,"Discovery timeout",2,'d'},
+    {3,"Sampling interval",3},{3,"Retention (days)",2,'a'},
+    {4,"Desktop notifications",1},{4,"Sound",1},{4,"Email",1,'a'},{4,"Webhook",1,'a'},
+    {5,"Idle exit (min)",4},{7,"Daily backup",1,'a'},{8,"Debug log",1,'a'}
+};
+static_assert(sizeof(fields)/sizeof(Field)==Count);
+inline constexpr Values defaults={0,0,0,0,0,1,1,1,1,0,0,1,0,1,0,1,0,1,1,0,1,0};
+inline Values saved=defaults,changes=defaults;
+inline constexpr int widths[]={1280,1440,1600},heights[]={800,900,1000};
+inline constexpr int periods[]={1,5,10,30},days[]={30,60,90},minutes[]={0,5,15,30,60},timeouts[]={2500,5000,10000};
+inline atomic<int> timeoutMs{2500};
+inline atomic<bool> mail{true},hook{true};
+inline filesystem::path file;
+inline bool admin=false,discover=false,windows=false,startAllowed=false;
+inline bool allowed(int i){
+    if(i==Start&&!startAllowed)return false;
+    if((i==Start||i==Tray)&&!windows)return false;
+    return fields[i].right=='a'?admin:fields[i].right=='d'?discover:true;
+}
+inline bool valid(const Values& v){
+    for(int i=0;i<Count;++i)if(v[i]<0||v[i]>fields[i].max)return false;
+    return true;
+}
+inline bool permitted(const Values& v){
+    if(!valid(v))return false;
+    for(int i=0;i<Count;i++)if(v[i]!=saved[i]&&!allowed(i))return false;
+    return true;
+}
+inline void reset(){
+    for(int i=0;i<Count;i++)if(allowed(i))changes[i]=defaults[i];
+}
+inline filesystem::path location(const string& dir,const string& principal){
+    string key="prefs-";
+    const char* hex="0123456789abcdef";
+    for(unsigned char c:principal){key+=hex[c>>4];key+=hex[c&15];}
+    return filesystem::u8path(dir)/(key+".txt");
+}
+inline bool read(Values& out){
+    ifstream in(file);string tag;Values tmp{};
+    if(!(in>>tag)||tag!="BMC-PREFS-1")return false;
+    for(auto& n:tmp)if(!(in>>n))return false;
+    if(!valid(tmp)||(in>>tag))return false;
+    for(int i=0;i<Count;i++)if(allowed(i)&&i!=Start)out[i]=tmp[i];
+    return true;
+}
+inline bool save(const Values& v){
+    if(!permitted(v)||file.empty())return false;
+    auto tmp=file;tmp+=".tmp";
+    ofstream out(tmp,ios::trunc);
+    out<<"BMC-PREFS-1\n";
+    for(int n:v)out<<n<<' ';
+    out<<'\n';out.close();
+    error_code ec;
+    if(out){filesystem::rename(tmp,file,ec);if(!ec)return true;}
+    filesystem::remove(tmp,ec);return false;
+}
+inline double temperature(double c){return saved[Temp]?c*1.8+32:c;}
+inline string unit(){return saved[Temp]?"F":"C";}
+inline int color(int c){
+    if(!saved[Theme])return c;
+    switch(c){
+    case 0x0a1525:case 0x091626:case 0x091525:return 0xeff4fa;
+    case 0x132338:case 0x101f32:case 0x0e1d30:return 0xffffff;
+    case 0x162a40:case 0x203851:case 0x1c324a:case 0x254058:return 0xe1eaf3;
+    case 0x214453:case 0x193d49:case 0x204659:return 0xc3ede8;
+    case 0xe8f1fb:return 0x11283d;
+    case 0x99adc5:case 0xb7c5dc:return 0x425970;
+    case 0x46e0bf:case 0x65e3ac:return 0x00685b;
+    case 0xff747b:case 0xff818a:return 0xb02a35;
+    case 0xffc467:case 0xf7bf65:case 0xffbb76:return 0x915000;
+    case 0x071922:return 0xffffff;
+    default:return c;
+    }
+}
+}

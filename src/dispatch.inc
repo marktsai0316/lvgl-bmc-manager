@@ -1,6 +1,7 @@
 // 主執行緒先寫入派送紀錄，再逐台送出，網路請求交由背景工作。
 Plans plans;
 Groups groups;
+bool summaryDirty111=false;
 map<string,string> lastPower;
 map<string,string> lastOutcome;
 long long queueMs(){
@@ -95,7 +96,9 @@ void pumpPower(){
     ++r.index;
     r.ready=queueMs()+1000LL*s.gap;
     lastOutcome[t.uuid]=result.result;
-    if(!result.state.empty())lastPower[t.uuid]=result.state;
+    if(s.action!="BMC Reset"&&!result.state.empty()){
+        lastPower[t.uuid]=result.state;summaryDirty111=true;
+    }
     powerMessage=t.endpoint+"   /   "+s.action+"   /   "+result.result;
     logPower(s.id,t,s.action,result.result);
     powerDirty=true;

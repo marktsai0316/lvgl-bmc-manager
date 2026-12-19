@@ -1,4 +1,4 @@
-extern string eventStatus;
+extern string eventStatus,eventTerm;
 lv_obj_t *powerPanel=nullptr;
 bool powerTestMode=false,reviewing=false;
 Schedule draft;
@@ -11,24 +11,26 @@ void navigate04(int n){
     section=n;offset04=0;editing=nullptr;reviewing=false;powerDirty=true;
 }
 void openPower(){
-    powerPanel=box(lv_screen_active(),0,0,1280,800,0x091626,0);
+    powerPanel=box(lv_screen_active(),0,0,lv_pct(100),lv_pct(100),0x091626,0);
     navigate04(0);
 }
 void powerKey(SDL_Event& e){
     if(!editing)return;
     if(section==4)offset04=0;
     if(e.type==SDL_KEYDOWN){
-        if(e.key.keysym.sym==SDLK_BACKSPACE&&!editing->empty())editing->pop_back();
+        if(e.key.keysym.sym==SDLK_BACKSPACE&&!editing->empty())lang10::eraseLast(*editing);
         if(e.key.keysym.sym==SDLK_RETURN)editing=nullptr;
         if(editing&&e.key.keysym.sym==SDLK_a&&(e.key.keysym.mod&KMOD_CTRL))editing->clear();
     }
-    if(e.type==SDL_TEXTINPUT)for(unsigned char c:string(e.text.text))
+    if(e.type==SDL_TEXTINPUT&&editing==&eventTerm){
+        if(editing->size()+strlen(e.text.text)<=120)*editing+=e.text.text;
+    }else if(e.type==SDL_TEXTINPUT)for(unsigned char c:string(e.text.text))
         if(c>=32&&c<127&&editing->size()<40)*editing+=char(c);
     powerDirty=true;
 }
-void act(int x,int y,int w,string text,function<void()> fn,bool highlight=false){
+void act(int x,int y,int w,string text,function<void()> fn,bool highlight=false,bool translate=true){
     handlers.push_back(move(fn));
-    auto t=button(powerPanel,x,y,w,text,[](lv_event_t*){},highlight);
+    auto t=button(powerPanel,x,y,w,text,[](lv_event_t*){},highlight,translate);
     lv_obj_add_event_cb(lv_obj_get_parent(t),[](lv_event_t* e){
         editing=nullptr;powerDirty=true;
         try{(*static_cast<function<void()>*>(lv_event_get_user_data(e)))();}
@@ -36,9 +38,8 @@ void act(int x,int y,int w,string text,function<void()> fn,bool highlight=false)
     },LV_EVENT_CLICKED,&handlers.back());
 }
 void edit04(int x,int y,int w,string& v,string hint){
-    string s=v.empty()?hint:v;
-    if(s.size()>size_t(w/10))s="..."+s.substr(s.size()-w/10+3);
-    act(x,y,w,s+(editing==&v?" |":""),[&v]{editing=&v;},editing==&v);
+    string s=v.empty()?tr(hint):lang10::tail(v,max(1,w/(&v==&eventTerm?16:10)-3));
+    act(x,y,w,s+(editing==&v?" |":""),[&v]{editing=&v;},editing==&v,false);
 }
 void line04(int x,int y,int width,string s,int color=ink){
     auto l=label(powerPanel,x,y,s,color);
@@ -88,8 +89,8 @@ void render04(){
     powerDirty=false;lv_obj_clean(powerPanel);handlers.clear();
     auto p=powerPanel;
     if(!update07.id&&!work06.valid()&&!remotePanel.work.valid())act(32,24,112,"Back",[]{update07=FirmwareJob{};lv_obj_delete_async(powerPanel);powerPanel=nullptr;});
-    label(p,170,31,section==5?(scope.lab?"Settings   /   Lab":"Settings   /   Live"):section==4?(scope.lab?"Events   /   Lab":"Events   /   Live"):(scope.lab?"Power   /   Lab":"Power   /   Live"),ink,20);
-    string tabs[]={"Power","Groups","Schedules","Audit","Events","Settings","Firmware","Remote"};
+    label(p,170,31,section==5?(scope.lab?"Config / Lab":"Config / Live"):section==4?(scope.lab?"Events   /   Lab":"Events   /   Live"):(scope.lab?"Power   /   Lab":"Power   /   Live"),ink,20);
+    string tabs[]={"Power","Groups","Schedules","Audit","Events","Config","Firmware","Remote"};
     if(!update07.id&&!work06.valid()&&!remotePanel.work.valid())for(int i=0;i<8;i++)act(366+i*110,24,104,tabs[i],[i]{remotePanel=RemotePanel{};update07=FirmwareJob{};if(i==5)open06();else navigate04(i);},section==i);
     box(p,30,88,1216,578,panel);
     const char rights[]={'v','g','p','a','v','c','f','v'};

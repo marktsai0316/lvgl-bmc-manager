@@ -1,5 +1,6 @@
 #include <mutex>
 #include "manage.h"
+#include "host_power.h"
 #include <thread>
 #include <algorithm>
 #include "transport.h"
@@ -85,6 +86,7 @@ struct Client {
         if(payload) set("POSTFIELDS",payload);
         set("CUSTOMREQUEST",method.c_str());
         auto rc=curl_easy_perform(c.get());
+        if(rc==7||(!stream&&rc==28))throw Unreachable11("Endpoint unreachable or timed out");
         if(rc&&!(stream&&rc==28&&r.code==200)) throw runtime_error("Connection or certificate failed");
         if(r.code==401 || r.code==403) throw runtime_error("Authentication denied. No retry.");
         if(r.code<200 || r.code>299) throw runtime_error("Redfish HTTP "+to_string(r.code));
@@ -166,6 +168,9 @@ static Device verifyLogin(Node node,bool lab,string profile,string user,const st
     d.events=[session,link](bool stream,bool poll){return receiveEvents(*session,link,stream,poll);};
     d.power=[session,node,gate](const string& action){lock_guard<mutex> guard(*gate);return powerRequest(*session,node,action);};
     if(!chassis.empty()) d.sample=[session,chassis,gate]{lock_guard<mutex> guard(*gate);return collectSensors(*session,chassis);};
+    // 主機電源為選讀欄位，缺少資源時保留登入結果。
+    try{d.hostPower=dashboardPower::read(root.get(),[&](const string& path){return c.get(path);});}
+    catch(const runtime_error&){d.hostPower.clear();}
     return d;
 }
 Device authenticate(Node node,bool lab,string profile,string user,string password,bool remember){

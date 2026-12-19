@@ -1,0 +1,117 @@
+#pragma once
+#include <SDL.h>
+#include <lvgl.h>
+#include "cJSON.h"
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+#include <algorithm>
+#include <array>
+namespace lang10 {
+using namespace std;
+inline const vector<string> codes={"en-US","zh-TW","zh-CN","ja-JP","ko-KR"};
+inline const vector<string> names={"English","Chinese (TW)","Chinese (CN)","Japanese","Korean"};
+inline string code="en-US",choice="auto",pending;
+inline filesystem::path pref;
+inline map<string,string> words;
+inline filesystem::path base(){
+    auto p=SDL_GetBasePath();
+    auto path=filesystem::u8path(p?p:"./");
+    SDL_free(p);return path;
+}
+inline string detect(string s){
+    replace(s.begin(),s.end(),'_','-');
+    for(auto& c:s)c=char(tolower((unsigned char)c));
+    if(s.rfind("zh",0)==0)return s.find("-tw")!=string::npos||s.find("-hk")!=string::npos||
+        s.find("-mo")!=string::npos||s.find("hant")!=string::npos?"zh-TW":"zh-CN";
+    if(s.rfind("ja",0)==0)return "ja-JP";
+    if(s.rfind("ko",0)==0)return "ko-KR";
+    return "en-US";
+}
+inline string systemCode(){
+    auto p=SDL_GetPreferredLocales();
+    string s=p&&p->language?p->language:"en";
+    if(p&&p->country)s+="-"+string(p->country);
+    SDL_free(p);return detect(s);
+}
+inline string tr(const string& s){
+    auto i=words.find(s);return i==words.end()?s:i->second;
+}
+inline string tail(string s,size_t n){
+    size_t i=s.size();
+    while(i&&n--){--i;while(i&&((unsigned char)s[i]&192)==128)--i;}
+    return i?"..."+s.substr(i):s;
+}
+inline void eraseLast(string& s){
+    if(s.empty())return;
+    size_t i=s.size()-1;
+    while(i&&((unsigned char)s[i]&192)==128)--i;
+    s.resize(i);
+}
+struct Fonts {
+    string data;
+    array<lv_font_t,4> primary;
+    array<lv_font_t*,3> fallback{};
+    ~Fonts(){for(auto f:fallback)if(f)lv_tiny_ttf_destroy(f);}
+    bool load(const string& locale){
+        primary={lv_font_montserrat_14,lv_font_montserrat_20,lv_font_montserrat_28,lv_font_montserrat_16};
+        string region=locale=="ko-KR"?"KR":locale=="ja-JP"?"JP":locale=="zh-CN"?"SC":"TC";
+        vector<filesystem::path> paths;
+#ifdef _WIN32
+        filesystem::path dir="C:/Windows/Fonts";
+        paths={dir/("NotoSans"+region+"-VF.ttf"),dir/(region=="JP"?"YuGothM.ttc":region=="KR"?"malgun.ttf":region=="SC"?"msyh.ttc":"msjh.ttc")};
+#else
+        paths={"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc","/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc"};
+#endif
+        for(auto& path:paths){
+            ifstream in(path,ios::binary|ios::ate);
+            if(!in||in.tellg()<1024||in.tellg()>64000000)continue;
+            data.resize(size_t(in.tellg()));in.seekg(0);
+            if(!in.read(data.data(),data.size()))continue;
+            for(int i=0;i<3;i++){
+                fallback[i]=lv_tiny_ttf_create_data(data.data(),data.size(),i==0?17:i==1?23:32);
+                if(!fallback[i])return false;
+                primary[i].fallback=fallback[i];
+                if(i==0)primary[3].fallback=fallback[i];
+            }
+            return true;
+        }
+        return false;
+    }
+};
+inline unique_ptr<Fonts> fonts;
+inline const lv_font_t* font(int size){
+    return fonts?&fonts->primary[size==28?2:size==20?1:size==16?3:0]:&lv_font_montserrat_14;
+}
+inline bool load(string selected){
+    string locale=selected=="auto"?systemCode():selected;
+    if(find(codes.begin(),codes.end(),locale)==codes.end())return false;
+    auto path=base()/"resources"/"languages"/(locale+".json");
+    ifstream in(path,ios::binary);
+    string raw((istreambuf_iterator<char>(in)),{});
+    unique_ptr<cJSON,decltype(&cJSON_Delete)> doc(cJSON_ParseWithOpts(raw.c_str(),nullptr,1),cJSON_Delete);
+    if(!cJSON_IsObject(doc.get())&&locale!="en-US")return false;
+    map<string,string> next;
+    cJSON* item=nullptr;
+    cJSON_ArrayForEach(item,doc.get()){
+        if(!cJSON_IsString(item)||!item->string||!item->valuestring||!item->valuestring[0]||
+           !next.emplace(item->string,item->valuestring).second)return false;
+    }
+    auto fresh=make_unique<Fonts>();
+    if(!fresh->load(locale)&&locale!="en-US")return false;
+    fonts=move(fresh);words=move(next);code=locale;choice=selected;
+    return true;
+}
+inline void init(const string& dir,bool test){
+    pref=filesystem::u8path(dir)/"language.txt";
+    string value;
+    if(!test)ifstream(pref)>>value;
+    if(!load(test?"en-US":value.empty()?"auto":value))load("en-US");
+}
+inline bool save(){
+    ofstream out(pref);out<<choice<<"\n";out.close();return bool(out);
+}
+}

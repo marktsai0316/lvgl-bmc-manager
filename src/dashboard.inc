@@ -1,0 +1,279 @@
+// \u9996\u9801\u8207\u6e05\u55ae\u5171\u7528\u540c\u4e00\u4efd\u5df2\u6388\u6b0a\u7684\u88dd\u7f6e\u6458\u8981\u3002
+namespace dash11 {
+enum View {Home,Scan,InventoryView,Monitoring};
+struct Summary {
+    Node node;
+    string link="Unknown",health="Unknown",cpu="-",fan="-",power="-",fw="-";
+    long long sampled=0;
+    string group;
+};
+Summary summarize(const Node& n,const string& firmware,const string& power,
+                  bool live,bool offline,const string& health,const Samples& samples,long long stamp){
+    Summary r{n};
+    if(!firmware.empty())r.fw=firmware;
+    if(!power.empty())r.power=power;
+    r.sampled=stamp;
+    if(offline)r.link="Offline";
+    if(!live||offline||!stamp)return r;
+    r.link="Online";
+    bool known=false,missing=false;
+    int level=health=="Critical"?2:health=="Warning"?1:0;
+    double cpu=-INFINITY,fan=INFINITY;
+    for(auto& s:samples){
+        string state=s.state();
+        if(state=="Unknown"){missing=true;continue;}
+        known=true;
+        level=max(level,state=="Critical"?2:state=="Warning"?1:0);
+        string key=s.name+" "+s.id;
+        for(auto& c:key)c=char(toupper((unsigned char)c));
+        if(s.unit=="C"&&key.find("CPU")!=string::npos)cpu=max(cpu,s.value);
+        if(s.unit=="RPM"&&key.find("FAN")!=string::npos)fan=min(fan,s.value);
+    }
+    if(isfinite(cpu))r.cpu=fmt(prefs::temperature(cpu))+" "+prefs::unit();
+    if(isfinite(fan))r.fan=fmt(fan);
+    r.health=level==2?"Critical":level?"Warning":known&&!missing?"Normal":"Unknown";
+    return r;
+}
+const char* titles[]={"Total devices","Online","Offline","Warning","Critical","Unknown"};
+const int colors[]={ink,0x65e3ac,muted,0xffc467,0xff818a,0xb7c5dc};
+const char* navText[]={"Dashboard","Discovery","Devices","Groups","Monitoring","Power control","Firmware","Remote console","Events","Settings","About"};
+const char* symbols[]={LV_SYMBOL_HOME,LV_SYMBOL_REFRESH,LV_SYMBOL_LIST,LV_SYMBOL_DIRECTORY,LV_SYMBOL_CHARGE,LV_SYMBOL_POWER,LV_SYMBOL_DOWNLOAD,LV_SYMBOL_KEYBOARD,LV_SYMBOL_BELL,LV_SYMBOL_SETTINGS,"i"};
+bool match(const Summary& r,int i){
+    return i==0||(i<3?r.link:r.health)==titles[i];
+}
+View view=Home;
+int pages[4]={},filter=0;
+bool folded=false;
+vector<string> picked;
+vector<Summary> visible;
+lv_obj_t *area,*rail,*nav[11],*navLabel[11],*stats[6],*numbers[6],*heading,*caption,*mode,*head,*clearBtn,*batch,*foldBtn,*brand,*scopeText,*mark,*foot,*environment;
+void render();
+void cell(lv_obj_t*,int,int,const string&,int);
+#include "query112.inc"
+void go(View v,int which=-1){
+    pages[view]=page;
+    typing112=false;
+    if(which==0||(which>0&&view!=InventoryView))resetQuery112();
+    if(which>=3)query112.health.clear();
+    view=v;
+    page=pages[v];
+    if(which>=0){if(filter!=which)picked.clear();filter=which;page=0;}
+    render();
+}
+void sidebar(){
+    int w=folded?76:220;
+    lv_obj_set_width(rail,w);
+    lv_obj_align(area,LV_ALIGN_CENTER,w/2,0);
+    for(auto o:{brand,scopeText,eventBadge,mark,foot})lv_obj_set_hidden(o,folded);
+    lv_label_set_text(foldBtn,folded?LV_SYMBOL_RIGHT:LV_SYMBOL_LEFT);
+    lv_obj_set_x(lv_obj_get_parent(foldBtn),w-58);
+    for(int i=0;i<11;i++){
+        lv_obj_set_width(nav[i],w-24);
+        string text=symbols[i];
+        if(!folded)text+="   "+tr(navText[i]);
+        lv_label_set_text(navLabel[i],text.c_str());
+        lv_obj_align(navLabel[i],folded?LV_ALIGN_CENTER:LV_ALIGN_LEFT_MID,folded?0:11,0);
+    }
+}
+void cell(lv_obj_t* parent,int x,int width,const string& text,int color=ink){
+    if(text=="-"){box(parent,x,20,14,1,muted,0);return;}
+    auto t=label(parent,x,12,text,color,prefs::saved[prefs::Font]?16:14);
+    lv_obj_set_width(t,width);
+    lv_label_set_long_mode(t,LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_height(t,22);
+}
+void selection(){
+    lv_label_set_text(batch,(tr("Batch Power Control")+"  ("+to_string(picked.size())+")").c_str());
+    lv_obj_set_hidden(lv_obj_get_parent(batch),!canBatch11()||view!=InventoryView||picked.empty());
+    lv_obj_set_hidden(lv_obj_get_parent(clearBtn),!canBatch11()||view!=InventoryView||picked.empty());
+}
+#include "overview.inc"
+void render(){
+    update112=false;
+    managedOnly=view!=Scan;
+    lv_obj_set_hidden(tools112,view!=InventoryView);
+    int current=view==Monitoring?4:int(view);
+    for(int i=0;i<11;i++){
+        lv_obj_set_style_bg_color(nav[i],lv_color_hex(prefs::color(i==current?0x193d49:0x101f32)),0);
+        lv_obj_set_style_text_color(navLabel[i],lv_color_hex(prefs::color(i==current?teal:muted)),0);
+    }
+    lv_label_set_text(heading,tr(navText[current]).c_str());
+    lv_label_set_text(caption,(tr("Scope")+"   /   "+scopeName11()+"   /   "+tr(rangeName)).c_str());
+    lv_obj_set_hidden(lv_obj_get_parent(actionLabel),view!=Scan);
+    lv_obj_set_hidden(environment,view==Scan||view==InventoryView);
+    lv_obj_set_hidden(lv_obj_get_parent(filterLabel),view==Monitoring||view==InventoryView);
+    lv_label_set_text(actionLabel,tr(!canScan11()?"Read only":active?"Cancel":"Discover").c_str());
+    lv_label_set_text(filterLabel,tr(view==Home?"Select devices":view==Scan?
+        (filterMode==0?"All sources":filterMode==1?"SSDP only":"HTTPS only"):filter?"All":"Discovery").c_str());
+    lv_obj_clean(tableBox);lv_obj_clean(head);
+    rows.clear();visible.clear();
+    int values[6]={};
+    long long last=0;
+    if(view==Scan){
+        for(auto& n:report.nodes){
+            values[0]++;values[n.announced?1:2]++;
+            if(!filterMode||(filterMode==1)==n.announced)rows.push_back(n);
+        }
+        values[3]=report.failed+report.conflicts;
+    }else{
+        auto all=snapshot11();
+        if(view==InventoryView)groupOptions112(all);
+        picked.erase(remove_if(picked.begin(),picked.end(),[&](auto& id){
+            return none_of(all.begin(),all.end(),[&](auto& r){return r.node.uuid==id;});
+        }),picked.end());
+        for(auto& r:all){
+            for(int i=0;i<6;i++)values[i]+=match(r,i);
+            last=max(last,r.sampled);
+            if(view==InventoryView&&(!match(r,filter)||!satisfies112(r)))continue;
+            visible.push_back(move(r));
+        }
+        if(view==InventoryView&&query112.column>=0)sort(visible.begin(),visible.end(),less112);
+        for(auto& r:visible)rows.push_back(r.node);
+    }
+    if(view==Home&&!values[0])lv_label_set_text(filterLabel,tr("Discovery").c_str());
+    if(view==InventoryView){
+        picked.erase(remove_if(picked.begin(),picked.end(),[](auto& id){
+            return none_of(rows.begin(),rows.end(),[&](auto& n){return n.uuid==id;});
+        }),picked.end());
+    }
+    selection();
+    const char* discovery[]={"Discovered","SSDP + HTTPS","HTTPS only","Unverified"};
+    for(int i=0;i<6;i++){
+        bool scan=view==Scan;
+        lv_obj_set_hidden(stats[i],scan&&i>=4);
+        if(scan&&i>=4)continue;
+        lv_obj_set_x(stats[i],i*(scan?254:169));
+        lv_obj_set_width(stats[i],scan?238:155);
+        lv_obj_set_clickable(stats[i],!scan);
+        lv_label_set_text(lv_obj_get_child(stats[i],0),tr(scan?discovery[i]:titles[i]).c_str());
+        lv_label_set_text_fmt(numbers[i],"%d",values[i]);
+        lv_obj_set_style_text_color(numbers[i],lv_color_hex(prefs::color(scan?ink:colors[i])),0);
+        lv_obj_set_style_bg_color(stats[i],lv_color_hex(prefs::color(view==InventoryView&&filter==i?0x214453:panel)),0);
+    }
+    string line=view==Scan?tr(status):tr("Last sample")+"   /   "+(last?time11(last):tr("Not sampled"));
+    if(view!=Scan)line+="     /     "+tr("Connection")+" "+tr("Unknown")+"   "+to_string(values[0]-values[1]-values[2]);
+    lv_label_set_text(statusLabel,line.c_str());
+    string title=tr(view==Scan?"Device nodes":view==Monitoring?"Select a device for sensor history":
+        view==InventoryView?titles[filter]:"Managed devices")+"   /   "+to_string(rows.size());
+    lv_label_set_text(mode,title.c_str());
+    if(view==InventoryView)lv_label_set_text(caption,(title+"    /    "+scopeName11()).c_str());
+    const int x[]={56,240,426,556,689,800,895,998};
+    const char* cols[]={"NAME","IP address","Last power","Health","CPU temp","Fan RPM","BMC FW"};
+    if(view==Scan){
+        label(head,28,12,"NAME",muted);label(head,338,12,"ENDPOINT",muted);
+        label(head,628,12,"SOURCE",muted);label(head,833,12,"STATE",muted);
+    }else for(int j=0;j<7;j++){
+        if(view==InventoryView)sortable112(j,x[j],x[j+1]-x[j],cols[j]);
+        else cell(head,x[j],x[j+1]-x[j]-6,tr(cols[j]),muted);
+    }
+    overview111();
+    int perPage=view==Home?3:10;
+    int count=max(1,(int(rows.size())+perPage-1)/perPage);
+    page=clamp(page,0,count-1);
+    lv_label_set_text_fmt(pager,"%d / %d",page+1,count);
+    if(rows.empty()){
+        auto t=label(tableBox,0,0,view==Scan&&active?"Discovering Redfish services...":
+            view!=Scan&&!values[0]?"No managed devices":"No matching nodes",muted,20);
+        lv_obj_center(t);
+    }
+    for(int i=0;i<perPage&&page*perPage+i<int(rows.size());i++){
+        int index=page*perPage+i;
+        auto& n=rows[index];
+        auto row=box(tableBox,0,i*41,1000,41,i%2?0x162a40:panel,0);
+        auto data=reinterpret_cast<void*>(uintptr_t(index));
+        if(view==Scan){
+            cell(row,28,300,n.name);cell(row,338,280,n.endpoint);
+            cell(row,628,198,n.announced?"SSDP + HTTPS":"HTTPS",teal);
+            cell(row,833,156,tr(saved11(n.uuid)?"Managed":"Discovered"));
+        }else{
+            auto& r=visible[index];
+            if(view==InventoryView&&canBatch11()){
+                bool chosen=find(picked.begin(),picked.end(),n.uuid)!=picked.end();
+                auto b=button(row,5,1,40,chosen?LV_SYMBOL_OK:"+",[](lv_event_t*){},chosen);
+                lv_obj_add_event_cb(lv_obj_get_parent(b),[](lv_event_t* e){
+                    auto k=reinterpret_cast<uintptr_t>(lv_event_get_user_data(e));
+                    if(k>=rows.size())return;
+                    auto& id=rows[k].uuid;
+                    auto it=find(picked.begin(),picked.end(),id);
+                    bool add=it==picked.end();
+                    if(add)picked.push_back(id);else picked.erase(it);
+                    auto obj=static_cast<lv_obj_t*>(lv_event_get_current_target(e));
+                    lv_label_set_text(lv_obj_get_child(obj,0),add?LV_SYMBOL_OK:"+");
+                    lv_obj_set_style_bg_color(obj,lv_color_hex(prefs::color(add?teal:0x203851)),0);
+                    lv_obj_set_style_text_color(lv_obj_get_child(obj,0),lv_color_hex(prefs::color(add?panel:ink)),0);
+                    selection();
+                },LV_EVENT_CLICKED,data);
+            }else label(row,18,12,r.link=="Online"?LV_SYMBOL_OK:r.link=="Offline"?LV_SYMBOL_CLOSE:"?",r.link=="Online"?teal:muted);
+            string fields[]={n.name,n.endpoint,tr(r.power),tr(r.health),r.cpu,r.fan,r.fw};
+            for(int j=0;j<7;j++)cell(row,x[j],x[j+1]-x[j]-6,fields[j],j==3?hue(r.health=="Normal"?"OK":r.health):ink);
+        }
+        lv_obj_set_clickable(row,true);
+        lv_obj_add_event_cb(row,[](lv_event_t* e){
+            auto k=reinterpret_cast<uintptr_t>(lv_event_get_user_data(e));
+            if(k<rows.size())detail11(rows[k],view==Monitoring);
+        },LV_EVENT_CLICKED,data);
+    }
+}
+
+void create(){
+    auto root=lv_screen_active();
+    lv_obj_set_style_bg_color(root,lv_color_hex(prefs::color(0x0a1525)),0);
+    rail=box(root,0,0,220,lv_pct(100),0x101f32,0);
+    mark=box(rail,9,15,64,64,0x101f32,0);
+    about::chip(mark,0,0);
+    brand=label(rail,80,32,"BMC",ink,20);
+    foldBtn=button(rail,162,26,40,LV_SYMBOL_LEFT,[](lv_event_t*){folded=!folded;sidebar();});
+    for(int i=0;i<11;i++){
+        navLabel[i]=button(rail,12,100+i*49,196,navText[i],[](lv_event_t* e){
+            for(int j=0;j<11;j++)if(lv_event_get_current_target(e)==nav[j]){
+                if(j<3)go(View(j));
+                else if(j==4)go(Monitoring);
+                else navigate11(j);
+                return;
+            }
+        });
+        nav[i]=lv_obj_get_parent(navLabel[i]);
+    }
+    listBtn=navLabel[2];
+    scopeText=label(rail,24,655,scopeName11(),muted);
+    lv_obj_set_width(scopeText,180);lv_obj_set_height(scopeText,42);
+    eventBadge=label(rail,24,704,"",teal);lv_obj_set_width(eventBadge,182);
+    foot=label(rail,24,766,"v" APP_VERSION,muted);
+    area=box(root,0,0,1000,800,0x0a1525,0);
+    sidebar();
+    heading=label(area,0,28,"Dashboard",ink,28);
+    caption=label(area,0,72,"",muted);
+    lv_obj_set_width(caption,590);lv_obj_set_height(caption,24);
+    actionLabel=button(area,814,35,186,"Discover",[](lv_event_t*){discovery11();},true);
+    for(int i=0;i<6;i++){
+        auto b=stats[i]=box(area,i*169,110,155,99,panel);
+        label(b,14,15,titles[i],muted);
+        numbers[i]=label(b,14,48,"0",colors[i],28);
+        lv_obj_set_style_bg_color(b,lv_color_hex(prefs::color(0x254760)),LV_STATE_PRESSED);
+        lv_obj_add_event_cb(b,[](lv_event_t* e){
+            for(int j=0;j<6;j++)if(lv_event_get_current_target(e)==stats[j]){go(InventoryView,j);return;}
+        },LV_EVENT_CLICKED,nullptr);
+    }
+    environment=box(area,814,40,186,32,0x193d49,16);
+    lv_obj_center(label(environment,0,0,lab11()?"Simulator":"Management",teal));
+    toolsCreate112();
+    overview=box(area,0,225,1000,344,0x0a1525,0);
+    mode=label(area,0,241,"",ink,20);
+    clearBtn=button(area,604,27,106,"Clear",[](lv_event_t*){picked.clear();render();});
+    batch=button(area,725,27,275,"Batch Power Control",[](lv_event_t*){batch11(picked);},true);
+    filterLabel=button(area,814,232,186,"All sources",[](lv_event_t*){
+        if(view==Scan){filterMode=(filterMode+1)%3;page=0;render();}
+        else if(view==Home&&rows.empty())go(Scan);
+        else if(view==Home||filter)go(InventoryView,0);
+        else go(Scan);
+    });
+    head=box(area,0,288,1000,42,0x1c324a,0);
+    tableBox=box(area,0,330,1000,410,panel,0);
+    statusLabel=label(area,0,762,"",muted);
+    lv_obj_set_width(statusLabel,710);lv_obj_set_height(statusLabel,24);
+    button(area,758,750,58,LV_SYMBOL_LEFT,[](lv_event_t*){page--;render();});
+    pager=label(area,829,762,"1 / 1");
+    button(area,942,750,58,LV_SYMBOL_RIGHT,[](lv_event_t*){page++;render();});
+    render();
+}
+}

@@ -1,4 +1,7 @@
 #include "manage.h"
+#include "host_power.h"
+#include "sensors.h"
+#include <memory>
 #include "access.h"
 #include <iostream>
 #include <chrono>
@@ -33,7 +36,63 @@ double peak09(){
 #endif
 }
 void verify09(bool ok){if(!ok)throw runtime_error("Inventory check failed");}
+int dashboardCheck(){
+    auto dir=filesystem::temp_directory_path()/("bmc-dashboard-"+to_string(Clock09::now().time_since_epoch().count()));
+    verify09(filesystem::create_directory(dir));
+    access09::initialize(dir.u8string());
+    access09::user=access09::lookup(access09::policy,access09::osIdentity());
+    openInventory(":memory:",true);
+    for(string id:{"A","B","C"}){
+        Device d{};d.node={id,"Lab "+id,"localhost",false};storeDevice(d);
+        assignGroup(id,{id=="B"?"Lab/AB":"Lab/A/Child",""});
+    }
+    auto alert=[](string id,string level,int n){
+        return saveNotice(id,{to_string(n),"cpu",level,"CPU "+level,"Sensor",""},n);
+    };
+    verify09(alert("A","Warning",1)&&alert("A","Critical",2));
+    verify09(!alert("A","Critical",3)&&alert("A","OK",4));
+    verify09(alert("B","Critical",5)&&alert("C","Warning",6));
+    verify09(recentAlerts111().size()==3);
+    const long long now=200*slot112+5000;
+    observe112("A",now-96*slot112,true);
+    observe112("A",now-2*slot112,false);observe112("A",now-2*slot112-1,true);
+    observe112("A",now-1,false);
+    Samples sample={{"cpu","CPU","C",44,80,90}};record("A",sample,now);
+    observe112("B",now,true);observe112("C",now,true);
+    auto all=trend112(now);
+    verify09(all[0]==-1&&all[94]==0&&all[95]==-1&&all[96]==3);
+    auto backup=(dir/"snap.sqlite").u8string();
+    snapshot09(backup);closeInventory();openInventory(":memory:",true);
+    restore09(backup);verify09(trend112(now)==all);filesystem::remove(dir/"snap.sqlite");
+    forgetDevice("C");verify09(trend112(now)[96]==2);
+    access09::user=access09::Grant{"os:local","Viewer","Lab/A","v","-"};
+    verify09(trend112(now)[96]==1);
+    auto rows=recentAlerts111();
+    verify09(rows.size()==3&&rows[0][2]=="OK"&&rows[1][2]=="Critical"&&rows[2][2]=="Warning");
+    for(auto& r:rows)verify09(r[0]=="A");
+    access09::user.rights.clear();verify09(recentAlerts111().empty()&&trend112(now)[96]==-1);
+    closeInventory();
+    filesystem::remove(access09::policy);filesystem::remove(dir/"access09");filesystem::remove(dir);
+    auto parse=[](const char* data){return unique_ptr<cJSON,decltype(&cJSON_Delete)>(cJSON_Parse(data),cJSON_Delete);};
+    auto root=parse(R"({"Systems":{"@odata.id":"/redfish/v1/Systems"}})");
+    string collection=R"({"Members":[{"@odata.id":"/redfish/v1/Systems/Host"}]})";
+    string host;
+    int reads=0;
+    auto fetch=[&](const string& path){
+        if(path=="/redfish/v1/Systems")return parse(collection.c_str());
+        verify09(path=="/redfish/v1/Systems/Host");reads++;return parse(host.c_str());
+    };
+    for(string state:{"On","Off","PoweringOn"}){
+        host="{\"PowerState\":\""+state+"\"}";
+        verify09(dashboardPower::read(root.get(),fetch)==(state=="PoweringOn"?"":state));
+    }
+    collection=R"({"Members":[{},{}]})";
+    verify09(dashboardPower::read(root.get(),fetch).empty()&&reads==3);
+    cout<<"Dashboard: scoped alerts, deduplication, recovery, host power OK"<<endl;
+    return 0;
+}
 int main(int argc,char** argv){
+    if(argc==2&&string(argv[1])=="--dashboard")return dashboardCheck();
     if(argc!=2||!startNetwork())return 2;
     try{
         unsigned count=stoul(argv[1]);

@@ -1,3 +1,4 @@
+#include "preferences.h"
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -68,7 +69,7 @@ static bool readRoot(const string& endpoint,bool lab,Node& node){
     };
     const char* ca=lab?"test.pem":getenv("BMC_CA_FILE");
     if(!set("URL",url.c_str()) || !set("PROXY","") || !set("FAILONERROR",1L) ||
-       !set("CONNECTTIMEOUT_MS",1200L) || !set("TIMEOUT_MS",2500L) ||
+       !set("CONNECTTIMEOUT_MS",1200L) || !set("TIMEOUT_MS",long(prefs::timeoutMs.load())) ||
        !set("NOSIGNAL",1L) || !set("WRITEFUNCTION",&receive) || !set("WRITEDATA",&body) ||
        (ca && !set("CAINFO",ca)) || curl_easy_perform(c.get())) return false;
     unique_ptr<cJSON,decltype(&cJSON_Delete)> doc(cJSON_Parse(body.c_str()),cJSON_Delete);

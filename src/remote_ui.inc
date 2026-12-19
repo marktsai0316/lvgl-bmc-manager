@@ -1,5 +1,5 @@
 struct RemotePanel {
-    Target target;
+    Target target,configurationTarget;
     Remote08 state;
     string review,operation;
     long long id=0;
@@ -9,8 +9,8 @@ void execute08(string op){
     auto& r=remotePanel;
     if(r.work.valid()||active||!runs.empty())throw runtime_error("Wait for current operations to finish");
     if(!scope.lab)throw runtime_error("No verified live console adapter. Only loopback simulation is enabled.");
-    if(draft.targets.size()!=1)throw runtime_error("Select exactly one signed-in device on Power");
-    auto t=draft.targets.front();
+    if(r.configurationTarget.uuid.empty()&&draft.targets.size()!=1)throw runtime_error("Select exactly one signed-in device on Power");
+    auto t=r.configurationTarget.uuid.empty()?draft.targets.front():r.configurationTarget;
     if(!permitted09(op=="Reload"||op=="KVM"?'k':'c',t.uuid))throw runtime_error("Remote access denied");
     auto issue=checkTarget(t);
     if(!issue.empty())throw runtime_error(issue);
@@ -45,8 +45,8 @@ void render08(){
     auto p=powerPanel;
     label(p,56,116,"Remote console   /   Virtual media   /   Boot once",ink,20);
     if(!scope.lab){label(p,56,194,"Unsupported: no verified adapter for live hardware.",muted);return;}
-    if(draft.targets.size()!=1){label(p,56,194,"On Power, select exactly one signed-in device. Lab BMC 01 and 02 support these actions.",muted);return;}
-    auto t=draft.targets.front();
+    if(r.configurationTarget.uuid.empty()&&draft.targets.size()!=1){label(p,56,194,"On Power, select exactly one signed-in device. Lab BMC 01 and 02 support these actions.",muted);return;}
+    auto t=r.configurationTarget.uuid.empty()?draft.targets.front():r.configurationTarget;
     line04(56,172,908,t.endpoint+"    /    "+t.account+"    /    "+t.uuid);
     if(r.work.valid()){label(p,56,232,"Waiting for device...",teal);return;}
     act(1020,158,174,"Reload",[]{execute08("Reload");});

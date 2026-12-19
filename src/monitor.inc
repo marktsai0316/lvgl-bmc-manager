@@ -4,10 +4,12 @@ struct Stream {
     future<Samples> job;
     Uint32 due=0;
     int count=0;
+    bool offline=false;
+    long long sampled=0;
     string error;
 };
 map<string,Stream> streams;
-lv_obj_t *monitor=nullptr,*dashLive=nullptr;
+lv_obj_t *monitor=nullptr;
 bool dirty=false,comparing=false;
 size_t focusIndex=0;
 int windowIndex=0,period=5;
@@ -129,7 +131,7 @@ void renderSensors(){
         auto row=box(monitor,32,164+int(i-start)*65,440,58,i==focusIndex?0x204659:panel);
         if(i==focusIndex)box(row,0,8,4,42,teal);
         label(row,16,19,v.name.substr(0,19));
-        label(row,219,19,fmt(v.value)+" "+v.unit);
+        label(row,219,19,v.unit=="C"?fmt(prefs::temperature(v.value))+" "+prefs::unit():fmt(v.value)+" "+v.unit);
         label(row,340,19,v.state(),hue(v.state()));
         lv_obj_set_clickable(row,true);
         lv_obj_add_event_cb(row,[](lv_event_t* e){
@@ -141,17 +143,18 @@ void renderSensors(){
         button(monitor,150,690,96,"Next",[](lv_event_t*){focusIndex=min(focusIndex+8,streams[selected.uuid].latest.size()-1);dirty=true;});
     }
     auto& s=values[focusIndex];
+    auto show=[&](double v){return fmt(s.unit=="C"?prefs::temperature(v):v);};
     auto area=box(monitor,490,124,758,462,panel);
-    label(area,26,24,s.name.substr(0,30)+"  /  "+s.unit,ink,20);
+    label(area,26,24,s.name.substr(0,30)+"  /  "+(s.unit=="C"?prefs::unit():s.unit),ink,20);
     auto data=rangeFor(s);
     if(frozenEnd){
         time_t ts=frozenEnd/1000;
-        char stamp[64];strftime(stamp,sizeof stamp,"Chart ends  %m-%d  %H:%M",localtime(&ts));
+        char stamp[64];strftime(stamp,sizeof stamp,prefs::saved[prefs::Clock]?"Chart ends  %m-%d  %I:%M %p":"Chart ends  %m-%d  %H:%M",localtime(&ts));
         label(monitor,584,88,stamp,0xf7bf65);
     }
     Stats stats;
     for(auto& p:data)stats.add(p.value);
-    label(area,26,70,"MIN   "+fmt(stats.lo)+"       AVG   "+fmt(stats.mean())+"       MAX   "+fmt(stats.hi)+"       SAMPLES   "+to_string(stats.n),muted);
+    label(area,26,70,"MIN   "+show(stats.lo)+"       AVG   "+show(stats.mean())+"       MAX   "+show(stats.hi)+"       SAMPLES   "+to_string(stats.n),muted);
     const Sensor* other=nullptr;
     for(auto& v:values) if(v.unit==s.unit && v.id!=s.id){other=&v;break;}
     if(other) button(area,530,15,202,comparing?"Hide comparison":"Compare "+other->name.substr(0,12),[](lv_event_t*){comparing=!comparing;dirty=true;});
@@ -196,7 +199,7 @@ void renderSensors(){
         if(isfinite(s.critical))line(0xff747b,{},s.critical);
         if(!extra.empty())line(0x91acff,extra,NAN);
         line(teal,data,NAN);
-        for(int i=0;i<5;i++)label(area,15,114+i*59,fmt(upper-(upper-lower)*i/4),muted);
+        for(int i=0;i<5;i++)label(area,15,114+i*59,show(upper-(upper-lower)*i/4),muted);
         auto clockText=[](long long ms){time_t t=ms/1000;char b[32];strftime(b,sizeof b,"%m-%d  %H:%M:%S",localtime(&t));return string(b);};
         label(area,82,380,clockText(data.front().ms),muted);
         label(area,590,380,clockText(data.back().ms),muted);
@@ -205,14 +208,14 @@ void renderSensors(){
     }else label(area,32,190,"No data in this window",muted,20);
     auto controls=box(monitor,490,602,758,114,panel);
     label(controls,24,17,s.low?"LOCAL LIMITS   /   LOW":"LOCAL LIMITS   /   HIGH",muted);
-    label(controls,24,64,"Warning   "+fmt(s.warn),0xf7bf65);
-    label(controls,315,64,"Critical   "+fmt(s.critical),0xff747b);
+    label(controls,24,64,"Warning   "+show(s.warn),0xf7bf65);
+    label(controls,315,64,"Critical   "+show(s.critical),0xff747b);
     button(controls,175,52,45,"-",[](lv_event_t*){adjust(-1);});
     button(controls,230,52,45,"+",[](lv_event_t*){adjust(1);});
     button(controls,455,52,45,"-",[](lv_event_t*){adjust(-2);});
     button(controls,510,52,45,"+",[](lv_event_t*){adjust(2);});
     button(controls,592,52,142,"Reset limits",[](lv_event_t*){adjust(0);});
-    label(monitor,34,749,feedback.empty()?"Local time   /   30-day retention   /   Limits do not change BMC settings":feedback,muted);
+    label(monitor,34,749,feedback.empty()?to_string(prefs::days[prefs::saved[prefs::Retention]])+" days   /   Local limits only":feedback,muted);
 }
 void openSensors(){
     if(monitor||pending.valid())return;
@@ -221,13 +224,13 @@ void openSensors(){
     try{if(st.latest.empty())st.latest=lastSamples(selected.uuid);}
     catch(const exception& e){st.error=e.what();}
     focusIndex=0;frozenEnd=0;feedback.clear();comparing=false;
-    monitor=box(lv_screen_active(),0,0,1280,800,0x0a1525,0);
+    monitor=box(lv_screen_active(),0,0,lv_pct(100),lv_pct(100),0x0a1525,0);
     dirty=true;
 }
 
 void pollStreams(){
     bool refresh=false;
-    int busy=0,online=0,warnings=0,critical=0,errors=0;
+    int busy=0;
     for(auto& entry:streams)if(entry.second.job.valid())busy++;
     for(auto& entry:devices){
         auto& d=entry.second;
@@ -238,25 +241,23 @@ void pollStreams(){
                 auto sampleTime=nowMs();
                 record(entry.first,batch,sampleTime);
                 sensorEvents05(entry.first,st.latest,batch,sampleTime);
-                st.latest=move(batch);st.count++;st.error.clear();
+                st.latest=move(batch);st.count++;st.error.clear();st.offline=false;st.sampled=sampleTime;
+            }catch(const Unreachable11& e){
+                st.offline=true;st.error=e.what();
+                try{observe112(entry.first,nowMs(),false);}
+                catch(const exception& err){st.error+=" / "+string(err.what());}
             }catch(const exception& e){st.error=e.what();}
             refresh=true;
             st.due=SDL_GetTicks()+(testing?35:period*1000);
             if(monitor&&selected.uuid==entry.first)dirty=true;
             busy--;
         }
-        if(!st.error.empty()){d.sample={};d.power={};d.events={};d.configure={};d.firmwareCall={};d.remote={};errors++;continue;}
+        if(!st.error.empty()){d.sample={};d.power={};d.events={};d.configure={};d.firmwareCall={};d.remote={};continue;}
         if(!d.sample)continue;
-        online++;
-        for(auto& v:st.latest){
-            warnings+=v.state()=="Warning";critical+=v.state()=="Critical";
-        }
         if(busy<4&&!st.job.valid()&&(!st.due||SDL_TICKS_PASSED(SDL_GetTicks(),st.due))&&(!testing||st.count<16)){
             st.job=async(launch::async,d.sample);busy++;
         }
     }
-    string line="LIVE NODES   "+to_string(online)+"\n\nWarning      "+to_string(warnings)+"\nCritical         "+to_string(critical)+"\nStopped     "+to_string(errors);
-    if(line!=lv_label_get_text(dashLive))lv_label_set_text(dashLive,line.c_str());
     if(refresh && !detail)draw();
     if(monitor&&dirty){
         try{renderSensors();}

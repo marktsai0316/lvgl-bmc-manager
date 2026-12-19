@@ -1,6 +1,7 @@
 void eventTables(){
     query("CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY,uuid TEXT,k TEXT,origin TEXT,level TEXT,message TEXT,source TEXT,created TEXT,ms INTEGER,notify INTEGER,ack INTEGER DEFAULT 0,UNIQUE(uuid,k))");
     query("CREATE INDEX IF NOT EXISTS event_time ON events(uuid,origin,seq)");
+    query("CREATE INDEX IF NOT EXISTS event_notices ON events(seq) WHERE notify=1");
     query("CREATE INDEX IF NOT EXISTS event_retention ON events(ms)");
 }
 bool saveNotice(const string& uuid,const Notice& n,long long ms){
@@ -28,6 +29,15 @@ LogRows eventRows(string term,string group,string level,long long since,int coun
         "WHERE (?='*' OR (d.uuid IS NOT NULL AND (m.folder=? OR instr(m.folder,?||'/')=1))) AND instr(lower(e.message||' '||e.origin||' '||e.uuid||' '||coalesce(d.endpoint,'')),lower(?))>0 "
         "AND (?='' OR m.folder=? OR instr(m.folder,?||'/')=1) AND (?='All' OR e.level=?) AND e.ms>=? ORDER BY e.seq DESC LIMIT ? OFFSET ?",
         {access09::user.scope,access09::user.scope,access09::user.scope,term,group,group,group,level,level,to_string(since),to_string(count),to_string(offset)},11);
+}
+LogRows recentAlerts111(){
+    if(!access09::user.can('v'))return {};
+    const auto& scope=access09::user.scope;
+    return query("SELECT e.uuid,e.ms,e.level,e.message FROM events e "
+        "JOIN devices d ON e.uuid=d.uuid LEFT JOIN membership m ON e.uuid=m.uuid "
+        "WHERE e.notify=1 AND e.level IN ('Warning','Critical','OK') "
+        "AND (?='*' OR m.folder=? OR instr(m.folder,?||'/')=1) "
+        "ORDER BY e.seq DESC LIMIT 3",{scope,scope,scope},4);
 }
 void acknowledge(const string& seq){
     access09::require('m');
