@@ -43,7 +43,7 @@ def test_mailbox():
 original=Path.cwd()
 with tempfile.TemporaryDirectory() as d:
     os.chdir(d)
-    os.environ.update(BMC_LAB_ONETIME=secrets.token_hex(6),BMC_SIM_AUDIT='1',SDL_VIDEODRIVER='dummy',SDL_RENDER_DRIVER='software')
+    os.environ.update(BMC_DATA_DIR=d,BMC_LAB_ONETIME=secrets.token_hex(6),BMC_SIM_AUDIT='1',SDL_VIDEODRIVER='dummy',SDL_RENDER_DRIVER='software')
     p=sp.Popen([sys.executable,server],stdout=sp.PIPE)
     try:
         assert p.stdout.readline().strip()==b'READY'
