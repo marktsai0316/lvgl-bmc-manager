@@ -1,6 +1,8 @@
 # lvgl-bmc-manager 開發計畫
 
-2026-12-19 ｜ v0.7.0-dev ｜ Linux 韌體核心模擬驗證
+2026-12-19 ｜ v0.8.0-dev ｜ Windows 本機 Remote 專項測試通過
+
+v0.8 已實作單台 Remote 操作、外部 HTML5 展示頁、唯讀 ISO / IMG 模擬掛載與卸載、Once 開機覆寫、狀態回讀與稽核。已驗證過期狀態拒絕、重啟後清除、節點隔離及不支援的機型。尚未驗證外部瀏覽器互動、實機 KVM、媒體資料傳輸或完整回歸。v0.7.1 認證驗收仍待完成。
 
 目標是在 Windows 10/11 與 Ubuntu 上以一套桌面程式管理多台 BMC。管理工作在內網完成，不需常駐 Web Server、Docker 或雲端帳號。技術設計見 [架構文件](docs/architecture.md)。
 

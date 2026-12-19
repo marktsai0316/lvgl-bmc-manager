@@ -1,4 +1,15 @@
-# lvgl-bmc-manager 0.7.1-dev
+# lvgl-bmc-manager 0.8.0-dev
+
+## v0.8 Remote 本機展示
+
+1. 解壓完整 Windows 套件，執行 Demo.exe。以 operator 與畫面當次密碼登入 Lab BMC 01 或 02，返回清單。
+2. 打開 Power & groups，按 Clear，再按一台裝置旁的 +。進入 Remote，按 Reload。03 至 10 不支援，實機模式也會說明限制。
+3. Open in browser 開啟外部 HTML5 展示頁。模擬器只在回送介面提供此頁，鍵盤與滑鼠事件只在分頁內顯示，沒有遠端影像串流或主機控制。關閉 Demo 後請一併關閉分頁。
+4. Mount rescue.iso 或 Mount boot.img → Confirm change。模擬器只記錄唯讀範例映像的掛載狀態，不下載檔案。切換前先 Eject 並確認。Cancel 取消尚未送出的操作。
+5. 在 Boot once 選 CD / DVD、USB 或 PXE，確認後回讀。此步驟不重啟主機。在模擬器的 Power 頁另行執行 GracefulRestart，再回 Remote 按 Reload，應顯示 Disabled。Audit 可查操作紀錄。
+6. 若狀態改變或結果不明，先 Reload，確認後再操作。專項測試請先關閉 Demo，在 Windows 套件目錄執行 `python tests/test_remote.py remote_check.exe`。
+
+目前僅支援實驗室模擬。廠商 KVM、實際媒體資料傳輸、Ubuntu、視窗互動與完整回歸驗收仍待完成。
 
 ## v0.7.1 本機密碼管理（Windows 驗收未完成）
 
