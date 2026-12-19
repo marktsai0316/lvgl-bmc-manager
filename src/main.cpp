@@ -147,7 +147,7 @@ void ui(){
     button(rail,16,556,182,"Events",[](lv_event_t*){openPower();navigate04(4);});
     button(rail,16,606,182,"Settings",[](lv_event_t*){open06();});
     eventBadge=label(rail,24,658,"",teal);lv_obj_set_width(eventBadge,170);
-    label(rail,24,712,"Desktop  /  0.6.0",muted);
+    label(rail,24,712,"Desktop  /  0.7.1-dev",muted);
     label(rail,24,741,scope.lab?"Simulator":"Management",teal);
     label(root,246,32,"Device discovery",ink,28);
     label(root,246,75,"Redfish service inventory   /   Select a node for sensors and history",muted);
@@ -230,7 +230,7 @@ int runGui(bool smoke){
         }
         for(auto& ev:current){
             if(powerPanel){powerKey(ev);continue;}
-            if(!detail || monitor || pending.valid()) continue;
+            if(!detail || monitor || credentialDialog || pending.valid()) continue;
             auto field=lv_group_get_focused(inputs);
             if(!field) continue;
             if(ev.type==SDL_TEXTINPUT) {lv_textarea_add_text(field,ev.text.text);}
@@ -240,7 +240,7 @@ int runGui(bool smoke){
                     case SDLK_LEFT: lv_textarea_cursor_left(field);break;
                     case SDLK_RIGHT: lv_textarea_cursor_right(field);break;
                     case SDLK_TAB: lv_group_focus_next(inputs);break;
-                    case SDLK_RETURN: if(!ev.key.repeat) submit();break;
+                    case SDLK_RETURN: if(!ev.key.repeat) signIn();break;
                 }
             }
         }
@@ -364,6 +364,7 @@ int runGui(bool smoke){
     cancelFlag=true;
     if(job.valid()) job.wait();
     if(pending.valid()) pending.wait();
+    if(update07.task.valid()){update07.task.wait();tick07();}
     if(work06.valid()){work06.wait();poll06();}
     stopQueue();feeds.clear();if(sending.valid())sending.wait();closeNotifications();streams.clear();devices.clear();
     closeInventory();

@@ -108,12 +108,12 @@ struct Client {
 #include "power_redfish.inc"
 #include "event_reader.inc"
 #include "config_reader.inc"
-Device authenticate(Node node,bool lab,string profile,string user,string password,bool remember){
+#include "login_password.h"
+static Device verifyLogin(Node node,bool lab,string profile,string user,const string& password){
     if(profile.empty() || user.empty()) throw runtime_error("Enter profile and username");
     if(!verifyRoot(node,lab)) throw runtime_error("Certificate, connection or device identity changed");
     auto session=make_shared<Client>();
     auto& c=*session; c.base="https://"+node.endpoint; c.lab=lab;
-    if(password.empty()) password=vault(profile,user,"");
     Json auth(cJSON_CreateObject(),cJSON_Delete);
     cJSON_AddStringToObject(auth.get(),"UserName",user.c_str());
     cJSON_AddStringToObject(auth.get(),"Password",password.c_str());
@@ -135,6 +135,25 @@ Device authenticate(Node node,bool lab,string profile,string user,string passwor
              field(cJSON_GetObjectItem(m.get(),"Status"),"Health")};
     auto chassis=field(cJSON_GetObjectItem(root.get(),"Chassis"),"@odata.id");
     auto gate=make_shared<mutex>();
+    if(lab&&regex_match(node.endpoint,regex(R"(127\.0\.0\.[12]:184(4[1-9]|50))"))&&user=="operator"){
+        d.firmwareCall=[session,node,gate](const fw::Image& img,bool write){
+            lock_guard<mutex> guard(*gate);
+            if(!verifyRoot(node,true))throw runtime_error("Lab identity mismatch");
+            auto info=session->get("/redfish/v1/UpdateService");
+            string path="/redfish/v1/UpdateService/LabPush";
+            if(field(info.get(),"LabPush")!=path)throw runtime_error("No lab update service");
+            fw::Inventory current{field(info.get(),"Model"),field(info.get(),img.component.c_str())};
+            if(write){
+                if(current.model!=img.model||fw::version(current.version)>=fw::version(img.version))
+                    throw runtime_error("Inventory changed");
+                string hex;
+                for(unsigned char b:img.bytes){hex+="0123456789abcdef"[b>>4];hex+="0123456789abcdef"[b&15];}
+                auto data=R"({"Component":")"+img.component+R"(","Image":")"+hex+R"("})";
+                session->request(path,"POST",data.c_str());
+            }
+            return current;
+        };
+    }
     d.configure=[session,gate,node,user](int area,Option06 row,string value){
         lock_guard<mutex> guard(*gate);
         return configure06(*session,node,user,area,row,value);
@@ -142,7 +161,10 @@ Device authenticate(Node node,bool lab,string profile,string user,string passwor
     d.events=[session,link](bool stream,bool poll){return receiveEvents(*session,link,stream,poll);};
     d.power=[session,node,gate](const string& action){lock_guard<mutex> guard(*gate);return powerRequest(*session,node,action);};
     if(!chassis.empty()) d.sample=[session,chassis,gate]{lock_guard<mutex> guard(*gate);return collectSensors(*session,chassis);};
-    if(remember) vault(profile,user,password);
-
     return d;
+}
+Device authenticate(Node node,bool lab,string profile,string user,string password,bool remember){
+    return withPassword(profile,user,move(password),remember,vault,[&](const string& value){
+        return verifyLogin(node,lab,profile,user,value);
+    });
 }

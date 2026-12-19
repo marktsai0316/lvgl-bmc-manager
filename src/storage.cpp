@@ -76,12 +76,41 @@ void storeDevice(const Device& d){
         {d.node.uuid,d.node.name,d.node.endpoint,d.profile,d.user,d.model,d.firmware,d.health});
 }
 // SQLite 只保留設定檔名稱與帳號，密碼僅交給作業系統。
+SavedState savedState(const string& profile,const string& user){
+    if(profile.empty() || user.empty()) return SavedState::Missing;
+    auto key=prefix+profile+"/"+user;
+#ifdef _WIN32
+    PCREDENTIALA c=nullptr;
+    if(!CredReadA(key.c_str(),CRED_TYPE_GENERIC,0,&c))
+        return GetLastError()==ERROR_NOT_FOUND?SavedState::Missing:SavedState::Unavailable;
+    CredFree(c);
+#else
+    GError* error=nullptr;
+    auto s=secret_password_lookup_sync(&schema,nullptr,&error,"ref",key.c_str(),nullptr);
+    if(error){g_error_free(error);return SavedState::Unavailable;}
+    if(!s)return SavedState::Missing;
+    secret_password_free(s);
+#endif
+    return SavedState::Saved;
+}
+void forgetPassword(const string& profile,const string& user){
+    auto key=prefix+profile+"/"+user;
+#ifdef _WIN32
+    if(CredDeleteA(key.c_str(),CRED_TYPE_GENERIC,0) || GetLastError()==ERROR_NOT_FOUND)return;
+#else
+    GError* error=nullptr;
+    secret_password_clear_sync(&schema,nullptr,&error,"ref",key.c_str(),nullptr);
+    if(!error)return;
+    g_error_free(error);
+#endif
+    throw runtime_error("Cannot delete saved password.");
+}
 string vault(string profile,string user,const string& password){
     string key=prefix+profile+"/"+user;
 #ifdef _WIN32
     if(password.empty()){
         PCREDENTIALA c=nullptr;
-        if(!CredReadA(key.c_str(),CRED_TYPE_GENERIC,0,&c)) throw runtime_error("Profile unavailable. Enter a password.");
+        if(!CredReadA(key.c_str(),CRED_TYPE_GENERIC,0,&c)) throw runtime_error(GetLastError()==ERROR_NOT_FOUND?"No saved password. Enter a password.":"Credential Manager unavailable.");
         string value(reinterpret_cast<char*>(c->CredentialBlob),c->CredentialBlobSize);
         CredFree(c);
         return value;

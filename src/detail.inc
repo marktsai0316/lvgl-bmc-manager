@@ -42,7 +42,19 @@ void showSummary(){
     }
     lv_label_set_text(summary,text.c_str());
 }
-void submit(){
+lv_obj_t *savedLabel,*credentialDialog=nullptr;
+string currentProfile(){return lv_textarea_get_text(profileInput);}
+string currentUser(){return lv_textarea_get_text(userInput);}
+void refreshSaved(){
+    auto s=savedState(currentProfile(),currentUser());
+    lv_label_set_text(savedLabel,s==SavedState::Saved?"Password saved: Yes":
+        s==SavedState::Missing?"Password saved: No":"Password saved: Unavailable");
+}
+void resetSave(){
+    remember=false;
+    lv_label_set_text(saveBtn,"Save password: Off");
+}
+void submit(bool save=false){
     if(pending.valid()) return;
     if(none_of(report.nodes.begin(),report.nodes.end(),[](const Node& n){
         return n.uuid==selected.uuid && n.endpoint==selected.endpoint;
@@ -54,7 +66,53 @@ void submit(){
     lv_textarea_set_text(passwordInput,"");
     lv_label_set_text(note,"Verifying identity and opening a Redfish session...");
     pending=async(launch::async,authenticate,selected,scope.lab,string(lv_textarea_get_text(profileInput)),
-                  string(lv_textarea_get_text(userInput)),move(pass),remember);
+                  string(lv_textarea_get_text(userInput)),move(pass),save);
+    resetSave();
+}
+pair<string,string> reviewed;
+bool deletingPassword=false;
+void reviewPassword(bool remove){
+    if(pending.valid() || credentialDialog)return;
+    auto p=currentProfile(),u=currentUser();
+    if(p.empty() || u.empty()){lv_label_set_text(note,"Enter profile and username.");return;}
+    if(!remove && !*lv_textarea_get_text(passwordInput)){lv_label_set_text(note,"Enter a password to save.");return;}
+    auto state=savedState(p,u);
+    if(state==SavedState::Unavailable){lv_label_set_text(note,"Credential store unavailable.");return;}
+    if(remove && state==SavedState::Missing){lv_label_set_text(note,"No saved password.");return;}
+    reviewed={p,u}; deletingPassword=remove;
+    credentialDialog=box(detail,0,0,1280,800,0x0a1525,0);
+    lv_obj_set_clickable(credentialDialog,true);
+    label(credentialDialog,80,55,remove?"Forget local password?":"Verify and save local password?",teal,28);
+    label(credentialDialog,80,120,"Profile: "+p+"\nAccount: "+u+"\nBMC passwords and device records will be kept. Known devices sharing this login:",ink);
+    string names;
+    for(auto& item:devices){
+        auto& d=item.second;
+        if(d.profile==p && d.user==u)names+=d.node.endpoint+"    "+d.node.name+"\n";
+    }
+    if(!remove)names+="Sign in to: "+selected.endpoint;
+    auto list=lv_obj_create(credentialDialog);
+    lv_obj_set_pos(list,80,210);lv_obj_set_size(list,1100,410);
+    label(list,0,0,names.empty()?"No known devices":names,0x203851);
+    button(credentialDialog,80,665,180,"Cancel",[](lv_event_t*){
+        lv_obj_delete_async(credentialDialog);credentialDialog=nullptr;
+    });
+    button(credentialDialog,860,665,280,remove?"Confirm forget":"Verify and save",[](lv_event_t*){
+        lv_obj_delete_async(credentialDialog);credentialDialog=nullptr;
+        if(reviewed!=make_pair(currentProfile(),currentUser()) || pending.valid()){
+            lv_label_set_text(note,"Login changed. Review again.");return;
+        }
+        if(!deletingPassword){submit(true);return;}
+        try{
+            forgetPassword(reviewed.first,reviewed.second);
+            lv_textarea_set_text(passwordInput,"");resetSave();
+            lv_label_set_text(note,"Saved password removed. Device records kept.");
+        }catch(const exception& e){lv_label_set_text(note,e.what());}
+        refreshSaved();
+    },true);
+}
+void signIn(){
+    if(remember && *lv_textarea_get_text(passwordInput)) reviewPassword(false);
+    else submit();
 }
 void pollLogin(){
     if(!pending.valid() || pending.wait_for(chrono::seconds(0))!=future_status::ready) return;
@@ -66,6 +124,7 @@ void pollLogin(){
         showSummary();
         lv_label_set_text(note,"Managed. Open Sensors for readings and history. Use Stop to end polling.");
     }catch(const exception& e){lv_label_set_text(note,e.what());}
+    refreshSaved();
 }
 void openDetail(Node n){
     if(detail) return;
@@ -75,8 +134,8 @@ void openDetail(Node n){
     button(detail,1010,40,210,"Sensors & history",[](lv_event_t*){openSensors();},true);
     label(detail,60,120,n.name.substr(0,32),ink,28);
     label(detail,60,172,n.endpoint+"     /     "+n.uuid,muted);
-    box(detail,60,230,540,445,panel);
-    box(detail,625,230,595,445,panel);
+    box(detail,60,230,540,460,panel);
+    box(detail,625,230,595,460,panel);
     label(detail,96,264,"Controller overview",teal,20);
     summary=label(detail,96,325,"",ink,20);
     lv_obj_set_width(summary,468);
@@ -107,11 +166,19 @@ void openDetail(Node n){
     profileInput=input(666,310,"Profile name",d.profile.empty()?(scope.lab?"Lab":""):d.profile);
     userInput=input(666,394,"Username",d.user.empty() && scope.lab?"operator":d.user);
     passwordInput=input(666,478,"Password   /   Leave blank to use saved credentials","",true);
-    saveBtn=button(detail,666,585,212,"Save password: Off",[](lv_event_t*){
+    saveBtn=button(detail,666,565,212,"Save password: Off",[](lv_event_t*){
         remember=!remember;
         lv_label_set_text(saveBtn,remember?"Save / replace: On":"Save password: Off");
     });
-    submitBtn=button(detail,900,585,195,"Sign in & manage",[](lv_event_t*){submit();},true);
+    submitBtn=button(detail,900,565,195,"Sign in & manage",[](lv_event_t*){signIn();},true);
+    savedLabel=label(detail,666,611,"",muted);
+    button(detail,666,632,212,"Update password",[](lv_event_t*){reviewPassword(false);});
+    button(detail,900,632,195,"Forget password",[](lv_event_t*){reviewPassword(true);});
+    for(auto f:{profileInput,userInput})
+        lv_obj_add_event_cb(f,[](lv_event_t*){
+            resetSave();lv_textarea_set_text(passwordInput,"");refreshSaved();
+        },LV_EVENT_VALUE_CHANGED,nullptr);
+    refreshSaved();
     note=label(detail,60,708,scope.lab?"Simulation only   /   operator   /   "+labCode():"Use a trusted BMC only. Saving replaces the same profile and account.",teal);
     lv_group_focus_obj(scope.lab?passwordInput:profileInput);
 }

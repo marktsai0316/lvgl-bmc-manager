@@ -1,9 +1,14 @@
 #pragma once
+#include "firmware.h"
 #include "sensors.h"
 #include "events.h"
 #include "config.h"
 #include "discovery.h"
 #include <map>
+enum class SavedState { Missing, Saved, Unavailable };
+SavedState savedState(const std::string&,const std::string&);
+void forgetPassword(const std::string&,const std::string&);
+std::string vault(std::string,std::string,const std::string&);
 struct Device {
     Node node;
     std::string profile,user,model,firmware,health;
@@ -11,6 +16,7 @@ struct Device {
     PowerCall power;
     EventReader events;
     Configure configure;
+    fw::Call firmwareCall;
 };
 using Inventory=std::map<std::string,Device>;
 void openInventory(const std::string& path,bool lab);

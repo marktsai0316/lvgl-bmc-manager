@@ -79,15 +79,17 @@ void editJob(Schedule j){
 }
 #include "event_ui.inc"
 #include "config_ui.inc"
+#include "firmware_ui.inc"
 void render04(){
     powerDirty=false;lv_obj_clean(powerPanel);handlers.clear();
     auto p=powerPanel;
-    if(!work06.valid())act(32,24,112,"Back",[]{lv_obj_delete_async(powerPanel);powerPanel=nullptr;});
+    if(!update07.id&&!work06.valid())act(32,24,112,"Back",[]{update07=FirmwareJob{};lv_obj_delete_async(powerPanel);powerPanel=nullptr;});
     label(p,170,31,section==5?(scope.lab?"Settings   /   Lab":"Settings   /   Live"):section==4?(scope.lab?"Events   /   Lab":"Events   /   Live"):(scope.lab?"Power   /   Lab":"Power   /   Live"),ink,20);
-    string tabs[]={"Power","Groups","Schedules","Audit","Events","Settings"};
-    if(!work06.valid())for(int i=0;i<6;i++)act(422+i*138,24,130,tabs[i],[i]{if(i==5)open06();else navigate04(i);},section==i);
+    string tabs[]={"Power","Groups","Schedules","Audit","Events","Settings","Firmware"};
+    if(!update07.id&&!work06.valid())for(int i=0;i<7;i++)act(398+i*122,24,116,tabs[i],[i]{update07=FirmwareJob{};if(i==5)open06();else navigate04(i);},section==i);
     box(p,30,88,1216,578,panel);
-    if(section==5)renderConfig();
+    if(section==6)render07();
+    else if(section==5)renderConfig();
     else if(section==4)renderEvents();
     else if(reviewing){
         label(p,50,108,"Review   /   "+draft.action+"   /   "+modes[mode04]+"   /   "+dateText(draft.due),ink,20);
@@ -216,7 +218,7 @@ void tickPower(){
                 if(next!=prior){prior=next;powerDirty=true;}
             }
         }
-        poll06();if(!work06.valid())pumpPower();
+        poll06();tick07();if(!update07.id&&!work06.valid())pumpPower();
         if(powerPanel&&powerDirty)render04();
     }catch(const exception& e){
         for(auto& r:runs)r.cancel=true;
