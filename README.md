@@ -1,4 +1,13 @@
-# lvgl-bmc-manager 0.6.0
+# lvgl-bmc-manager 0.7.1-dev
+
+## v0.7.1 本機密碼管理（Windows 驗收未完成）
+
+- Password saved 顯示 Yes、No 或 Unavailable。切換 Profile 或帳號會清空密碼欄並關閉 Save password。
+- 第一次或之後登入都可勾選 Save password。密碼留空只讀取已存值。Update password 需輸入新密碼，確認共用清單後登入，驗證成功才儲存。此動作不修改 BMC 密碼。
+- Forget password 會列出本機已知共用裝置。Cancel 保留原值，Confirm forget 只刪除該筆本機密碼，不移除裝置或撤銷現有 Session。
+- Demo 重啟會更換密碼。測試跨程序登入時請保持模擬器執行，只重開 manager.exe。
+- 在具備 Windows 認證管理員存取權的測試使用者工作階段，設定下方建置 PATH 後執行 `python tests/test_vault.py build/vault_check.exe`。此獨立測試使用隨機 Profile，檢查跨程序讀寫、覆寫、隔離、刪除與測試 SQLite。它不啟動 BMC，完整驗收項目見 plan.md。
+
 
 Windows x64 開發測試版。提供 Redfish 探索、工作階段驗證、裝置詳情及本機清單。規劃文件中的後續版本功能尚未實作。未經程式碼簽章。
 
@@ -10,6 +19,16 @@ Windows x64 開發測試版。提供 Redfish 探索、工作階段驗證、裝�
 4. 關閉視窗會結束模擬器。若視窗未開，確認本機 UDP 19190、TCP 18441–18450 未被占用，且未同時執行測試。
 
 單開 manager.exe 預設只查詢上述本機測試端點，沒有模擬器及配對憑證時不會顯示節點。視窗設計尺寸為 1280 × 800，尚未完成自適應版面。
+
+## v0.7 韌體更新實驗版
+
+僅支援本機模擬器。沒有正式廠商映像或金鑰，實機模式停用韌體派送。Windows x64 已編譯，執行測試受到環境限制，尚未通過 Windows 驗收。
+
+1. MinGW x64 可直接連結 Git for Windows 的 libcrypto-4-x64.dll，其他組態使用 OpenSSL 1.1.1 以上開發套件。Windows 使用與 UCRT64 工具鏈相容的版本，部署時須包含對應 DLL。維持 manager 與 Demo 的 Windows GUI 子系統。
+2. 在 Demo 登入 Lab BMC 01 與 02，從 Power 依順序選取，或從 Groups 選取群組。切換到 Firmware，選 BMC 或 BIOS，檢查型號、版本、發行說明、SHA-256 和目標。輸入 UPDATE 再按 Update in order。變更選取後須重新選擇套件。
+3. 第 04 台使用不相容型號，第 03 台模擬派送失敗。重開 Demo 重置版本。Audit 顯示逐台操作與讀回結果。停止或失敗不會自動回滾已完成的裝置。
+4. 測試命令為 ctest --test-dir build --output-on-failure。單獨執行 python tests/test_firmware.py build/firmware_check 可測試更新核心，Windows 加 .exe。測試與 Demo 不可同時占用相同回送連接埠。
+5. 目前僅有當次 Demo 產生的測試庫及順序派送。持久化廠商套件、更新排程、有限並行、正式信任來源及實機更新尚未實作。
 
 ## v0.6 單台裝置設定
 
@@ -57,7 +76,7 @@ Windows x64 開發測試版。提供 Redfish 探索、工作階段驗證、裝�
 2. 填入 Profile name、Username、Password，按 Sign in & manage。程式先驗證憑證和裝置 UUID，再建立 Session、讀取第一個 Manager 的型號、韌體及健康狀態，儲存本機紀錄，若有 Chassis 連結則保留記憶體中的 Session 供取樣使用。驗證失敗不自動重試。
 3. Save password 預設關閉。開啟時將成功驗證的密碼寫入 Windows Credential Manager 或 Linux Secret Service，覆寫同名設定檔與帳號的既有密碼。Next profile 循環選擇已納管紀錄中的設定檔和帳號。密碼留空可取用已保存的密碼，只在信任的裝置上使用。未提供獨立的設定檔編輯或刪除頁。
 4. 返回 Device list，點左側 Managed。重新啟動後仍可查閱上次成功讀取的控制器資訊與歷史取樣，重新登入才會繼續取樣。重新驗證須在當前探索結果中找到相同端點及 UUID。
-5. 在詳情連按兩次 Remove from list 只移除本機紀錄。共用密碼需另由作業系統的認證管理工具移除。
+5. 在詳情連按兩次 Remove from list 只移除本機紀錄。共用密碼可用 Forget password 另行刪除。
 
 Windows 預設資料夾為 %APPDATA%/LVGL/BMCManager，亦可將 BMC_DATA_DIR 指向既有且僅限本人存取的資料夾。lab.sqlite 與 devices.sqlite 分開保存模擬及實機清單。SQLite 含端點、UUID、顯示名稱、設定檔、帳號、型號、韌體與健康狀態，不含密碼或 Token。設定檔名稱與帳號限英文、數字、空格和 _-.@，最多 48 字元。使用者介面目前以英文和 ASCII 輸入為主。
 
@@ -82,7 +101,7 @@ git -C third_party/cJSON checkout 6d9f2443ab071f86e5d9b43025a40929ec41c46c
 
 ## 建置
 
-原始碼壓縮檔含建置所需的 LVGL 9.6.0 與 cJSON 原始碼，版本依序為 80ca777e37a2b176770726a02e07a6fb79ef0b39、6d9f2443ab071f86e5d9b43025a40929ec41c46c。此版使用 cJSON 與 Python 標準庫取代原規劃的 nlohmann/json 與 FastAPI。使用 C++17、LVGL SDL2 後端及 libcurl，Windows 發行測試包使用 OpenSSL 版 DLL。
+本次開發版原始碼壓縮檔不含第三方相依套件。請依上方步驟取得 LVGL 9.6.0 與 cJSON 原始碼，版本依序為 80ca777e37a2b176770726a02e07a6fb79ef0b39、6d9f2443ab071f86e5d9b43025a40929ec41c46c。此版使用 cJSON 與 Python 標準庫取代原規劃的 nlohmann/json 與 FastAPI。使用 C++17、LVGL SDL2 後端及 libcurl，Windows 發行測試包使用 OpenSSL 版 DLL。
 
 Windows 須有 CMake、Ninja、Python、C:\msys64\ucrt64 的 GCC 與 SDL2、Git for Windows 的 ucrt64 版 OpenSSL 及 libcurl。PowerShell 在原始碼目錄執行：
 

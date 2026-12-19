@@ -17,3 +17,5 @@ bios-*.json
 .env
 *.pfx
 *.p12
+/firmware/
+/lab-signing.pub
