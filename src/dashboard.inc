@@ -167,7 +167,7 @@ void render(){
     lv_label_set_text(mode,title.c_str());
     if(view==InventoryView)lv_label_set_text(caption,(title+"    /    "+scopeName11()).c_str());
     const int x[]={56,240,426,556,689,800,895,998};
-    const char* cols[]={"NAME","IP address","Last power","Health","CPU temp","Fan RPM","BMC FW"};
+    const char* cols[]={"NAME","IP address","Host power","Health","CPU temp","Fan RPM","BMC FW"};
     if(view==Scan){
         label(head,28,12,"NAME",muted);label(head,338,12,"ENDPOINT",muted);
         label(head,628,12,"SOURCE",muted);label(head,833,12,"STATE",muted);
@@ -217,7 +217,9 @@ void render(){
                 },LV_EVENT_CLICKED,data);
             }else label(row,18,12,r.link=="Online"?LV_SYMBOL_OK:r.link=="Offline"?LV_SYMBOL_CLOSE:"?",r.link=="Online"?teal:muted);
             string fields[]={n.name,n.endpoint,tr(r.power),tr(r.health),r.cpu,r.fan,r.fw};
-            for(int j=0;j<7;j++)cell(row,x[j],x[j+1]-x[j]-6,fields[j],j==3?hue(r.health=="Normal"?"OK":r.health):ink);
+            // 沒有持續讀取的裝置以灰色顯示電源，表示是最後已知狀態。
+            for(int j=0;j<7;j++)cell(row,x[j],x[j+1]-x[j]-6,fields[j],j==3?hue(r.health=="Normal"?"OK":r.health):
+                j==2&&r.link!="Online"?muted:ink);
         }
         lv_obj_set_clickable(row,true);
         lv_obj_add_event_cb(row,[](lv_event_t* e){

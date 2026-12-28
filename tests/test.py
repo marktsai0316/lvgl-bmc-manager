@@ -75,6 +75,7 @@ with tempfile.TemporaryDirectory() as d:
         db.commit()
         assert db.execute('select profile,user,model,firmware,health from devices').fetchall()==[('Lab','operator','Lab Controller','2.0.1','OK')]
         assert db.execute('select m.type,m.name,m.manager_uuid<>m.uuid,length(m.manager_uuid) from managers m join devices d on d.uuid=m.uuid').fetchall()==[('BMC','Lab Manager',1,36)]
+        assert db.execute('select h.manufacturer,h.model,h.system_uuid not in (d.uuid,m.manager_uuid),length(h.system_uuid) from hosts h join devices d on d.uuid=h.uuid join managers m on m.uuid=h.uuid').fetchall()==[('Lab Systems','Lab Server',1,36)]
         assert db.execute('select n.name,d.name<>n.name from names n join devices d on d.uuid=n.uuid').fetchall()==[('機房 A',1)]
         assert db.execute("select result like '%-> 機房 A / %' from power_log where action='Rename device'").fetchall()==[(1,)]
         assert [r[1] for r in db.execute('pragma table_info(devices)')]==['uuid','name','endpoint','profile','user','model','firmware','health']
@@ -91,6 +92,7 @@ with tempfile.TemporaryDirectory() as d:
         assert db.execute('select count(*) from devices').fetchone()==(0,)
         assert db.execute('select count(*) from managers').fetchone()==(0,)
         assert db.execute('select count(*) from names').fetchone()==(0,)
+        assert db.execute('select count(*) from hosts').fetchone()==(0,)
         assert db.execute("select count(*) from power_log where action='Rename device'").fetchone()==(1,)
         db.close()
         assert Path('sim.audit').read_text().splitlines()==['login','login','logout']*2

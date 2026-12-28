@@ -303,14 +303,16 @@ int main(int argc,char** argv){
                         check(lv_obj_get_y(o)+lv_obj_get_height(o)<=lv_obj_get_height(area));
                     }
                 };
-                controllerRows(area,nullptr);fits();
-                controllerRows(area,&d);fits();
+                controllerRows(area,nullptr,"");fits();
+                controllerRows(area,&d,"");fits();
                 check(string(lv_label_get_text(lv_obj_get_child(area,2)))=="-");
                 d.manager={"BMC","Manager","A0B0C0D0-A0B0-4C0D-8A0B-A0B0C0D0A0B0"};
-                controllerRows(area,&d);fits();
-                check(lv_obj_get_child_count(area)==13);
+                d.host={"Lab Systems","Lab Server",d.manager.uuid};d.hostRead=true;
+                auto stale=tr("On")+"   /   "+tr("Last known");
+                controllerRows(area,&d,stale);fits();
+                check(lv_obj_get_child_count(area)==21&&string(lv_label_get_text(lv_obj_get_child(area,20)))==stale);
                 // 標題不可碰到數值，UUID 必須完整顯示。
-                for(int n=1;n<13;n+=2)check(lv_obj_get_width(lv_obj_get_child(area,n))<=128);
+                for(int n=1;n<21;n+=2)check(lv_obj_get_width(lv_obj_get_child(area,n))<=128);
                 check(string(lv_label_get_text(lv_obj_get_child(area,6)))==d.manager.uuid);
                 lv_point_t need;
                 lv_text_get_size(&need,d.manager.uuid.c_str(),lang10::font(14),0,0,LV_COORD_MAX,LV_TEXT_FLAG_NONE);

@@ -63,6 +63,7 @@ void openInventory(const string& path,bool lab){
     // 另立資料表，保持 devices 結構不變，舊備份才能還原。
     query("CREATE TABLE IF NOT EXISTS managers(uuid TEXT PRIMARY KEY,type TEXT,name TEXT,manager_uuid TEXT)");
     query("CREATE TABLE IF NOT EXISTS names(uuid TEXT PRIMARY KEY,name TEXT)");
+    query("CREATE TABLE IF NOT EXISTS hosts(uuid TEXT PRIMARY KEY,manufacturer TEXT,model TEXT,system_uuid TEXT)");
     query("CREATE TABLE IF NOT EXISTS rack_slots(uuid TEXT PRIMARY KEY NOT NULL,rack INTEGER NOT NULL CHECK(rack BETWEEN 1 AND 99),"
           "base INTEGER NOT NULL CHECK(base BETWEEN 1 AND 42),height INTEGER NOT NULL CHECK(height BETWEEN 1 AND 43-base))");
     sensorTables();powerTables();eventTables();
@@ -93,10 +94,12 @@ void unplaceRack(const string& id){
 }
 Inventory loadDevices(){
     Inventory result;
-    for(auto& r:query("SELECT d.uuid,d.name,d.endpoint,d.profile,d.user,d.model,d.firmware,d.health,m.type,m.name,m.manager_uuid,n.name "
-                      "FROM devices d LEFT JOIN managers m ON m.uuid=d.uuid LEFT JOIN names n ON n.uuid=d.uuid",{},12)){
+    for(auto& r:query("SELECT d.uuid,d.name,d.endpoint,d.profile,d.user,d.model,d.firmware,d.health,m.type,m.name,m.manager_uuid,n.name,h.uuid,h.manufacturer,h.model,h.system_uuid "
+                      "FROM devices d LEFT JOIN managers m ON m.uuid=d.uuid LEFT JOIN names n ON n.uuid=d.uuid "
+                      "LEFT JOIN hosts h ON h.uuid=d.uuid",{},16)){
         Device d{{r[0],r[1],r[2],false},r[3],r[4],r[5],r[6],r[7]};
         d.manager={r[8],r[9],r[10]};d.alias=r[11];
+        d.hostRead=!r[12].empty();d.host={r[13],r[14],r[15]};
         result[r[0]]=move(d);
     }
     return result;
@@ -105,6 +108,7 @@ void closeInventory(){sqlite3_close(db);db=nullptr;}
 void forgetDevice(const string& uuid){
     query("DELETE FROM rack_slots WHERE uuid=?",{uuid});
     query("DELETE FROM managers WHERE uuid=?",{uuid});
+    query("DELETE FROM hosts WHERE uuid=?",{uuid});
     query("DELETE FROM names WHERE uuid=?",{uuid});
     query("DELETE FROM online_slots WHERE uuid=?",{uuid});
     query("DELETE FROM membership WHERE uuid=?",{uuid});
@@ -121,6 +125,7 @@ void storeDevice(const Device& d){
         query("INSERT OR REPLACE INTO devices VALUES(?,?,?,?,?,?,?,?)",
             {d.node.uuid,d.node.name,d.node.endpoint,d.profile,d.user,d.model,d.firmware,d.health});
         query("INSERT OR REPLACE INTO managers VALUES(?,?,?,?)",{d.node.uuid,d.manager.type,d.manager.name,d.manager.uuid});
+        if(d.hostRead)query("INSERT OR REPLACE INTO hosts VALUES(?,?,?,?)",{d.node.uuid,d.host.manufacturer,d.host.model,d.host.uuid});
         query("COMMIT");
     }catch(...){query("ROLLBACK");throw;}
 }
@@ -275,14 +280,14 @@ void backup06(const Target& t,int area,const Config06& snapshot,long long job){
 // \u53ea\u63a5\u53d7\u76ee\u524d\u7ba1\u7406\u7a0b\u5f0f\u7684\u8cc7\u6599\u8868\uff0c\u4e0d\u57f7\u884c\u5099\u4efd\u4e2d\u7684 SQL\u3002
 namespace {
 const vector<string> tables09={"devices","membership","samples","limits","alerts","events",
-    "jobs","targets","power_log","config_backup","online_slots","rack_slots","managers","names"};
+    "jobs","targets","power_log","config_backup","online_slots","rack_slots","managers","names","hosts"};
 // 較早版本的備份可能沒有這些資料表。
-bool added09(const string& table){return table=="online_slots"||table=="rack_slots"||table=="managers"||table=="names";}
+bool added09(const string& table){return table=="online_slots"||table=="rack_slots"||table=="managers"||table=="names"||table=="hosts";}
 void inspect09(const string& schema){
     auto result=query(("PRAGMA "+schema+".integrity_check").c_str(),{},1);
     if(result.size()!=1||result[0][0]!="ok")throw runtime_error("Database integrity check failed");
     auto rows=query(("SELECT name FROM "+schema+".sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").c_str(),{},1);
-    if(rows.size()!=tables09.size()&&!(schema=="saved"&&rows.size()+4>=tables09.size()))throw runtime_error("Unexpected inventory schema");
+    if(rows.size()!=tables09.size()&&!(schema=="saved"&&rows.size()+count_if(tables09.begin(),tables09.end(),added09)>=tables09.size()))throw runtime_error("Unexpected inventory schema");
     for(auto& row:rows)if(find(tables09.begin(),tables09.end(),row[0])==tables09.end())throw runtime_error("Unknown table");
     if(!query(("SELECT name FROM "+schema+".sqlite_master WHERE type IN ('trigger','view')").c_str(),{},1).empty())
         throw runtime_error("Unexpected database objects");

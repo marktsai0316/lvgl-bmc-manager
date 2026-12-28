@@ -18,6 +18,10 @@ using RemoteCall=std::function<Remote08(std::string,std::string)>;
 struct ManagerInfo {
     std::string type,name,uuid;
 };
+// 主機（ComputerSystem 資源）的識別資料。
+struct HostInfo {
+    std::string manufacturer,model,uuid;
+};
 struct Device {
     Node node;
     std::string profile,user,model,firmware,health;
@@ -30,6 +34,8 @@ struct Device {
     std::string hostPower;
     ManagerInfo manager;
     std::string alias;
+    HostInfo host;
+    bool hostRead=false; // 舊版納管的裝置要重新登入才會讀取
 };
 // 有自訂名稱時優先顯示，node.name 保留裝置回報的名稱。
 inline const std::string& displayName(const Device& d){return d.alias.empty()?d.node.name:d.alias;}

@@ -36,7 +36,8 @@ lv_obj_t* input(int x,int y,const char* title,string value,bool hidden=false){
 }
 void showSummary(){
     auto it=devices.find(selected.uuid);
-    controllerRows(summary,it==devices.end()?nullptr:&it->second);
+    powerShown=powerText(selected.uuid);
+    controllerRows(summary,it==devices.end()?nullptr:&it->second,powerShown);
     if(it!=devices.end())selected.name=displayName(it->second);
     lv_label_set_text(nameLabel,selected.name.c_str());
     lv_obj_set_hidden(renameBtn,it==devices.end()||!permitted09('m',selected.uuid));

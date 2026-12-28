@@ -105,6 +105,7 @@ int dashboardCheck(){
         host="{\"PowerState\":\""+state+"\"}";
         verify09(dashboardPower::read(root.get(),fetch)==(state=="PoweringOn"?"":state));
     }
+    verify09(dashboardPower::locate(root.get(),fetch)=="/redfish/v1/Systems/Host"&&reads==3);
     collection=R"({"Members":[{},{}]})";
     verify09(dashboardPower::read(root.get(),fetch).empty()&&reads==3);
     cout<<"Dashboard: scoped alerts, deduplication, recovery, host power OK"<<endl;
@@ -130,6 +131,7 @@ int main(int argc,char** argv){
             auto t=Clock09::now();
             Device d{n,"Test09","operator","Lab","1","OK"};
             d.manager={"BMC","Manager","m-"+n.uuid};
+            d.host={"Maker","Server","s-"+n.uuid};d.hostRead=true;
             storeDevice(d);
             times.push_back(ms09(t));
         }
@@ -171,7 +173,8 @@ int main(int argc,char** argv){
             getGroups().at(first.uuid).group=="Lab/A/Child");
         try{restore09("backup.sqlite");return 5;}catch(const runtime_error&){}
         verify09(loadDevices().size()==count);
-        auto same=[&](const Device& d){return d.manager.type=="BMC"&&d.manager.name=="Manager"&&d.manager.uuid=="m-"+first.uuid;};
+        auto same=[&](const Device& d){return d.manager.type=="BMC"&&d.manager.name=="Manager"&&d.manager.uuid=="m-"+first.uuid&&
+            d.hostRead&&d.host.manufacturer=="Maker"&&d.host.model=="Server"&&d.host.uuid=="s-"+first.uuid;};
         verify09(same(loaded.at(first.uuid))&&same(restored.at(first.uuid)));
         verify09(displayName(loaded.at(first.uuid))==first.name&&displayName(restored.at(first.uuid))==u8"機房 A");
         // 重新登入會覆寫裝置紀錄，自訂名稱不受影響。清空後恢復回報的名稱。
@@ -180,14 +183,14 @@ int main(int argc,char** argv){
         renameDevice(first.uuid,"");
         verify09(displayName(loadDevices().at(first.uuid))==first.name);
         closeInventory();
-        // 舊版備份沒有 managers 與 names 資料表，還原後欄位為空。
+        // 舊版備份沒有 managers、names 與 hosts 資料表，還原後欄位為空。
         sqlite3* old=nullptr;
-        verify09(!sqlite3_open("backup.sqlite",&old)&&!sqlite3_exec(old,"DROP TABLE managers;DROP TABLE names",nullptr,nullptr,nullptr));
+        verify09(!sqlite3_open("backup.sqlite",&old)&&!sqlite3_exec(old,"DROP TABLE managers;DROP TABLE names;DROP TABLE hosts",nullptr,nullptr,nullptr));
         sqlite3_close(old);
         openInventory("older.sqlite",true);
         restore09("backup.sqlite");
         auto older=loadDevices();
-        verify09(older.size()==count&&older.at(first.uuid).model=="Lab"&&older.at(first.uuid).manager.type.empty());
+        verify09(older.size()==count&&older.at(first.uuid).model=="Lab"&&older.at(first.uuid).manager.type.empty()&&!older.at(first.uuid).hostRead);
         forgetDevice(first.uuid);verify09(loadDevices().size()==count-1);
         closeInventory();
     }catch(const exception& e){cerr<<e.what()<<endl;return 1;}

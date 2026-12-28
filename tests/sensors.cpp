@@ -42,6 +42,16 @@ int main(int argc,char** argv){
         for(int i:{2,3,4,5}){
             auto part=read(i);
             check(part.partial&&part.size()==(i==3?11u:6u));
+            check(part.power==(i==4?"":"On")); // 電源讀取失敗時，感測器仍要保留
+        }
+        {
+            // 由另一個工作階段開關機，下一次取樣就要反映。
+            auto login=[&]{return authenticate(Node{argv[1],"Lab","127.0.0.1:18441",false},true,"Sensors","operator",getenv("BMC_LAB_ONETIME"),false);};
+            auto watcher=login(),other=login();
+            check(watcher.hostRead&&watcher.host.manufacturer=="Lab Systems"&&watcher.host.model=="Lab Server"&&watcher.host.uuid.size()==36);
+            check(watcher.hostPower=="On"&&watcher.sample().power=="On");
+            check(other.power("ForceOff").state=="Off"&&watcher.sample().power=="Off");
+            check(other.power("On").state=="On"&&watcher.sample().power=="On");
         }
         // 新安裝時，未安裝、停用與狀態代碼不得留下變更紀錄。
         auto batch=full;

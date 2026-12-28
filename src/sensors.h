@@ -32,6 +32,8 @@ struct Samples:std::vector<Sensor> {
     bool partial=false;
     // 這批讀值的儲存時間，Unix 毫秒。0 表示尚未儲存。
     long long taken=0;
+    // 同一輪讀到的主機電源，On 或 Off。讀不到或過渡中為空。
+    std::string power;
 };
 // 清單預設略過未安裝與停用的感測器。沒有其他感測器時仍全部列出。
 inline std::vector<size_t> listedSensors(const Samples& all,bool showInactive){

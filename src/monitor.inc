@@ -279,6 +279,16 @@ void openSensors(){
     dirty=true;
 }
 
+// 停止輪詢後，電源只是最後一次讀到的狀態。
+string powerShown;
+string powerText(const string& id){
+    auto it=lastPower.find(id);
+    if(it==lastPower.end()||it->second.empty())return "";
+    auto d=devices.find(id);
+    bool live=d!=devices.end()&&d->second.sample&&streams[id].error.empty();
+    return tr(it->second)+(live?"":"   /   "+tr("Last known"));
+}
+void showSummary();
 void pollStreams(){
     bool refresh=false;
     int busy=0;
@@ -292,6 +302,7 @@ void pollStreams(){
                 auto sampleTime=nowMs();
                 record(entry.first,batch,sampleTime);
                 sensorEvents05(entry.first,st.latest,batch,sampleTime);
+                lastPower[entry.first]=batch.power;
                 st.latest=move(batch);st.count++;st.error.clear();st.offline=false;st.sampled=sampleTime;
             }catch(const Unreachable11& e){
                 st.offline=true;st.error=e.what();
@@ -310,6 +321,7 @@ void pollStreams(){
         }
     }
     if(refresh && !detail)draw();
+    if(detail&&powerShown!=powerText(selected.uuid))showSummary();
     // 拖曳捲軸時先不重建畫面，放開後再更新。
     if(monitor&&dirty&&!listBar::held){
         try{renderSensors();}

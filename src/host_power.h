@@ -7,8 +7,9 @@ inline std::string value(cJSON* object,const char* key){
     auto p=cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(object,key));
     return p?p:"";
 }
+// 回傳唯一一台主機的資源路徑。沒有主機、有多台或連結不符時為空。
 template<class Fetch>
-std::string read(cJSON* root,Fetch fetch){
+std::string locate(cJSON* root,Fetch fetch){
     auto uri=value(cJSON_GetObjectItemCaseSensitive(root,"Systems"),"@odata.id");
     if(uri!="/redfish/v1/Systems"&&uri!="/redfish/v1/Systems/")return {};
     auto collection=fetch(uri);
@@ -20,8 +21,20 @@ std::string read(cJSON* root,Fetch fetch){
     auto path=value(cJSON_GetArrayItem(members,0),"@odata.id");
     static const std::regex host("/redfish/v1/Systems/[A-Za-z0-9_~-][A-Za-z0-9_.~-]*/?");
     if(!std::regex_match(path,host))return {};
+    return path;
+}
+inline std::string power(cJSON* system){
+    auto state=value(system,"PowerState");
+    return state=="On"||state=="Off"?state:"";
+}
+template<class Fetch>
+std::string state(const std::string& path,Fetch fetch){
     auto system=fetch(path);
-    auto power=value(system.get(),"PowerState");
-    return power=="On"||power=="Off"?power:"";
+    return power(system.get());
+}
+template<class Fetch>
+std::string read(cJSON* root,Fetch fetch){
+    auto path=locate(root,fetch);
+    return path.empty()?"":state(path,fetch);
 }
 }

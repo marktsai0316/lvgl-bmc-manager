@@ -179,10 +179,25 @@ static Device verifyLogin(Node node,bool lab,string profile,string user,const st
     };
     d.events=[session,link](bool stream,bool poll){return receiveEvents(*session,link,stream,poll);};
     d.power=[session,node,gate](const string& action){lock_guard<mutex> guard(*gate);return powerRequest(*session,node,action);};
-    if(!chassis.empty()) d.sample=[session,chassis,gate]{lock_guard<mutex> guard(*gate);return collectSensors(*session,chassis);};
     // 主機電源為選讀欄位，缺少資源時保留登入結果。
-    try{d.hostPower=dashboardPower::read(root.get(),[&](const string& path){return c.get(path);});}
-    catch(const runtime_error&){d.hostPower.clear();}
+    auto fetch=[session](const string& path){return session->get(path);};
+    string host;
+    try{
+        host=dashboardPower::locate(root.get(),fetch);
+        if(!host.empty()){
+            auto system=fetch(host);
+            d.hostPower=dashboardPower::power(system.get());
+            d.host={field(system.get(),"Manufacturer"),field(system.get(),"Model"),field(system.get(),"UUID")};
+        }
+    }catch(const runtime_error&){}
+    d.hostRead=true;
+    if(!chassis.empty()) d.sample=[session,chassis,gate,host,fetch]{
+        lock_guard<mutex> guard(*gate);
+        auto out=collectSensors(*session,chassis);
+        // 電源讀取失敗時視為未知，不影響這一輪的感測器讀值。
+        if(!host.empty())try{out.power=dashboardPower::state(host,fetch);}catch(const runtime_error&){}
+        return out;
+    };
     return d;
 }
 Device authenticate(Node node,bool lab,string profile,string user,string password,bool remember){

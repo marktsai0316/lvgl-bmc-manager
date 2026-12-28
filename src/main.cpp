@@ -513,6 +513,7 @@ int runGui(bool smoke){
                 }
                 if(renameDialog::shade||named.alias!=wanted||named.node.name==wanted||
                    selected.name!=wanted||lv_label_get_text(nameLabel)!=wanted||dash11::snapshot11().front().node.name!=wanted)return 17;
+                lastPower[selected.uuid].clear(); // 之後必須由取樣重新填入
                 openSensors();
                 cout<<"managed="<<devices.size()<<endl;
                 phase++;
@@ -522,6 +523,7 @@ int runGui(bool smoke){
                 if(!st.error.empty()){cerr<<st.error<<endl;return 20;}
                 if(st.count<16) {SDL_Delay(5);continue;}
                 if(st.latest.size()!=7)return 21;
+                if(st.latest.power!="On"||lastPower[selected.uuid]!="On"||powerShown!=tr("On"))return 21;
                 auto h=rangeFor(st.latest[0]);
                 if(h.size()<16||h.back().state!="OK")return 22;
                 Stats testStats;

@@ -15,6 +15,8 @@ class Server(http.server.ThreadingHTTPServer):
         self.server_name,self.server_port=self.server_address[:2]
 def manager_id(i):
     return str(uuid.uuid5(uuid.NAMESPACE_DNS,f'manager-{i}.example.invalid'))
+def system_id(i):
+    return str(uuid.uuid5(uuid.NAMESPACE_DNS,f'system-{i}.example.invalid'))
 def ident(i):
     if i == cfg.get('duplicate'): i=1
     return str(uuid.uuid5(uuid.NAMESPACE_DNS, f'bmc-{i}.example.invalid'))
@@ -352,11 +354,13 @@ class Service(http.server.BaseHTTPRequestHandler):
         if self.path in ('/redfish/v1/Systems',system_uri):
             if not self.session(): return self.send_error(401)
             if self.path==system_uri:
+                # 感測器回歸情境的第 4 台不提供電源狀態。
+                if cfg.get('sensor_cases') and self.server.server_port==cfg['base']+4: return self.send_error(503)
                 state=self.server.config
                 with state['lock']:
                     extra={'Boot':{'BootSourceOverrideTarget':state['boot'],'BootSourceOverrideEnabled':'Once' if state['boot'] else 'Disabled',
                         'BootSourceOverrideTarget@Redfish.AllowableValues':['Cd','Usb','Pxe']},'@odata.etag':'"%d"'%state['rev']} if self.remote08() else {}
-                return self.respond({**extra,'BiosVersion':self.server.config['BIOS'],'Bios':{'@odata.id':system_uri+'/Bios'},'PowerState':self.server.power,'LastResetTime':self.server.host_reset,
+                return self.respond({**extra,'Manufacturer':'Lab Systems','Model':'Lab Server','UUID':system_id(self.server.server_port-cfg['base']),'BiosVersion':self.server.config['BIOS'],'Bios':{'@odata.id':system_uri+'/Bios'},'PowerState':self.server.power,'LastResetTime':self.server.host_reset,
                     'Actions':{'#ComputerSystem.Reset':{'target':reset_uri,
                     'ResetType@Redfish.AllowableValues':capabilities(self.server)}}})
             return self.respond({'Members':[{'@odata.id':system_uri}]})

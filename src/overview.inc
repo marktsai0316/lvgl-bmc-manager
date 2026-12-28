@@ -53,7 +53,7 @@ void powerChart(lv_obj_t* p,const Distribution& counts,int total){
         start=end;
         legend(p,16,78+28*i,states[i],counts.power[i],palette[i]);
     }
-    label(p,16,160,"Last known",muted);
+    label(p,16,160,"Updates while signed in",muted);
 }
 int shownAlerts=0;
 void alertsPanel(lv_obj_t* p){
