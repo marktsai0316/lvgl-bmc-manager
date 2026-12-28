@@ -1,5 +1,5 @@
 """僅限回送介面的 Redfish 探索測試服務。"""
-import http.server, ssl, json, uuid, socket, threading, time, subprocess, shutil, os, sys
+import http.server, socketserver, ssl, json, uuid, socket, threading, time, subprocess, shutil, os, sys
 from pathlib import Path
 
 root = Path(__file__).parent
@@ -8,6 +8,11 @@ host = '127.0.0.1'
 st = 'urn:dmtf-org:service:redfish-rest:1'
 if not 1 <= cfg['count'] <= 1000:
     raise ValueError('count')
+class Server(http.server.ThreadingHTTPServer):
+    """不反查主機名稱。Windows 反查 127.0.0.2 每次約需 4.5 秒，十台裝置會延遲 Demo 開啟約 45 秒。"""
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name,self.server_port=self.server_address[:2]
 def manager_id(i):
     return str(uuid.uuid5(uuid.NAMESPACE_DNS,f'manager-{i}.example.invalid'))
 def ident(i):
@@ -439,11 +444,11 @@ if __name__ == '__main__':
     ctx.load_cert_chain('test.pem','test.key')
     udp = socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
     udp.bind((host,19190))
-    console08=http.server.ThreadingHTTPServer((host,0),Console08)
+    console08=Server((host,0),Console08)
     threading.Thread(target=console08.serve_forever,daemon=True).start()
     servers = []
     for i in range(1,cfg['count']+1):
-        server = http.server.ThreadingHTTPServer((host,cfg['base']+i),Service)
+        server = Server((host,cfg['base']+i),Service)
         server.socket = ctx.wrap_socket(server.socket,server_side=True)
         server.power='On'
         server.bmc_reset=server.host_reset='2026-01-01T00:00:00Z'
@@ -451,7 +456,7 @@ if __name__ == '__main__':
             '1':{'UserName':'operator','Enabled':True,'Locked':False,'RoleId':'Administrator'},
             '2':{'UserName':'standby','Enabled':True,'Locked':False,'RoleId':'Administrator'},
             '3':{'UserName':'viewer','Enabled':False,'Locked':False,'RoleId':'ReadOnly'}}}
-        alias=http.server.ThreadingHTTPServer(('127.0.0.2',cfg['base']+i),Service)
+        alias=Server(('127.0.0.2',cfg['base']+i),Service)
         alias.socket=ctx.wrap_socket(alias.socket,server_side=True)
         alias.config=server.config
         alias.power=server.power
