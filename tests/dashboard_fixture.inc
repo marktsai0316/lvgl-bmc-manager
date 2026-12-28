@@ -20,6 +20,8 @@ string time11(long long t){return t==3?"2026-12-19 10:00:00":t==2?"2026-12-19 09
 int inspected=0,staged=0;
 string inspectedId;
 void detail11(Node n,bool){inspected++;inspectedId=n.uuid;}
+string certificateId;
+void certificate11(const string& endpoint){certificateId=endpoint;}
 void navigate11(int){}
 void discovery11(){}
 void batch11(const vector<string>& ids){staged=int(ids.size());}
@@ -109,7 +111,14 @@ void testDashboard11(){
     picked.resize(2);selection();
     report.nodes={{"A","Lab A","192.0.2.30",true},{"B","Lab B","192.0.2.31",false}};
     click(nav[1]);expect(rows.size()==2);
+    CertInfo cert{string(95,'A'),"pin","CN=bmc","CN=ca","from","until"};
+    report.issues={{"192.0.2.32",cert,""},{"192.0.2.33",cert,string(95,'B')}};render();
+    auto state=[](int i){return string(lv_label_get_text(lv_obj_get_child(lv_obj_get_child(tableBox,i),3)));};
+    expect(rows.size()==4&&state(2)==tr("Confirm certificate")&&state(3)==tr("Certificate changed"));
+    expect(atoi(lv_label_get_text(numbers[0]))==2);
+    inspected=0;click(lv_obj_get_child(tableBox,2));expect(certificateId=="192.0.2.32"&&!inspected);
     click(lv_obj_get_parent(filterLabel));expect(rows.size()==1&&rows[0].uuid=="A");
+    report.issues.clear();
     click(nav[2]);expect(page==1&&rows.size()==12);
     click(lv_obj_get_parent(clearBtn));expect(picked.empty());
     click(nav[4]);inspected=0;click(lv_obj_get_child(tableBox,0));expect(inspected==1);

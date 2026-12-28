@@ -19,5 +19,6 @@ void desktopNotice(const std::string&,bool);
 void closeNotifications();
 bool startup113(bool,bool);
 void minimize113();
+void allowIme(bool);
 bool externalEnabled();
 bool deliverNotice(std::string,bool);

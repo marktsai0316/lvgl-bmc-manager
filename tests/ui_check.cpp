@@ -10,6 +10,8 @@ using namespace std;
 using lang10::tr;
 extern "C" const char* OpenSSL_version(int);
 #include "widgets.inc"
+#include "discovery.h"
+#include "trust_ui.inc"
 #include "about.inc"
 #include "dashboard_fixture.inc"
 #include "settings.inc"
@@ -64,6 +66,18 @@ int main(int argc,char** argv){
         }
         for(auto key:{"About","Power & groups","Events","Settings"})
             {lv_point_t sz;lv_text_get_size(&sz,tr(key).c_str(),font(14),0,0,1000,LV_TEXT_FLAG_NONE);check(sz.x<=180);}
+        int above=0,below=0;
+        for(int size:{14,16,20,28})for(auto& item:words)
+            for(auto c:wstring_convert<codecvt_utf8<char32_t>,char32_t>().from_bytes(item.second)){
+                if(c<0x3040||c>=0xFF00)continue; // Letters only, full-width punctuation may reach further.
+                lv_font_glyph_dsc_t d{};
+                auto f=font(size);
+                if(!lv_font_get_glyph_dsc(f,&d,c,0)||d.resolved_font==f||!d.box_h)continue;
+                int top=f->line_height-f->base_line-d.box_h-d.ofs_y;
+                above=max(above,-top);below=max(below,top+d.box_h-1-f->line_height);
+            }
+        cout<<id<<" glyph overflow above="<<above<<" below="<<below<<endl;
+        check(above<=1&&below<=1);
         cout<<id<<" "<<words.size()<<" missing="<<missing<<endl;
         check(!missing&&save());
         auto group=lv_group_create();
@@ -187,6 +201,29 @@ int main(int argc,char** argv){
             check(exitDialog::poll()==exitDialog::Cancel&&!exitDialog::shade);
             exitDialog::open();lv_obj_send_event(exitDialog::exitButton,LV_EVENT_CLICKED,nullptr);
             check(exitDialog::poll()==exitDialog::Exit&&!exitDialog::shade);
+            for(bool changed:{false,true})for(bool allowed:{true,false}){
+                string mark;for(int n=0;n<32;n++)mark+=n?":D4":"D4";
+                trustDialog::open({"192.0.2.254",{mark,"",string(150,'W'),string(150,'W'),"Dec 18 16:08:32 2026 GMT","Dec 15 16:08:32 2036 GMT"},changed?mark:""},allowed);
+                auto top=trustDialog::shade;lv_refr_now(display);bounds(bounds,top);
+                // 說明文字換行後不可蓋到下方內容。
+                auto card=lv_obj_get_child(top,0);
+                check(lv_obj_get_y(lv_obj_get_child(card,2))+lv_obj_get_height(lv_obj_get_child(card,2))<=lv_obj_get_y(lv_obj_get_child(card,3)));
+                check(lv_obj_get_height(card)<=height&&bool(trustDialog::confirmButton)==allowed);
+                if(argc==2&&string(argv[1])=="--preview"&&width==1440&&allowed){
+                    auto image=SDL_CreateRGBSurfaceWithFormatFrom(screen,width,height,32,1440*4,SDL_PIXELFORMAT_RGB888);
+                    check(image&&SDL_SaveBMP(image,((changed?"trust-changed-":"trust-")+id+".bmp").c_str())==0);
+                    SDL_FreeSurface(image);
+                }
+                // Enter 不會確認，避免未核對就通過。
+                key.key.keysym.sym=SDLK_RETURN;trustDialog::key(key);check(trustDialog::poll()==trustDialog::Waiting);
+                if(allowed){
+                    lv_obj_send_event(trustDialog::confirmButton,LV_EVENT_CLICKED,nullptr);
+                    check(trustDialog::poll()==trustDialog::Confirm&&!trustDialog::shade&&trustDialog::issue.endpoint=="192.0.2.254");
+                }else{
+                    key.key.keysym.sym=SDLK_ESCAPE;trustDialog::key(key);
+                    check(trustDialog::poll()==trustDialog::Cancel&&!trustDialog::shade);
+                }
+            }
             testDashboard11();
             lv_refr_now(display);bounds(bounds,dash11::area);
             if(argc==2&&string(argv[1])=="--preview"&&id=="zh-TW"&&width==1440){

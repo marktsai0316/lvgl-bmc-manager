@@ -51,6 +51,7 @@ string field(cJSON* obj,const char* key){
 }
 struct Client {
     string base;
+    TlsRoute route;
     bool lab;
     string token,location;
     // 分頁查詢字串只接受這些字元，避免夾帶其他路徑或標頭。
@@ -88,7 +89,11 @@ struct Client {
         set("HEADERFUNCTION",&header);set("HEADERDATA",&r);
         set("WRITEFUNCTION",&body);set("WRITEDATA",&r);
         set("HTTPHEADER",list);
-        if(auto ca=lab?"test.pem":getenv("BMC_CA_FILE")) set("CAINFO",ca);
+        if(!route.pin.empty()){
+            set("PINNEDPUBLICKEY",route.pin.c_str());
+            set("SSL_VERIFYPEER",0L);set("SSL_VERIFYHOST",0L);
+        }else if(auto ca=lab?"test.pem":getenv("BMC_CA_FILE")) set("CAINFO",ca);
+        if(route.connect) set("CONNECT_TO",route.connect.get());
         if(payload) set("POSTFIELDS",payload);
         set("CUSTOMREQUEST",method.c_str());
         auto rc=curl_easy_perform(c.get());
@@ -122,7 +127,7 @@ static Device verifyLogin(Node node,bool lab,string profile,string user,const st
     if(profile.empty() || user.empty()) throw runtime_error("Enter profile and username");
     if(!verifyRoot(node,lab)) throw runtime_error("Certificate, connection or device identity changed");
     auto session=make_shared<Client>();
-    auto& c=*session; c.base="https://"+node.endpoint; c.lab=lab;
+    auto& c=*session; c.route=tlsRoute(node.endpoint); c.base="https://"+c.route.authority; c.lab=lab;
     Json auth(cJSON_CreateObject(),cJSON_Delete);
     cJSON_AddStringToObject(auth.get(),"UserName",user.c_str());
     cJSON_AddStringToObject(auth.get(),"Password",password.c_str());

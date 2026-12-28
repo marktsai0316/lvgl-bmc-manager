@@ -5,6 +5,7 @@
 #include <SDL_syswm.h>
 #include <shellapi.h>
 #include <commctrl.h>
+#include <imm.h>
 namespace {
 NOTIFYICONDATAW tray{};
 constexpr UINT trayEvent=WM_APP+113;
@@ -20,10 +21,11 @@ LRESULT CALLBACK trayProc(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT_PTR,DWORD_PT
     return DefSubclassProc(hwnd,msg,w,l);
 }
 const wchar_t* runKey=L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+// 登入啟動僅限模擬模式，需明確帶入 --lab，避免在背景掃描預設的實體網段。
 std::wstring startupCommand(){
     wchar_t path[32768];
     auto len=GetModuleFileNameW(nullptr,path,32768);
-    return len&&len<32768?L"\""+std::wstring(path,len)+L"\"":L"";
+    return len&&len<32768?L"\""+std::wstring(path,len)+L"\" --lab":L"";
 }
 }
 #endif
@@ -68,6 +70,20 @@ static bool trayReady(){
 void minimize113(){
 #ifdef _WIN32
     if(trayReady()&&IsIconic(tray.hWnd))ShowWindow(tray.hWnd,SW_HIDE);
+#endif
+}
+// 注音等輸入法會攔截英數按鍵，只有可輸入中文的欄位才啟用。SDL 可能重新啟用，因此每輪核對。
+void allowIme(bool allow){
+#ifdef _WIN32
+    auto window=SDL_GetWindowFromID(windowId);
+    SDL_SysWMinfo info{};SDL_VERSION(&info.version);
+    if(!window||!SDL_GetWindowWMInfo(window,&info)||info.subsystem!=SDL_SYSWM_WINDOWS)return;
+    auto hwnd=info.info.win.window;
+    auto context=ImmGetContext(hwnd);
+    if(context)ImmReleaseContext(hwnd,context);
+    if(allow!=(context!=nullptr))ImmAssociateContextEx(hwnd,nullptr,allow?IACE_DEFAULT:0);
+#else
+    (void)allow;
 #endif
 }
 void desktopNotice(const std::string& text,bool sound){

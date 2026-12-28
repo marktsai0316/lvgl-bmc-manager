@@ -20,7 +20,7 @@ def certificate():
     Path('test.cnf').write_text('[req]\ndistinguished_name=dn\n[dn]\n')
     subprocess.run([cmd,'req','-config','test.cnf','-x509','-newkey','rsa:2048',
                     '-nodes','-days','2','-subj','/CN=localhost','-addext',
-                    'subjectAltName=IP:127.0.0.1,IP:127.0.0.2,DNS:localhost','-keyout','test.key',
+                    'subjectAltName='+cfg.get('cert_names','IP:127.0.0.1,IP:127.0.0.2,DNS:localhost'),'-keyout','test.key',
                     '-out','test.pem'],check=True,stderr=subprocess.PIPE,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
 
     # Disposable signing authority for this loopback demo only.

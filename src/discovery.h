@@ -2,12 +2,14 @@
 #include <atomic>
 #include <string>
 #include <vector>
+#include "trust.h"
 struct Node {
     std::string uuid, name, endpoint;
     bool announced;
 };
 struct Report {
     std::vector<Node> nodes;
+    std::vector<CertIssue> issues; // 等待核對憑證，已計入 failed
     int failed=0, conflicts=0;
     std::string error;
 };
@@ -17,5 +19,7 @@ struct Scope {
 };
 Scope parseScope(std::string cidr);
 Report discover(Scope scope, std::atomic_bool& cancel);
+// 以待確認的憑證試連，確認對方是 Redfish 服務。不儲存任何資料。
+bool probeCertificate(const CertIssue& issue,Node& node);
 bool startNetwork();
 void endNetwork();

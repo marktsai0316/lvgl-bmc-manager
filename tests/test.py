@@ -5,7 +5,7 @@ manager = Path(sys.argv[1]).resolve()
 server = Path(__file__).resolve().parents[1]/'simulator'/'server.py'
 
 def run(*args,code=0):
-    proc=sp.run([manager,*args],capture_output=True,text=True,timeout=35)
+    proc=sp.run([manager,'--lab',*args],capture_output=True,text=True,timeout=35)
     print(args,proc.returncode,proc.stdout[:1600],proc.stderr[:350],flush=True)
     assert proc.returncode==code
     return proc.stdout
@@ -48,6 +48,8 @@ with tempfile.TemporaryDirectory() as d:
     try:
         assert p.stdout.readline().strip()==b'READY'
         run('--scope','127.0.0.1/8',code=2)
+        # 未指定範圍時預設為實體網段，--smoke 會在探索前拒絕執行
+        assert sp.run([manager,'--smoke'],timeout=35).returncode==2
         assert 'cancelled=1' in run('--cancel-test')
         a=run('--scan')
         assert 'nodes=10 ssdp=8 failed=0 conflicts=0' in a

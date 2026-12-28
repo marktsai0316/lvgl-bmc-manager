@@ -9,7 +9,7 @@ with tempfile.TemporaryDirectory() as tmp:
     try:
         if child.stdout.readline().strip()!=b'READY':
             raise SystemExit('Simulator failed to start. Check OpenSSL and loopback ports.')
-        subprocess.run([exe],cwd=tmp,check=True)
+        subprocess.run([exe,'--lab'],cwd=tmp,check=True)
     finally:
         child.terminate()
         child.wait(timeout=5)

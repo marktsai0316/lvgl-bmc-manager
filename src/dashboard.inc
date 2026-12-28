@@ -116,6 +116,8 @@ void render(){
             values[0]++;values[n.announced?1:2]++;
             if(!filterMode||(filterMode==1)==n.announced)rows.push_back(n);
         }
+        // 待核對憑證的端點沒有 UUID，點選後開啟確認視窗。
+        if(filterMode!=1)for(auto& c:report.issues)rows.push_back({"",tr("Unconfirmed device"),c.endpoint,false});
         values[3]=report.failed+report.conflicts;
     }else{
         auto all=snapshot11();
@@ -191,7 +193,10 @@ void render(){
         if(view==Scan){
             cell(row,28,300,n.name);cell(row,338,280,n.endpoint);
             cell(row,628,198,n.announced?"SSDP + HTTPS":"HTTPS",teal);
-            cell(row,833,156,tr(saved11(n.uuid)?"Managed":"Discovered"));
+            if(n.uuid.empty()){
+                bool changed=any_of(report.issues.begin(),report.issues.end(),[&](auto& c){return c.endpoint==n.endpoint&&!c.previous.empty();});
+                cell(row,833,156,tr(changed?"Certificate changed":"Confirm certificate"),changed?0xff818a:0xffc467);
+            }else cell(row,833,156,tr(saved11(n.uuid)?"Managed":"Discovered"));
         }else{
             auto& r=visible[index];
             if(view==InventoryView&&canBatch11()){
@@ -217,7 +222,9 @@ void render(){
         lv_obj_set_clickable(row,true);
         lv_obj_add_event_cb(row,[](lv_event_t* e){
             auto k=reinterpret_cast<uintptr_t>(lv_event_get_user_data(e));
-            if(k<rows.size())detail11(rows[k],view==Monitoring);
+            if(k>=rows.size())return;
+            if(rows[k].uuid.empty())certificate11(rows[k].endpoint);
+            else detail11(rows[k],view==Monitoring);
         },LV_EVENT_CLICKED,data);
     }
 }

@@ -51,6 +51,41 @@ inline void eraseLast(string& s){
     while(i&&((unsigned char)s[i]&192)==128)--i;
     s.resize(i);
 }
+// LVGL places fallback glyphs on the Latin baseline. CJK glyphs are taller, so
+// they are moved down by user_data pixels to stay inside the line. LVGL skips
+// lines outside the redrawn area, so anything above the line can be cut off.
+inline decltype(lv_font_t::get_glyph_dsc) ttfGlyph=nullptr;
+inline bool shiftedGlyph(const lv_font_t* f,lv_font_glyph_dsc_t* d,uint32_t c,uint32_t next){
+    if(!ttfGlyph(f,d,c,next))return false;
+    if(d->box_h)d->ofs_y-=int(reinterpret_cast<intptr_t>(f->user_data));
+    return true;
+}
+// Height above and below the baseline, measured on tall sample glyphs.
+inline pair<int,int> inkHeight(const lv_font_t* f){
+    int up=0,down=0;
+    for(uint32_t c:{0x570B,0x8B66,0x96FB,0x30B0,0xAC00}){
+        lv_font_glyph_dsc_t d{};
+        if(!f->get_glyph_dsc(f,&d,c,0)||!d.box_h)continue;
+        up=max(up,d.box_h+d.ofs_y);
+        down=max(down,-d.ofs_y-1); // Tiny TTF adds one empty row below each glyph.
+    }
+    return {up,down};
+}
+// Extends the line downwards only, so Latin text keeps its position.
+inline void growLine(lv_font_t& latin,int rows){
+    if(rows>0){latin.line_height+=rows;latin.base_line+=rows;}
+}
+inline void centerFallback(lv_font_t& latin,lv_font_t* cjk){
+    auto [up,down]=inkHeight(cjk);
+    if(!up)return;
+    growLine(latin,up+down-latin.line_height);
+    int top=(latin.line_height-up-down+1)/2;
+    int shift=top+up-(latin.line_height-latin.base_line);
+    if(shift<=0)return;
+    ttfGlyph=cjk->get_glyph_dsc;
+    cjk->user_data=reinterpret_cast<void*>(intptr_t(shift));
+    cjk->get_glyph_dsc=shiftedGlyph;
+}
 struct Fonts {
     string data;
     array<lv_font_t,4> primary;
@@ -74,8 +109,12 @@ struct Fonts {
             for(int i=0;i<3;i++){
                 fallback[i]=lv_tiny_ttf_create_data(data.data(),data.size(),i==0?17:i==1?23:32);
                 if(!fallback[i])return false;
+                centerFallback(primary[i],fallback[i]);
                 primary[i].fallback=fallback[i];
-                if(i==0)primary[3].fallback=fallback[i];
+                if(i==0){
+                    primary[3].fallback=fallback[i];
+                    growLine(primary[3],inkHeight(fallback[i]).second-primary[3].base_line);
+                }
             }
             return true;
         }

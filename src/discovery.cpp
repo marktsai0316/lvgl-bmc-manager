@@ -59,8 +59,10 @@ static size_t receive(char* data,size_t size,size_t n,void* user){
     s.append(data,size*n);
     return size*n;
 }
-static bool readRoot(const string& endpoint,bool lab,Node& node){
-    string body,url="https://"+endpoint+"/redfish/v1/";
+static bool readRoot(const string& endpoint,bool lab,Node& node,bool* badCert=nullptr,const string& pin=""){
+    auto route=tlsRoute(endpoint);
+    if(!pin.empty()){route=TlsRoute{};route.authority=endpoint;route.pin=pin;}
+    string body,url="https://"+route.authority+"/redfish/v1/";
     unique_ptr<remove_pointer_t<decltype(curl_easy_init())>,decltype(&curl_easy_cleanup)> c(curl_easy_init(),curl_easy_cleanup);
     if(!c) return false;
     auto set=[&](const char* key,auto value){
@@ -71,7 +73,14 @@ static bool readRoot(const string& endpoint,bool lab,Node& node){
     if(!set("URL",url.c_str()) || !set("PROXY","") || !set("FAILONERROR",1L) ||
        !set("CONNECTTIMEOUT_MS",1200L) || !set("TIMEOUT_MS",long(prefs::timeoutMs.load())) ||
        !set("NOSIGNAL",1L) || !set("WRITEFUNCTION",&receive) || !set("WRITEDATA",&body) ||
-       (ca && !set("CAINFO",ca)) || curl_easy_perform(c.get())) return false;
+       (route.connect && !set("CONNECT_TO",route.connect.get())) ||
+       (route.pin.empty() ? ca && !set("CAINFO",ca) : !set("PINNEDPUBLICKEY",route.pin.c_str()) ||
+        !set("SSL_VERIFYPEER",0L) || !set("SSL_VERIFYHOST",0L))) return false;
+    if(int rc=curl_easy_perform(c.get())){
+        // 60 憑證未通過，77 無法讀取 CA 檔，90 公鑰與確認過的不同
+        if(badCert) *badCert=rc==60||rc==77||rc==90;
+        return false;
+    }
     unique_ptr<cJSON,decltype(&cJSON_Delete)> doc(cJSON_Parse(body.c_str()),cJSON_Delete);
     auto field=[&](const char* k)->string{
         auto p=cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(doc.get(),k));
@@ -127,8 +136,16 @@ Report discover(Scope scope,atomic_bool& cancel){
     for(auto& ep:targets){
         if(cancel) break;
         Node node{"","",ep,announced.count(ep)>0};
-        if(!readRoot(ep,scope.lab,node)){
-            if(!scope.lab){out.failed++;continue;}
+        bool badCert=false;
+        if(!readRoot(ep,scope.lab,node,&badCert)){
+            if(!scope.lab){
+                out.failed++;
+                if(badCert){
+                    auto cert=trust::inspect(ep);
+                    if(!cert.pin.empty())out.issues.push_back({ep,cert,trust::find(ep).fingerprint});
+                }
+                continue;
+            }
             node.endpoint="127.0.0.2"+ep.substr(ep.find(':'));
             if(!readRoot(node.endpoint,true,node)){out.failed++;continue;}
             node.announced=false;
@@ -141,6 +158,10 @@ Report discover(Scope scope,atomic_bool& cancel){
 }
 
 
+bool probeCertificate(const CertIssue& issue,Node& node){
+    node={"","",issue.endpoint,false};
+    return !issue.cert.pin.empty() && readRoot(issue.endpoint,false,node,nullptr,issue.cert.pin);
+}
 bool verifyRoot(const Node& node,bool lab){
     Node fresh;
     return readRoot(node.endpoint,lab,fresh) && fresh.uuid==node.uuid;

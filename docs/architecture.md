@@ -216,6 +216,7 @@ erDiagram
 
 - **誰在使用桌面程式**。`access09::Grant` 結合角色、動作與範圍。群組 `Lab/A` 涵蓋 `Lab/A/One`，不涵蓋 `Lab/AB`。主迴圈定期檢查政策與受限範圍變更，條件改變時結束本次執行，避免繼續沿用舊授權。
 - **目前連到哪台設備**。探索所得端點仍需經 HTTPS 與 `verifyRoot()` 核對。實機連線可使用 `BMC_CA_FILE` 指定信任來源，展示環境使用測試 CA。兩者不可互相替代。
+- **由人確認的憑證**。[trust.cpp](../src/trust.cpp) 依端點保存已確認的公鑰。端點有紀錄時，`tlsRoute()` 帶出公鑰，探索與工作階段改以 `PINNEDPUBLICKEY` 比對，並停用憑證鏈與名稱檢查。兩者必須一起設定，不可只停用檢查。沒有紀錄時維持原有驗證。`trust::inspect()` 只完成 TLS 交握，不可用來傳送資料。
 - **設備允許什麼動作**。BMC 接受的帳號、Redfish 資源與設備能力決定實際可執行項目。本機管理者權限無法替代設備端授權。
 
 ### 9.3 資料庫生命週期
@@ -246,6 +247,8 @@ erDiagram
 | `dashboard_offline`、`inventory_load` | [inventory.cpp](../tests/inventory.cpp)、[test_inventory.py](../tests/test_inventory.py) | 離線清單、趨勢、機櫃限制與資料載入 |
 | `integration` | [test.py](../tests/test.py) | 主程式與本機模擬器的整合行為 |
 | `firmware`、`remote` | [test_firmware.py](../tests/test_firmware.py)、[test_remote.py](../tests/test_remote.py) | 模擬環境中的派送、失敗處理與遠端操作 |
+| `tls_name` | [tls_name.cpp](../tests/tls_name.cpp)、[test_tls_name.py](../tests/test_tls_name.py) | 憑證名稱與連線位址不同時的核對、錯誤名稱與格式不符 |
+| `trust` | [trust.cpp](../tests/trust.cpp)、[test_trust.py](../tests/test_trust.py) | 未確認時拒絕、確認後登入、紀錄損壞、憑證更換後在送出密碼前拒絕 |
 | `sensors` | [sensors.cpp](../tests/sensors.cpp)、[test_sensors.py](../tests/test_sensors.py) | 感測器分頁、上下限、未安裝、狀態代碼與升級後的歷史 |
 | `ui_languages` | [ui_check.cpp](../tests/ui_check.cpp) | 多語介面與資源檢查 |
 

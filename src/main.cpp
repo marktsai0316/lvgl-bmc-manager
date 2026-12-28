@@ -27,7 +27,8 @@ string labCode(){
     auto value=SDL_getenv("BMC_LAB_ONETIME");
     return scope.lab && value ? value : "";
 }
-string rangeName="Loopback lab";
+// 未指定範圍時探索的管理網段。模擬器需以 --lab 指定。
+string rangeName="10.1.9.0/24";
 atomic_bool cancelFlag{false};
 future<Report> job;
 Report report;
@@ -36,6 +37,7 @@ int page=0, filterMode=0;
 string status="Ready";
 lv_obj_t *tableBox,*statusLabel,*actionLabel,*pager,*filterLabel;
 #include "widgets.inc"
+#include "trust_ui.inc"
 int ssdp(const Report& r){
     return count_if(r.nodes.begin(),r.nodes.end(),[](auto& n){return n.announced;});
 }
@@ -102,6 +104,11 @@ void detail11(Node n,bool history){
     openDetail(n);
     if(history)openSensors();
 }
+void certificate11(const string& endpoint){
+    for(auto& issue:report.issues)if(issue.endpoint==endpoint){
+        trustDialog::open(issue,access09::user.can('a'));return;
+    }
+}
 bool canScan11(){return access09::user.can('d');}
 bool saved11(const string& id){return devices.count(id);}
 string scopeName11(){return access09::user.role+" / "+access09::user.scope;}
@@ -166,7 +173,38 @@ void begin(){
     }
     draw();
 }
+// 先以確認過的公鑰試連，確定是 Redfish 服務才儲存。
+CertIssue trusting;
+future<pair<bool,Node>> trustWork;
+void pollTrust(){
+    if(trustDialog::poll()==trustDialog::Confirm)try{
+        if(active||trustWork.valid())throw runtime_error("Wait for discovery to finish");
+        auto issue=trustDialog::issue;
+        sensitive09('a',[issue]{
+            trusting=issue;status="Checking the confirmed certificate";
+            trustWork=async(launch::async,[issue]{Node n;bool ok=probeCertificate(issue,n);return make_pair(ok,n);});
+            draw();
+        });
+    }catch(const exception& e){status=e.what();draw();}
+    if(!trustWork.valid()||trustWork.wait_for(chrono::seconds(0))!=future_status::ready)return;
+    try{
+        auto [ok,node]=trustWork.get();
+        if(!ok)throw runtime_error("No Redfish service with this certificate. Nothing was saved.");
+        access09::require('a');
+        trust::remember(trusting.endpoint,trusting.cert);
+        logPower(0,{node.uuid,node.endpoint,""},"Trust certificate","Confirmed: "+trusting.cert.fingerprint);
+        auto& list=report.issues;
+        auto it=find_if(list.begin(),list.end(),[](auto& c){return c.endpoint==trusting.endpoint;});
+        if(it!=list.end()){list.erase(it);report.failed--;}
+        status="Certificate confirmed";
+        if(any_of(report.nodes.begin(),report.nodes.end(),[&](auto& n){return n.uuid==node.uuid;})){
+            report.conflicts++;status="Duplicate device identity";
+        }else report.nodes.push_back(node);
+    }catch(const exception& e){status=e.what();}
+    draw();
+}
 void discovery11(){
+    if(trustWork.valid())return;
     if(!active)begin();
     else{cancelFlag=true;status="Cancelling...";draw();}
 }
@@ -216,6 +254,7 @@ bool password09(const access09::Grant& g){
     label(card,42,220,"Enter to verify     /     Esc to cancel",muted);
     bool done=false,ok=false;
     while(!quitting&&!wantExit&&!done){
+        allowIme(false);
         lv_timer_handler();
         vector<SDL_Event> events;
         {lock_guard<mutex> guard(keyMutex);events.swap(keystrokes);}
@@ -263,6 +302,7 @@ int runGui(bool smoke){
         return 12;
     }
     testing=smoke;exportDir=dir;
+    trust::open(dir);
     initSettings113(window);
     string dbPath=dir+(powerTestMode?"power.sqlite":scope.lab?"lab.sqlite":"devices.sqlite");
     bool existing=filesystem::exists(filesystem::u8path(dbPath));
@@ -301,6 +341,8 @@ int runGui(bool smoke){
     int phase=0; Uint32 next=0;
     while(!quitting){
         vector<SDL_Event> current;
+        allowIme(!exitDialog::shade&&!trustDialog::shade&&!detail&&(powerPanel?editing==&eventTerm:
+            dash11::view==dash11::InventoryView&&dash11::typing112));
         SDL_PumpEvents();
         {
             lock_guard<mutex> guard(keyMutex);
@@ -319,6 +361,7 @@ int runGui(bool smoke){
         for(auto& ev:current){
             if(exitDialog::shade){exitDialog::key(ev);continue;}
             if(wantExit||about10||settings::overlay)continue;
+            if(trustDialog::shade){trustDialog::key(ev);continue;}
             if(powerPanel){powerKey(ev);continue;}
             if(!detail){dash11::key112(ev);continue;}
             if(monitor || credentialDialog || pending.valid() || !access09::user.can('m')) continue;
@@ -347,7 +390,8 @@ int runGui(bool smoke){
             }catch(const exception& e){
                 if(settings::overlay)settings::feedback(e.what());
                 else if(detail)lv_label_set_text(note,e.what());
-                else powerMessage=e.what();
+                else if(powerPanel)powerMessage=e.what();
+                else{status=e.what();draw();}
             }
             powerDirty=true;
         }
@@ -356,7 +400,7 @@ int runGui(bool smoke){
             lv_obj_set_hidden(dash11::rail,detail||powerPanel);
             lv_obj_set_hidden(dash11::area,detail||powerPanel);
         }
-        pollLogin();pollStreams();tickFeeds();tickPower();
+        pollTrust();pollLogin();pollStreams();tickFeeds();tickPower();
         if(dash11::view==dash11::Home&&nowMs()>=trendDeadline112)summaryDirty111=true;
         static long long bucket112=nowMs()/slot112;
         if(bucket112!=nowMs()/slot112){bucket112=nowMs()/slot112;summaryDirty111=true;}
@@ -482,13 +526,14 @@ int runGui(bool smoke){
             }
             break;
         }
-        if(prefs::saved[prefs::AutoScan] && !remotePanel.work.valid() && !work06.valid() && !active && finished && SDL_TICKS_PASSED(SDL_GetTicks(),next)) begin();
+        if(prefs::saved[prefs::AutoScan] && !remotePanel.work.valid() && !work06.valid() && !trustWork.valid() && !active && finished && SDL_TICKS_PASSED(SDL_GetTicks(),next)) begin();
         SDL_Delay(8);
     }
     canExit113=false;
     if(!smoke)saveWindow113(window);
     cancelFlag=true;
     if(job.valid()) job.wait();
+    if(trustWork.valid()) trustWork.wait();
     if(pending.valid()) pending.wait();
     if(update07.task.valid()){update07.task.wait();tick07();}
     if(remotePanel.work.valid()){remotePanel.work.wait();poll08(true);}
@@ -508,6 +553,7 @@ int main(int argc,char** argv){
     bool cli=false,smoke=false,stop=false;
     if(!startNetwork()) return 2;
     try {
+        scope=parseScope(rangeName);
         for(int i=1;i<argc;i++){
             string arg=argv[i];
             if(arg=="--local"&&i+1<argc){
@@ -520,7 +566,8 @@ int main(int argc,char** argv){
             else if(arg=="--smoke") smoke=true;
             else if(arg=="--cancel-test") stop=cli=true;
             else if(arg=="--scope" && i+1<argc) scope=parseScope(rangeName=argv[++i]);
-            else throw invalid_argument("Usage: manager [--scope IPv4/prefix] [--scan]");
+            else if(arg=="--lab"){scope=Scope{};rangeName="Loopback lab";}
+            else throw invalid_argument("Usage: manager [--lab | --scope IPv4/prefix] [--scan]");
         }
         if(smoke && (!scope.lab || labCode().size()!=12 || !SDL_getenv("BMC_SIM_AUDIT"))) return 2;
         int rc=0;
@@ -530,12 +577,14 @@ int main(int argc,char** argv){
             access09::user=access09::lookup(access09::policy,access09::osIdentity());
             access09::require('d');
             if(!access09::user.global())return 2;
+            trust::open(data09(false));
             auto f=async(launch::async,discover,scope,ref(cancelFlag));
             if(stop){SDL_Delay(70);cancelFlag=true;}
             auto r=f.get();
             cout<<"nodes="<<r.nodes.size()<<" ssdp="<<ssdp(r)<<" failed="<<r.failed
                 <<" conflicts="<<r.conflicts<<" cancelled="<<cancelFlag<<' '<<r.error<<endl;
             for(auto& n:r.nodes) cout<<n.uuid<<" "<<n.endpoint<<endl;
+            for(auto& c:r.issues) cout<<"certificate "<<c.endpoint<<(c.previous.empty()?" unconfirmed ":" changed ")<<c.cert.fingerprint<<endl;
         } else rc=runGui(smoke);
         endNetwork();
         return rc;
