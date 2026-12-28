@@ -234,5 +234,12 @@
   "Rack update failed": "无法更新机柜位置",
   "Save position": "保存位置",
   "Remove position": "移除位置",
-  "Rack hint": "点击空位设置底部位置，点击设备查看详情。移除位置会保留设备。"
+  "Rack hint": "点击空位设置底部位置，点击设备查看详情。移除位置会保留设备。",
+  "Absent": "未安装",
+  "Disabled": "已停用",
+  "Code": "状态代码",
+  "Sensor list incomplete": "传感器列表不完整",
+  "State code, not a measurement": "状态代码，不是测量值",
+  "Show inactive": "显示未安装／停用",
+  "Hide inactive": "隐藏未安装／停用"
 }

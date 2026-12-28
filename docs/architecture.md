@@ -246,6 +246,7 @@ erDiagram
 | `dashboard_offline`、`inventory_load` | [inventory.cpp](../tests/inventory.cpp)、[test_inventory.py](../tests/test_inventory.py) | 離線清單、趨勢、機櫃限制與資料載入 |
 | `integration` | [test.py](../tests/test.py) | 主程式與本機模擬器的整合行為 |
 | `firmware`、`remote` | [test_firmware.py](../tests/test_firmware.py)、[test_remote.py](../tests/test_remote.py) | 模擬環境中的派送、失敗處理與遠端操作 |
+| `sensors` | [sensors.cpp](../tests/sensors.cpp)、[test_sensors.py](../tests/test_sensors.py) | 感測器分頁、上下限、未安裝、狀態代碼與升級後的歷史 |
 | `ui_languages` | [ui_check.cpp](../tests/ui_check.cpp) | 多語介面與資源檢查 |
 
 已完成建置時，在專案根目錄執行 `ctest --test-dir build --output-on-failure`。Windows 認證庫的實際讀寫另見 [test_vault.py](../tests/test_vault.py)。登入邏輯測試不會證明目前 Windows 使用者能讀寫認證庫。模擬測試也不涵蓋實體管理網路的多播傳遞、特定 BMC 的 Redfish 差異或硬體更新行為。

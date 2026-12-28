@@ -68,6 +68,16 @@ void testDashboard11(){
     auto critical=summarize({"Y","Test","",false},"","",true,false,"OK",
         {{"Fan","Fan","RPM",400,800,500,true},{"CPU","CPU","C",85,80,90}},1);
     expect(critical.health=="Critical"&&critical.fan=="400"&&critical.cpu=="85 C");
+    Sensor cpu{"CPU","CPU","C",50,80,90},slot{"Slot","CPU slot","RPM"},silent{"Silent","Silent","C"};
+    Sensor code{"Log","Fan log","",128},rail{"Rail","Rail","V",2.95,3.6,3.7,false,3,2.9};
+    slot.fixed="Absent";code.fixed="Code";
+    auto healthOf=[](const Samples& all){return summarize({"Z","Test","",false},"","",true,false,"OK",all,1).health;};
+    expect(healthOf({cpu,slot,code})=="Normal"&&healthOf({cpu,slot,silent})=="Unknown");
+    expect(healthOf({slot,code})=="Unknown"&&healthOf({cpu,rail})=="Warning");
+    Samples part{cpu};part.partial=true;
+    expect(healthOf(part)=="Unknown");
+    part.push_back(rail);
+    expect(healthOf(part)=="Warning");
     auto totals=[](){
         Distribution d;
         for(auto& r:visible)d.add(r);

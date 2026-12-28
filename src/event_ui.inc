@@ -47,7 +47,7 @@ void sensorEvents05(const string& id,const Samples& old,const Samples& batch,lon
     for(auto& s:batch){
         auto prev=find_if(old.begin(),old.end(),[&](auto& p){return p.id==s.id;});
         string level=s.state();
-        if(level=="Unknown"||(prev==old.end()?level=="OK":prev->state()==level))continue;
+        if(level=="Unknown"||!s.measured()||(prev==old.end()?level=="OK":prev->state()==level))continue;
         changes.entries.push_back({"sensor:"+s.id+":"+to_string(ms),"sensor:"+s.id,level,s.name+"   "+level,"Sensor",""});
     }
     if(!changes.entries.empty())accept05(id,changes);

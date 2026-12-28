@@ -46,6 +46,36 @@ def certificate():
                 str(folder/'manifest')))
             images[kind]=(image,version)
 
+def sensor_case(node,path,base):
+    """感測器回歸情境，只在設定 sensor_cases 時使用。無此資源時回傳 None。"""
+    def item(key,reading,unit='',kind='',state='Enabled',**limits):
+        data={'@odata.id':base+'/'+key,'Id':key,'Name':key,'Reading':reading,'Status':{'State':state}}
+        if unit:data['ReadingUnits']=unit
+        if kind:data['ReadingType']=kind
+        if limits:data['Thresholds']={k:{'Reading':v} for k,v in limits.items()}
+        return data
+    volts=dict(LowerCaution=3,LowerCritical=2.9,UpperCaution=3.6,UpperCritical=3.7)
+    first=[item('CPU',47,'Cel','Temperature',UpperCaution=95,UpperCritical=100),
+           item('RailOK',3.3,'V','Voltage',**volts),item('RailLow',2.95,'V','Voltage',**volts),
+           item('RailDead',2.5,'V','Voltage',**volts),item('RailHigh',3.65,'V','Voltage',**volts),
+           item('Slot',None,'RPM','Rotational','Absent',LowerCaution=300,LowerCritical=200)]
+    second=[item('Spare',None,state='Disabled'),item('Intrusion',128),item('Load',12,'','Percent'),
+            item('Silent',None,'Cel','Temperature'),item('LastFan',1300,'RPM','Rotational',LowerCaution=300,LowerCritical=200)]
+    for entry in first+second:
+        if path==entry['@odata.id']:return entry
+    # 第一頁只提供連結，第二頁內嵌讀值。
+    links=[{'@odata.id':entry['@odata.id']} for entry in first]
+    following={1:base+'?$skip=6',2:'/redfish/v1/Managers?$skip=6',3:base+'?$skip=6',5:base+'?$skip=6#next'}.get(node)
+    if path==base:
+        page={'Members':links,'Members@odata.count':len(first+second)}
+        if following:page['Members@odata.nextLink']=following
+        return page
+    if path==base+'?$skip=6':
+        page={'Members':second,'Members@odata.count':len(first+second)}
+        if node==3:page['Members@odata.nextLink']=following
+        return page
+    return None
+
 images={}
 import secrets,math,datetime
 sessions={}
@@ -333,6 +363,10 @@ class Service(http.server.BaseHTTPRequestHandler):
                 data={'Members':[{'@odata.id':uri}]}
             elif self.path==uri:
                 data={'Sensors':{'@odata.id':sensors}}
+            elif cfg.get('sensor_cases') and self.path.startswith(sensors):
+                data=sensor_case(self.server.server_port-cfg['base'],self.path,sensors)
+                if data is None:
+                    return self.send_error(404)
             elif self.path==sensors:
                 tick=getattr(self.server,'reading',0)
                 self.server.reading=tick+1

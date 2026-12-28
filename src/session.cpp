@@ -7,6 +7,7 @@
 #include "cJSON.h"
 #include <memory>
 #include <regex>
+#include <set>
 #include <sstream>
 #include <cstdlib>
 using namespace std;
@@ -52,11 +53,16 @@ struct Client {
     string base;
     bool lab;
     string token,location;
-    Reply request(string path,string method="GET",const char* payload=nullptr,bool stream=false,string etag=""){
+    // 分頁查詢字串只接受這些字元，避免夾帶其他路徑或標頭。
+    static bool pageQuery(const string& q){
+        return regex_match(q,regex("[A-Za-z0-9$%&=_.~,:+-]{1,256}"));
+    }
+    Reply request(string path,string method="GET",const char* payload=nullptr,bool stream=false,string etag="",string query=""){
         // 僅在同一個已驗證端點內使用相對資源，不跟隨重新導向。
         if(path.find("/redfish/v1/")!=0 || path.find("..")!=string::npos ||
            path.find_first_of("?#\\\r\n")!=string::npos) throw runtime_error("Invalid Redfish resource");
-        string url=base+path;
+        if(!query.empty()&&!pageQuery(query)) throw runtime_error("Invalid Redfish page");
+        string url=base+path+(query.empty()?"":"?"+query);
         Reply r;
         auto list=curl_slist_append(nullptr,stream?"Accept: text/event-stream":"Content-Type: application/json");
         if(!list) throw bad_alloc();
@@ -92,8 +98,8 @@ struct Client {
         if(r.code<200 || r.code>299) throw runtime_error("Redfish HTTP "+to_string(r.code));
         return r;
     }
-    Json get(const string& path){
-        auto r=request(path);
+    Json get(const string& path,const string& query=""){
+        auto r=request(path,"GET",nullptr,false,"",query);
         Json v(cJSON_Parse(r.body.c_str()),cJSON_Delete);
         if(!v) throw runtime_error("Invalid Redfish response");
         return v;

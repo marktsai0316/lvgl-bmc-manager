@@ -234,5 +234,12 @@
   "Rack update failed": "無法更新機櫃位置",
   "Save position": "儲存位置",
   "Remove position": "移除位置",
-  "Rack hint": "點選空位設定底部位置，點選設備開啟詳情。移除位置會保留設備。"
+  "Rack hint": "點選空位設定底部位置，點選設備開啟詳情。移除位置會保留設備。",
+  "Absent": "未安裝",
+  "Disabled": "已停用",
+  "Code": "狀態代碼",
+  "Sensor list incomplete": "感測器清單不完整",
+  "State code, not a measurement": "狀態代碼，不是量測值",
+  "Show inactive": "顯示未安裝／停用",
+  "Hide inactive": "隱藏未安裝／停用"
 }

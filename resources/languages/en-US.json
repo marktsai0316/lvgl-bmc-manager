@@ -234,5 +234,12 @@
   "Rack update failed": "Rack update failed",
   "Save position": "Save position",
   "Remove position": "Remove position",
-  "Rack hint": "Select an empty unit to set the base. Select a device for details. Removing its position keeps it managed."
+  "Rack hint": "Select an empty unit to set the base. Select a device for details. Removing its position keeps it managed.",
+  "Absent": "Absent",
+  "Disabled": "Disabled",
+  "Code": "State code",
+  "Sensor list incomplete": "Sensor list incomplete",
+  "State code, not a measurement": "State code, not a measurement",
+  "Show inactive": "Show inactive",
+  "Hide inactive": "Hide inactive"
 }

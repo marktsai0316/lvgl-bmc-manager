@@ -234,5 +234,12 @@
   "Rack update failed": "랙 위치 변경 실패",
   "Save position": "위치 저장",
   "Remove position": "위치 해제",
-  "Rack hint": "빈 칸에서 시작 위치를 지정하고 장치를 누르면 상세 정보를 봅니다."
+  "Rack hint": "빈 칸에서 시작 위치를 지정하고 장치를 누르면 상세 정보를 봅니다.",
+  "Absent": "미장착",
+  "Disabled": "사용 안 함",
+  "Code": "상태 코드",
+  "Sensor list incomplete": "센서 목록이 완전하지 않습니다",
+  "State code, not a measurement": "상태 코드이며 측정값이 아닙니다",
+  "Show inactive": "미장착/비활성 표시",
+  "Hide inactive": "미장착/비활성 숨기기"
 }

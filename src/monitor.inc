@@ -12,6 +12,7 @@ map<string,Stream> streams;
 lv_obj_t *monitor=nullptr;
 bool dirty=false,comparing=false,resumeSensors=false;
 size_t focusIndex=0;
+bool showInactive=false;
 int windowIndex=0,period=5;
 long long frozenEnd=0;
 const int minutes[]={5,60,1440};
@@ -30,6 +31,14 @@ string fmt(double v){
 }
 int hue(const string& s){
     return s=="Critical"?0xff747b:s=="Warning"?0xf7bf65:s=="OK"?teal:muted;
+}
+// 狀態代碼不是量測值，以十六進位顯示並且不畫趨勢。
+string readingText(const Sensor& s){
+    if(s.fixed=="Code"&&s.value>=0&&s.value<=0xffffffffLL){
+        char b[24];snprintf(b,sizeof b,"0x%llX",(unsigned long long)s.value);
+        return b;
+    }
+    return s.unit=="C"?fmt(prefs::temperature(s.value))+" "+prefs::unit():fmt(s.value)+" "+s.unit;
 }
 struct Stats {
     double lo=INFINITY,hi=-INFINITY,sum=0;
@@ -70,17 +79,26 @@ void adjust(int action){
         Sensor updated=s;
         double step=s.unit=="V"?0.1:s.unit=="RPM"?50:1;
         if(action){
+            if(!updated.measured()) throw runtime_error("No reading");
             double& target=abs(action)==1?updated.warn:updated.critical;
             if(!isfinite(target)) target=updated.value;
             if(!isfinite(target)) throw runtime_error("No reading");
             target+=action>0?step:-step;
-            if(updated.low?updated.warn<=updated.critical:updated.warn>=updated.critical)
+            if(updated.low?updated.warn<=updated.critical:updated.warn>=updated.critical||
+               updated.warn<=updated.lowWarn||updated.critical<=updated.lowCritical)
                 throw runtime_error("Warning and critical limits would overlap");
         }
         limitsFor(selected.uuid,updated,!action);
         if(action) s=updated;
         feedback=action?"Local threshold saved. Applies to the next reading.":"Device limits apply on next reading.";
     }catch(const exception& e){feedback=e.what();}
+    dirty=true;
+}
+void moveFocus(int step){
+    auto list=listedSensors(streams[selected.uuid].latest,showInactive);
+    if(list.empty())return;
+    long at=lower_bound(list.begin(),list.end(),focusIndex)-list.begin();
+    focusIndex=list[clamp(at+step,0L,long(list.size())-1)];
     dirty=true;
 }
 void renderSensors(){
@@ -130,32 +148,42 @@ void renderSensors(){
         dirty=true;
     });
     button(monitor,1114,76,134,"Latest",[](lv_event_t*){frozenEnd=0;dirty=true;});
-    label(monitor,34,86,stream.error.empty()?(live?"Redfish   /   "+selected.endpoint:"Saved readings  /  Sign in to resume polling"):stream.error,stream.error.empty()?muted:0xff747b);
+    if(stream.error.empty()&&values.partial)label(monitor,34,86,"Sensor list incomplete",0xf7bf65);
+    else label(monitor,34,86,stream.error.empty()?(live?"Redfish   /   "+selected.endpoint:"Saved readings  /  Sign in to resume polling"):stream.error,stream.error.empty()?muted:0xff747b);
     if(values.empty()){label(monitor,36,160,live?"Waiting for the first sample...":"No saved readings",ink,20);return;}
     focusIndex=min(focusIndex,values.size()-1);
-    size_t start=focusIndex/8*8;
+    auto list=listedSensors(values,showInactive);
+    auto found=lower_bound(list.begin(),list.end(),focusIndex);
+    if(found==list.end())--found;
+    focusIndex=*found;
+    size_t start=size_t(found-list.begin())/8*8;
     label(monitor,36,132,"SENSOR",muted);label(monitor,257,132,"READING",muted);label(monitor,372,132,"STATUS",muted);
-    for(size_t i=start;i<min(start+8,values.size());i++){
+    for(size_t at=start;at<min(start+8,list.size());at++){
+        size_t i=list[at];
         auto& v=values[i];
-        auto row=box(monitor,32,164+int(i-start)*65,440,58,i==focusIndex?0x204659:panel);
+        auto row=box(monitor,32,164+int(at-start)*65,440,58,i==focusIndex?0x204659:panel);
         if(i==focusIndex)box(row,0,8,4,42,teal);
         label(row,16,19,v.name.substr(0,19));
-        label(row,219,19,v.unit=="C"?fmt(prefs::temperature(v.value))+" "+prefs::unit():fmt(v.value)+" "+v.unit);
-        label(row,340,19,v.state(),hue(v.state()));
+        label(row,219,19,readingText(v));
+        label(row,340,19,v.measured()?v.state():tr(v.state()),hue(v.state()));
         lv_obj_set_clickable(row,true);
         lv_obj_add_event_cb(row,[](lv_event_t* e){
             focusIndex=reinterpret_cast<uintptr_t>(lv_event_get_user_data(e));dirty=true;feedback.clear();
         },LV_EVENT_CLICKED,reinterpret_cast<void*>(i));
     }
-    if(values.size()>8){
-        button(monitor,34,690,100,"Previous",[](lv_event_t*){focusIndex=focusIndex>=8?focusIndex-8:0;dirty=true;});
-        button(monitor,150,690,96,"Next",[](lv_event_t*){focusIndex=min(focusIndex+8,streams[selected.uuid].latest.size()-1);dirty=true;});
+    if(list.size()>8){
+        button(monitor,34,690,100,"Previous",[](lv_event_t*){moveFocus(-8);});
+        button(monitor,150,690,96,"Next",[](lv_event_t*){moveFocus(8);});
     }
+    auto inactive=count_if(values.begin(),values.end(),[](auto& v){return v.inactive();});
+    if(inactive)button(monitor,262,690,210,tr(showInactive?"Hide inactive":"Show inactive")+"  ("+to_string(inactive)+")",[](lv_event_t*){
+        showInactive=!showInactive;dirty=true;
+    },false,false);
     auto& s=values[focusIndex];
     auto show=[&](double v){return fmt(s.unit=="C"?prefs::temperature(v):v);};
     auto area=box(monitor,490,124,758,462,panel);
     label(area,26,24,s.name.substr(0,30)+"  /  "+(s.unit=="C"?prefs::unit():s.unit),ink,20);
-    auto data=rangeFor(s);
+    auto data=s.measured()?rangeFor(s):Series{};
     if(frozenEnd){
         time_t ts=frozenEnd/1000;
         char stamp[64];strftime(stamp,sizeof stamp,prefs::saved[prefs::Clock]?"Chart ends  %m-%d  %I:%M %p":"Chart ends  %m-%d  %H:%M",localtime(&ts));
@@ -165,13 +193,13 @@ void renderSensors(){
     for(auto& p:data)stats.add(p.value);
     label(area,26,70,"MIN   "+show(stats.lo)+"       AVG   "+show(stats.mean())+"       MAX   "+show(stats.hi)+"       SAMPLES   "+to_string(stats.n),muted);
     const Sensor* other=nullptr;
-    for(auto& v:values) if(v.unit==s.unit && v.id!=s.id){other=&v;break;}
+    for(auto& v:values) if(s.measured() && v.measured() && v.unit==s.unit && v.id!=s.id){other=&v;break;}
     if(other) button(area,530,15,202,comparing?"Hide comparison":"Compare "+other->name.substr(0,12),[](lv_event_t*){comparing=!comparing;dirty=true;});
     Series extra;
     if(other&&comparing) extra=rangeFor(*other);
     Stats scale=stats;
     for(auto& p:extra)scale.add(p.value);
-    scale.add(s.warn);scale.add(s.critical);
+    for(double v:{s.warn,s.critical,s.lowWarn,s.lowCritical})scale.add(v);
     if(!data.empty()&&scale.n){
         auto chart=lv_chart_create(area);
         lv_obj_set_pos(chart,82,113);lv_obj_set_size(chart,640,252);
@@ -206,6 +234,8 @@ void renderSensors(){
         };
         if(isfinite(s.warn))line(0xf7bf65,{},s.warn);
         if(isfinite(s.critical))line(0xff747b,{},s.critical);
+        if(isfinite(s.lowWarn))line(0xf7bf65,{},s.lowWarn);
+        if(isfinite(s.lowCritical))line(0xff747b,{},s.lowCritical);
         if(!extra.empty())line(0x91acff,extra,NAN);
         line(teal,data,NAN);
         for(int i=0;i<5;i++)label(area,15,114+i*59,show(upper-(upper-lower)*i/4),muted);
@@ -214,9 +244,11 @@ void renderSensors(){
         label(area,590,380,clockText(data.back().ms),muted);
         label(area,82,418,s.name.substr(0,22),teal);
         if(!extra.empty())label(area,365,418,other->name.substr(0,22),0x91acff);
-    }else label(area,32,190,"No data in this window",muted,20);
+    }else label(area,32,190,s.fixed=="Code"?"State code, not a measurement":"No data in this window",muted,20);
     auto controls=box(monitor,490,602,758,114,panel);
     label(controls,24,17,s.low?"LOCAL LIMITS   /   LOW":"LOCAL LIMITS   /   HIGH",muted);
+    if(isfinite(s.lowWarn)||isfinite(s.lowCritical))
+        label(controls,315,17,"BMC LOW   "+show(s.lowWarn)+"   /   "+show(s.lowCritical),muted);
     label(controls,24,64,"Warning   "+show(s.warn),0xf7bf65);
     label(controls,315,64,"Critical   "+show(s.critical),0xff747b);
     button(controls,175,52,45,"-",[](lv_event_t*){adjust(-1);});
@@ -224,6 +256,8 @@ void renderSensors(){
     button(controls,455,52,45,"-",[](lv_event_t*){adjust(-2);});
     button(controls,510,52,45,"+",[](lv_event_t*){adjust(2);});
     button(controls,592,52,142,"Reset limits",[](lv_event_t*){adjust(0);});
+    // 讀值不變時，仍可由時間確認取樣持續進行。
+    if(values.taken)label(monitor,490,726,tr("Last sample")+"   /   "+time11(values.taken),live?teal:muted);
     label(monitor,34,749,feedback.empty()?to_string(prefs::days[prefs::saved[prefs::Retention]])+" days   /   Local limits only":feedback,muted);
 }
 void openSensors(){

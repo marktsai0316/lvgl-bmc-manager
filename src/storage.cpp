@@ -215,18 +215,24 @@ void record(const string& uuid,Samples& batch,long long ms){
             auto limits=query("SELECT w,c FROM limits WHERE uuid=? AND id=?",{uuid,s.id},2);
             if(!limits.empty()){s.warn=realValue(limits[0][0]);s.critical=realValue(limits[0][1]);}
             auto last=query("SELECT state FROM samples WHERE uuid=? AND id=? ORDER BY ms DESC LIMIT 1",{uuid,s.id},1);
-            string prior=last.empty()?"OK":last[0][0];
-            if(prior!=s.state()) query("INSERT INTO alerts VALUES(?,?,?,?,?)",{uuid,s.id,to_string(ms),prior,s.state()});
+            string state=s.state(),prior=last.empty()?(s.measured()?"OK":state):last[0][0];
+            // 辨識出未安裝、停用或狀態代碼，不等於感測器發生變化。
+            bool identified=state=="Code"||(prior=="Unknown"&&!s.measured());
+            if(prior!=state&&!identified) query("INSERT INTO alerts VALUES(?,?,?,?,?)",{uuid,s.id,to_string(ms),prior,state});
             query("INSERT OR REPLACE INTO samples VALUES(?,?,?,?,?,?,?,?,?,?)",
-                {uuid,s.id,to_string(ms),number(s.value),s.state(),s.name,s.unit,number(s.warn),number(s.critical),s.low?"1":"0"});
+                {uuid,s.id,to_string(ms),number(s.value),state,s.name,s.unit,number(s.warn),number(s.critical),s.low?"1":"0"});
         }
         query("COMMIT");
+        batch.taken=ms;
     } catch(...){query("ROLLBACK");throw;}
 }
 Samples lastSamples(const string& uuid){
     Samples out;
-    for(auto& r:query("SELECT id,name,unit,value,w,c,low FROM samples WHERE uuid=? AND ms=(SELECT MAX(ms) FROM samples WHERE uuid=?) ORDER BY rowid",{uuid,uuid},7))
-        out.push_back({r[0],r[1],r[2],realValue(r[3]),realValue(r[4]),realValue(r[5]),r[6]=="1"});
+    for(auto& r:query("SELECT id,name,unit,value,w,c,low,state,ms FROM samples WHERE uuid=? AND ms=(SELECT MAX(ms) FROM samples WHERE uuid=?) ORDER BY rowid",{uuid,uuid},9)){
+        // 資料表沒有下限欄位，沿用取樣當時的狀態。
+        out.push_back({r[0],r[1],r[2],realValue(r[3]),realValue(r[4]),realValue(r[5]),r[6]=="1",NAN,NAN,r[7]});
+        out.taken=stoll(r[8]);
+    }
     return out;
 }
 Series history(const string& uuid,const string& id,long long since,long long until){

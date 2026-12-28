@@ -16,10 +16,11 @@ Summary summarize(const Node& n,const string& firmware,const string& power,
     if(offline)r.link="Offline";
     if(!live||offline||!stamp)return r;
     r.link="Online";
-    bool known=false,missing=false;
+    bool known=false,missing=samples.partial;
     int level=health=="Critical"?2:health=="Warning"?1:0;
     double cpu=-INFINITY,fan=INFINITY;
     for(auto& s:samples){
+        if(!s.measured())continue;
         string state=s.state();
         if(state=="Unknown"){missing=true;continue;}
         known=true;

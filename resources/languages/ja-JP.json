@@ -234,5 +234,12 @@
   "Rack update failed": "位置を更新できません",
   "Save position": "位置を保存",
   "Remove position": "割り当て解除",
-  "Rack hint": "空き位置で最下段を指定。機器を押すと詳細を表示します。"
+  "Rack hint": "空き位置で最下段を指定。機器を押すと詳細を表示します。",
+  "Absent": "未装着",
+  "Disabled": "無効",
+  "Code": "状態コード",
+  "Sensor list incomplete": "センサー一覧が不完全です",
+  "State code, not a measurement": "状態コード（測定値ではありません）",
+  "Show inactive": "未装着・無効を表示",
+  "Hide inactive": "未装着・無効を隠す"
 }

@@ -65,6 +65,7 @@ bool permitted09(char right,const string& uuid){
     }catch(...){return false;}
 }
 void sensorEvents05(const string&,const Samples&,const Samples&,long long);
+string time11(long long);
 #include "detail.inc"
 #include "dispatch.inc"
 void openAbout10(bool language=false);

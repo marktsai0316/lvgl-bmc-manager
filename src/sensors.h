@@ -11,14 +11,35 @@ struct Sensor {
     std::string id,name,unit;
     double value=NAN,warn=NAN,critical=NAN;
     bool low=false;
+    // 同時公告上下限時，warn 與 critical 為上限，以下兩欄為下限。
+    double lowWarn=NAN,lowCritical=NAN;
+    // 非空時直接採用：Absent、Disabled、Code，或已儲存讀值當時的狀態。
+    std::string fixed={};
+    bool inactive() const {return fixed=="Absent"||fixed=="Disabled";}
+    // 未安裝、停用與狀態代碼不是量測值，不參與門檻及健康判斷。
+    bool measured() const {return !inactive()&&fixed!="Code";}
     std::string state() const {
+        if(!fixed.empty()) return fixed;
         if(!std::isfinite(value)) return "Unknown";
-        if(low?value<=critical:value>=critical) return "Critical";
-        if(low?value<=warn:value>=warn) return "Warning";
+        if((low?value<=critical:value>=critical)||value<=lowCritical) return "Critical";
+        if((low?value<=warn:value>=warn)||value<=lowWarn) return "Warning";
         return "OK";
     }
 };
-using Samples=std::vector<Sensor>;
+struct Samples:std::vector<Sensor> {
+    using std::vector<Sensor>::vector;
+    // BMC 公告的集合未能完整讀取。
+    bool partial=false;
+    // 這批讀值的儲存時間，Unix 毫秒。0 表示尚未儲存。
+    long long taken=0;
+};
+// 清單預設略過未安裝與停用的感測器。沒有其他感測器時仍全部列出。
+inline std::vector<size_t> listedSensors(const Samples& all,bool showInactive){
+    std::vector<size_t> out;
+    for(size_t i=0;i<all.size();i++)if(showInactive||!all[i].inactive())out.push_back(i);
+    if(out.empty())for(size_t i=0;i<all.size();i++)out.push_back(i);
+    return out;
+}
 struct Point {long long ms; double value; std::string state;};
 using Series=std::vector<Point>;
 using Reader=std::function<Samples()>;
