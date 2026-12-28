@@ -1,4 +1,4 @@
-# lvgl-bmc-manager 0.12.0-dev-rack
+# lvgl-bmc-manager 0.13.0-dev
 
 ## v0.12 機櫃檢視（Rack View）
 
