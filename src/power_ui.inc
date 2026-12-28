@@ -1,4 +1,4 @@
-extern string eventStatus,eventTerm;
+extern string eventStatus,eventTerm,imeText;
 lv_obj_t *powerPanel=nullptr;
 bool powerTestMode=false,reviewing=false;
 Schedule draft;
@@ -38,7 +38,8 @@ void act(int x,int y,int w,string text,function<void()> fn,bool highlight=false,
     },LV_EVENT_CLICKED,&handlers.back());
 }
 void edit04(int x,int y,int w,string& v,string hint){
-    string s=v.empty()?tr(hint):lang10::tail(v,max(1,w/(&v==&eventTerm?16:10)-3));
+    auto shown=v+(editing==&v?imeText:"");
+    string s=shown.empty()?tr(hint):lang10::tail(shown,max(1,w/(&v==&eventTerm?16:10)-3));
     act(x,y,w,s+(editing==&v?" |":""),[&v]{editing=&v;},editing==&v,false);
 }
 void line04(int x,int y,int width,string s,int color=ink){

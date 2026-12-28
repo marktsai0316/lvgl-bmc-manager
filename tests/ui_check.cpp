@@ -12,6 +12,11 @@ extern "C" const char* OpenSSL_version(int);
 #include "widgets.inc"
 #include "discovery.h"
 #include "trust_ui.inc"
+#include "manage.h"
+#include "controller_ui.inc"
+#include "rename_ui.inc"
+#include "scroll_ui.inc"
+#include "ime_ui.inc"
 #include "about.inc"
 #include "dashboard_fixture.inc"
 #include "settings.inc"
@@ -29,7 +34,7 @@ int main(int argc,char** argv){
         for(int y=a->y1;y<=a->y2;y++,pixels+=bytes)memcpy(&screen[y][a->x1],pixels,bytes);
         lv_display_flush_ready(d);});
     using namespace lang10;
-    auto check=[](bool ok){if(!ok)throw std::runtime_error("UI check failed");};
+    auto check=[](bool ok,int line=__builtin_LINE()){if(!ok)throw std::runtime_error("UI check failed "+to_string(line));};
     check(detect("zh_Hant")=="zh-TW"&&detect("zh_CN")=="zh-CN"&&detect("fr")=="en-US");
     auto tmp=filesystem::temp_directory_path()/("ui-check-"+to_string(SDL_GetPerformanceCounter()));
     check(filesystem::create_directory(tmp));
@@ -223,6 +228,99 @@ int main(int argc,char** argv){
                     key.key.keysym.sym=SDLK_ESCAPE;trustDialog::key(key);
                     check(trustDialog::poll()==trustDialog::Cancel&&!trustDialog::shade);
                 }
+            }
+            {
+                check(clip(u8"機房A",2)==u8"機房"&&clip("abc",9)=="abc"&&cleanName("  a\tb\n ")=="a b"&&cleanName(" \n").empty());
+                renameDialog::open("AMI",u8"機房 A 伺服器");
+                auto top=renameDialog::shade;lv_refr_now(display);bounds(bounds,top);
+                auto card=lv_obj_get_child(top,0);
+                auto hint=lv_obj_get_child(card,2);
+                check(lv_obj_get_y(hint)+lv_obj_get_height(hint)<=lv_obj_get_y(lv_obj_get_child(card,3)));
+                if(argc==2&&string(argv[1])=="--preview"&&width==1440){
+                    auto image=SDL_CreateRGBSurfaceWithFormatFrom(&screen[305][410],620,290,32,1440*4,SDL_PIXELFORMAT_RGB888);
+                    check(image&&SDL_SaveBMP(image,("rename-"+id+".bmp").c_str())==0);
+                    SDL_FreeSurface(image);
+                }
+                // 組字內容接在游標後，不可超出欄位，也不寫入欄位。
+                for(string text:{string(u8"ㄨㄛˇ"),[]{string s;for(int n=0;n<60;n++)s+=u8"我";return s;}()}){
+                    imeView::update(renameDialog::field,text);lv_refr_now(display);
+                    lv_area_t f,b;lv_obj_get_coords(renameDialog::field,&f);lv_obj_get_coords(imeView::bar,&b);
+                    check(b.x1>f.x1&&b.x2<f.x2&&b.y1>f.y1&&b.y2<f.y2&&!lv_obj_is_clickable(imeView::bar));
+                    check(lv_textarea_get_text(renameDialog::field)==string(u8"機房 A 伺服器"));
+                }
+                {auto same=imeView::bar;imeView::update(renameDialog::field,imeView::drawn);check(same==imeView::bar);}
+                imeView::update(renameDialog::field,"");check(!imeView::bar);
+                imeView::update(renameDialog::field,"a");imeView::update(nullptr,"");check(!imeView::bar);
+                SDL_Event e{};e.type=SDL_KEYDOWN;e.key.keysym.sym=SDLK_BACKSPACE;
+                renameDialog::key(e);check(renameDialog::poll()==renameDialog::Waiting);
+                e.key.keysym.sym=SDLK_RETURN;renameDialog::key(e);
+                check(renameDialog::poll()==renameDialog::Save&&!renameDialog::shade&&renameDialog::text==u8"機房 A 伺服");
+                renameDialog::open("AMI","");
+                e.key.keysym.sym=SDLK_ESCAPE;renameDialog::key(e);
+                check(renameDialog::poll()==renameDialog::Cancel&&!renameDialog::shade);
+                renameDialog::open("AMI","");
+                e={};e.type=SDL_TEXTINPUT;SDL_strlcpy(e.text.text,u8"機",sizeof e.text.text);
+                for(int n=0;n<50;n++)renameDialog::key(e);
+                lv_obj_send_event(renameDialog::saveButton,LV_EVENT_CLICKED,nullptr);
+                check(renameDialog::poll()==renameDialog::Save&&renameDialog::text.size()==120);
+            }
+            {
+                // 以模擬滑鼠拖曳捲軸。
+                static lv_point_t mouse;static bool down;
+                auto pointer=lv_indev_create();
+                lv_indev_set_type(pointer,LV_INDEV_TYPE_POINTER);lv_indev_set_display(pointer,display);
+                lv_indev_set_read_cb(pointer,[](lv_indev_t*,lv_indev_data_t* d){d->point=mouse;d->state=down?LV_INDEV_STATE_PRESSED:LV_INDEV_STATE_RELEASED;});
+                auto at=[&](int y,bool press){mouse={481,y};down=press;lv_indev_read(pointer);};
+                auto page=box(lv_layer_top(),0,0,width,height,0x0a1525,0);
+                int redraws=0;listBar::top=0;
+                listBar::create(page,477,164,513,45,8,[&]{redraws++;});
+                lv_refr_now(display);
+                at(170,true);check(listBar::held&&listBar::top==0&&!redraws);
+                at(170+206,true);check(listBar::top>15&&listBar::top<21&&redraws==1);
+                at(2000,true);check(listBar::top==37);
+                lv_refr_now(display);
+                check(lv_obj_get_y(listBar::thumb)+lv_obj_get_height(listBar::thumb)==513);
+                at(2000,false);check(!listBar::held);
+                at(166,true);at(166,false);check(listBar::top==0);
+                listBar::move(-9);check(listBar::top==0);listBar::move(99);check(listBar::top==37);
+                listBar::reveal(5);check(listBar::top==5);listBar::reveal(20);check(listBar::top==13);
+                // 數量減少時留在範圍內，不需捲動時不顯示。
+                listBar::create(page,477,164,513,10,8,{});check(listBar::top==2);
+                listBar::create(page,477,164,513,8,8,{});check(listBar::top==0&&!listBar::track);
+                lv_indev_delete(pointer);lv_obj_delete(page);
+            }
+            {
+                // 與裝置詳情頁相同的位置與大小。
+                auto page=box(lv_screen_active(),0,0,1280,800,0x0a1525,0);
+                box(page,60,230,540,460,panel);
+                label(page,96,264,"Controller overview",teal,20);
+                auto area=box(page,96,310,492,276,panel,0);
+                Device d{{"00000000-0000-4000-8000-000000000001","AMI","192.0.2.30",false},"Lab","operator","Lab Controller","2.0.1","OK"};
+                auto fits=[&]{
+                    lv_refr_now(display);bounds(bounds,area);
+                    for(uint32_t n=0;n<lv_obj_get_child_count(area);n++){
+                        auto o=lv_obj_get_child(area,n);
+                        check(lv_obj_get_y(o)+lv_obj_get_height(o)<=lv_obj_get_height(area));
+                    }
+                };
+                controllerRows(area,nullptr);fits();
+                controllerRows(area,&d);fits();
+                check(string(lv_label_get_text(lv_obj_get_child(area,2)))=="-");
+                d.manager={"BMC","Manager","A0B0C0D0-A0B0-4C0D-8A0B-A0B0C0D0A0B0"};
+                controllerRows(area,&d);fits();
+                check(lv_obj_get_child_count(area)==13);
+                // 標題不可碰到數值，UUID 必須完整顯示。
+                for(int n=1;n<13;n+=2)check(lv_obj_get_width(lv_obj_get_child(area,n))<=128);
+                check(string(lv_label_get_text(lv_obj_get_child(area,6)))==d.manager.uuid);
+                lv_point_t need;
+                lv_text_get_size(&need,d.manager.uuid.c_str(),lang10::font(14),0,0,LV_COORD_MAX,LV_TEXT_FLAG_NONE);
+                check(need.x<=lv_obj_get_width(lv_obj_get_child(area,6)));
+                if(argc==2&&string(argv[1])=="--preview"&&width==1280){
+                    auto image=SDL_CreateRGBSurfaceWithFormatFrom(&screen[230][60],540,460,32,1440*4,SDL_PIXELFORMAT_RGB888);
+                    check(image&&SDL_SaveBMP(image,("controller-"+id+".bmp").c_str())==0);
+                    SDL_FreeSurface(image);
+                }
+                lv_obj_delete(page);
             }
             testDashboard11();
             lv_refr_now(display);bounds(bounds,dash11::area);

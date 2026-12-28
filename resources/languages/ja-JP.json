@@ -261,5 +261,17 @@
   "Checking the confirmed certificate": "確認した証明書で接続中",
   "No Redfish service with this certificate. Nothing was saved.": "この証明書で Redfish に接続できません。保存していません。",
   "Duplicate device identity": "デバイス ID が重複しています",
-  "Wait for discovery to finish": "検出の完了をお待ちください"
+  "Wait for discovery to finish": "検出の完了をお待ちください",
+  "Manager type": "種別",
+  "Manager name": "名前",
+  "Manager UUID": "Manager UUID",
+  "Model": "モデル",
+  "Managed   /   Last successful read": "管理対象   /   前回の取得値",
+  "Managed   /   Sign in again to read all fields": "管理対象   /   再サインインで全項目を取得",
+  "Sign in to read the controller details.": "サインインするとコントローラー情報を取得します。",
+  "Rename": "名前を変更",
+  "Rename device": "デバイス名を変更",
+  "Save": "保存",
+  "Stored on this computer only. Leave blank to use the name reported by the BMC.": "このコンピューターにのみ保存します。空欄の場合は BMC が報告する名前を使用します。",
+  "Device name saved.": "デバイス名を保存しました。"
 }

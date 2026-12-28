@@ -80,11 +80,33 @@ void allowIme(bool allow){
     if(!window||!SDL_GetWindowWMInfo(window,&info)||info.subsystem!=SDL_SYSWM_WINDOWS)return;
     auto hwnd=info.info.win.window;
     auto context=ImmGetContext(hwnd);
+    // 離開欄位時放棄未完成的組字，避免留到下一個欄位。
+    if(context&&!allow)ImmNotifyIME(context,NI_COMPOSITIONSTR,CPS_CANCEL,0);
     if(context)ImmReleaseContext(hwnd,context);
     if(allow!=(context!=nullptr))ImmAssociateContextEx(hwnd,nullptr,allow?IACE_DEFAULT:0);
 #else
     (void)allow;
 #endif
+}
+std::string imeComposition(){
+    std::string out;
+#ifdef _WIN32
+    auto window=SDL_GetWindowFromID(windowId);
+    SDL_SysWMinfo info{};SDL_VERSION(&info.version);
+    if(!window||!SDL_GetWindowWMInfo(window,&info)||info.subsystem!=SDL_SYSWM_WINDOWS)return out;
+    auto hwnd=info.info.win.window;
+    auto context=ImmGetContext(hwnd);
+    if(!context)return out;
+    wchar_t text[256];
+    auto bytes=ImmGetCompositionStringW(context,GCS_COMPSTR,text,sizeof text);
+    ImmReleaseContext(hwnd,context);
+    if(bytes>0){
+        int n=int(bytes/sizeof(wchar_t));
+        out.resize(size_t(n)*3);
+        out.resize(size_t(WideCharToMultiByte(CP_UTF8,0,text,n,out.data(),int(out.size()),nullptr,nullptr)));
+    }
+#endif
+    return out;
 }
 void desktopNotice(const std::string& text,bool sound){
     auto window=SDL_GetWindowFromID(windowId);

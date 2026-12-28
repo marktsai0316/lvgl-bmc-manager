@@ -1,0 +1,30 @@
+#include "manage.h"
+#include <atomic>
+#include <chrono>
+#include <future>
+#include <iostream>
+#include <thread>
+using namespace std;
+string vault(string,string,const string&){return "";}
+void storeDevice(const Device&){}
+// 位址數 取消時間（毫秒，0 為不取消）。輸出耗時與探索結果，只使用本機測試端點。
+int main(int argc,char** argv){
+    if(argc!=3||!startNetwork())return 2;
+    int rc=1;
+    try{
+        atomic_bool cancel{false};
+        int wait=stoi(argv[2]);
+        auto start=chrono::steady_clock::now();
+        auto job=async(launch::async,discover,Scope{true,0,unsigned(stoul(argv[1]))},ref(cancel));
+        if(wait){this_thread::sleep_for(chrono::milliseconds(wait));cancel=true;}
+        auto r=job.get();
+        cout<<chrono::duration_cast<chrono::milliseconds>(chrono::steady_clock::now()-start).count()
+            <<" "<<r.failed<<" "<<r.conflicts<<" "<<r.issues.size();
+        for(auto& n:r.nodes)cout<<" "<<n.endpoint<<(n.announced?"+":"");
+        cout<<endl;
+        for(auto& n:r.nodes)cout<<n.name<<endl;
+        rc=0;
+    }catch(const exception& e){cerr<<e.what()<<endl;}
+    endNetwork();
+    return rc;
+}

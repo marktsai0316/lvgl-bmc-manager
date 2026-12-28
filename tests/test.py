@@ -74,6 +74,9 @@ with tempfile.TemporaryDirectory() as d:
         db.execute("insert into samples(uuid,id,ms) values('expired','old',1)")
         db.commit()
         assert db.execute('select profile,user,model,firmware,health from devices').fetchall()==[('Lab','operator','Lab Controller','2.0.1','OK')]
+        assert db.execute('select m.type,m.name,m.manager_uuid<>m.uuid,length(m.manager_uuid) from managers m join devices d on d.uuid=m.uuid').fetchall()==[('BMC','Lab Manager',1,36)]
+        assert db.execute('select n.name,d.name<>n.name from names n join devices d on d.uuid=n.uuid').fetchall()==[('機房 A',1)]
+        assert db.execute("select result like '%-> 機房 A / %' from power_log where action='Rename device'").fetchall()==[(1,)]
         assert [r[1] for r in db.execute('pragma table_info(devices)')]==['uuid','name','endpoint','profile','user','model','firmware','health']
         db.close()
         assert os.environ['BMC_LAB_ONETIME'].encode() not in Path('lab.sqlite').read_bytes()
@@ -86,6 +89,9 @@ with tempfile.TemporaryDirectory() as d:
         assert db.execute('select count(*) from samples').fetchone()==(224,)
         assert db.execute('select count(*) from alerts').fetchone()==(8,)
         assert db.execute('select count(*) from devices').fetchone()==(0,)
+        assert db.execute('select count(*) from managers').fetchone()==(0,)
+        assert db.execute('select count(*) from names').fetchone()==(0,)
+        assert db.execute("select count(*) from power_log where action='Rename device'").fetchone()==(1,)
         db.close()
         assert Path('sim.audit').read_text().splitlines()==['login','login','logout']*2
         if os.getenv('BMC_CAPTURE'):

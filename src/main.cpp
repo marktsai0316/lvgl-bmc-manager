@@ -38,6 +38,7 @@ string status="Ready";
 lv_obj_t *tableBox,*statusLabel,*actionLabel,*pager,*filterLabel;
 #include "widgets.inc"
 #include "trust_ui.inc"
+#include "ime_ui.inc"
 int ssdp(const Report& r){
     return count_if(r.nodes.begin(),r.nodes.end(),[](auto& n){return n.announced;});
 }
@@ -111,6 +112,10 @@ void certificate11(const string& endpoint){
 }
 bool canScan11(){return access09::user.can('d');}
 bool saved11(const string& id){return devices.count(id);}
+string name11(const Node& n){
+    auto it=devices.find(n.uuid);
+    return it==devices.end()||it->second.alias.empty()?n.name:it->second.alias;
+}
 string scopeName11(){return access09::user.role+" / "+access09::user.scope;}
 string time11(long long t){
     time_t stamp=t/1000;
@@ -135,7 +140,8 @@ vector<dash11::Summary> dash11::snapshot11(){
     for(auto& [id,d]:devices){
         if(!access09::user.allows('v',groups.count(id)?groups.at(id).group:""))continue;
         auto& stream=streams[id];
-        result.push_back(summarize(d.node,d.firmware,lastPower.count(id)?lastPower.at(id):"",
+        auto node=d.node;node.name=displayName(d);
+        result.push_back(summarize(node,d.firmware,lastPower.count(id)?lastPower.at(id):"",
             d.sample&&stream.error.empty(),stream.offline,d.health,stream.latest,stream.sampled));
         if(groups.count(id))result.back().group=groups.at(id).group;
     }
@@ -212,6 +218,7 @@ void ui(){dash11::create();}
 // 攔截視窗關閉，等待背景工作結束後才釋放資源。
 atomic_bool quitting{false},wantExit{false},minimized113{false},canExit113{false};
 atomic<Uint32> activity113{0};
+atomic<int> wheelTurns{0};
 // 過濾器可能在其他執行緒觸發，文字事件交給主迴圈處理。
 mutex keyMutex;
 vector<SDL_Event> keystrokes;
@@ -219,6 +226,7 @@ int SDLCALL onEvent(void*,SDL_Event* event){
     if(event->type==SDL_WINDOWEVENT&&event->window.event==SDL_WINDOWEVENT_MINIMIZED)minimized113=true;
     if(event->type==SDL_KEYDOWN||event->type==SDL_MOUSEMOTION||event->type==SDL_MOUSEBUTTONDOWN||event->type==SDL_MOUSEWHEEL)
         activity113=SDL_GetTicks();
+    if(event->type==SDL_MOUSEWHEEL){wheelTurns+=event->wheel.y;return 0;}
     if(event->type==SDL_TEXTINPUT || event->type==SDL_KEYDOWN){
         lock_guard<mutex> guard(keyMutex);
         if(keystrokes.size()<256) keystrokes.push_back(*event);
@@ -274,6 +282,8 @@ bool password09(const access09::Grant& g){
 #include "settings_runtime.inc"
 int runGui(bool smoke){
     SDL_SetMainReady();
+    // 組字由程式顯示，選字清單交給系統輸入法；未設定時 SDL 會隱藏清單。
+    SDL_SetHint(SDL_HINT_IME_SHOW_UI,"1");
     lv_init();
     auto disp=lv_sdl_window_create(smoke?1280:1440,smoke?800:900);
     if(!disp) return 3;
@@ -341,8 +351,14 @@ int runGui(bool smoke){
     int phase=0; Uint32 next=0;
     while(!quitting){
         vector<SDL_Event> current;
-        allowIme(!exitDialog::shade&&!trustDialog::shade&&!detail&&(powerPanel?editing==&eventTerm:
-            dash11::view==dash11::InventoryView&&dash11::typing112));
+        bool chinese=!exitDialog::shade&&!trustDialog::shade&&!about10&&!settings::overlay&&
+            (renameDialog::shade||(!detail&&(powerPanel?editing==&eventTerm:
+            dash11::view==dash11::InventoryView&&dash11::typing112)));
+        allowIme(chinese);
+        auto composing=chinese?imeComposition():"";
+        if(composing!=imeText){imeText=composing;if(powerPanel)powerDirty=true;}
+        imeView::update(!chinese?nullptr:renameDialog::shade?renameDialog::field:powerPanel?nullptr:dash11::search112,imeText);
+        if(chinese&&powerPanel&&!renameDialog::shade)imeView::place(60,104,40);
         SDL_PumpEvents();
         {
             lock_guard<mutex> guard(keyMutex);
@@ -353,15 +369,17 @@ int runGui(bool smoke){
             auto previous=detail;
             auto popup=monitor;
             auto review=credentialDialog;
+            auto naming=renameDialog::shade;
             auto panelBefore=powerPanel;
             lv_timer_handler();
-            if(previous!=detail||popup!=monitor||review!=credentialDialog||panelBefore!=powerPanel)current.clear();
+            if(previous!=detail||popup!=monitor||review!=credentialDialog||naming!=renameDialog::shade||panelBefore!=powerPanel)current.clear();
         }
         if(detail&&!SDL_IsTextInputActive()&&SDL_GetKeyboardFocus()==window)SDL_StartTextInput();
         for(auto& ev:current){
             if(exitDialog::shade){exitDialog::key(ev);continue;}
             if(wantExit||about10||settings::overlay)continue;
             if(trustDialog::shade){trustDialog::key(ev);continue;}
+            if(renameDialog::shade){renameDialog::key(ev);continue;}
             if(powerPanel){powerKey(ev);continue;}
             if(!detail){dash11::key112(ev);continue;}
             if(monitor || credentialDialog || pending.valid() || !access09::user.can('m')) continue;
@@ -400,7 +418,10 @@ int runGui(bool smoke){
             lv_obj_set_hidden(dash11::rail,detail||powerPanel);
             lv_obj_set_hidden(dash11::area,detail||powerPanel);
         }
-        pollTrust();pollLogin();pollStreams();tickFeeds();tickPower();
+        pollTrust();pollLogin();pollRename();
+        int turns=wheelTurns.exchange(0);
+        if(turns&&monitor&&rowBox&&!exitDialog::shade&&!listBar::held)listBar::move(listBar::top-turns*3);
+        pollStreams();tickFeeds();tickPower();
         if(dash11::view==dash11::Home&&nowMs()>=trendDeadline112)summaryDirty111=true;
         static long long bucket112=nowMs()/slot112;
         if(bucket112!=nowMs()/slot112){bucket112=nowMs()/slot112;summaryDirty111=true;}
@@ -477,6 +498,21 @@ int runGui(bool smoke){
                 if(!devices.count(selected.uuid) || devices.at(selected.uuid).model!="Lab Controller"){
                     cerr<<lv_label_get_text(note)<<endl;return 13;
                 }
+                // 第一次執行時改名，第二次確認重新登入後仍保留。
+                auto& named=devices.at(selected.uuid);
+                const string wanted=u8"機房 A";
+                if(named.alias.empty()){
+                    if(lv_obj_is_hidden(renameBtn))return 17;
+                    lv_obj_send_event(renameBtn,LV_EVENT_CLICKED,nullptr);
+                    if(!renameDialog::shade)return 17;
+                    SDL_Event event{};
+                    event.type=SDL_TEXTINPUT;SDL_strlcpy(event.text.text,(" "+wanted+" ").c_str(),sizeof event.text.text);
+                    renameDialog::key(event);
+                    event={};event.type=SDL_KEYDOWN;event.key.keysym.sym=SDLK_RETURN;
+                    renameDialog::key(event);pollRename();
+                }
+                if(renameDialog::shade||named.alias!=wanted||named.node.name==wanted||
+                   selected.name!=wanted||lv_label_get_text(nameLabel)!=wanted||dash11::snapshot11().front().node.name!=wanted)return 17;
                 openSensors();
                 cout<<"managed="<<devices.size()<<endl;
                 phase++;

@@ -45,6 +45,12 @@ inline string tail(string s,size_t n){
     while(i&&n--){--i;while(i&&((unsigned char)s[i]&192)==128)--i;}
     return i?"..."+s.substr(i):s;
 }
+// 依字元數截短，不切斷 UTF-8 字元。
+inline string clip(const string& s,size_t n){
+    size_t i=0;
+    while(i<s.size()&&n--){++i;while(i<s.size()&&((unsigned char)s[i]&192)==128)++i;}
+    return s.substr(0,i);
+}
 inline void eraseLast(string& s){
     if(s.empty())return;
     size_t i=s.size()-1;

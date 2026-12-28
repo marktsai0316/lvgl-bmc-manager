@@ -191,7 +191,7 @@ void render(){
         auto row=box(tableBox,0,i*41,1000,41,i%2?0x162a40:panel,0);
         auto data=reinterpret_cast<void*>(uintptr_t(index));
         if(view==Scan){
-            cell(row,28,300,n.name);cell(row,338,280,n.endpoint);
+            cell(row,28,300,name11(n));cell(row,338,280,n.endpoint);
             cell(row,628,198,n.announced?"SSDP + HTTPS":"HTTPS",teal);
             if(n.uuid.empty()){
                 bool changed=any_of(report.issues.begin(),report.issues.end(),[&](auto& c){return c.endpoint==n.endpoint&&!c.previous.empty();});

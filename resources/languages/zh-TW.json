@@ -261,5 +261,17 @@
   "Checking the confirmed certificate": "正在以確認的憑證連線",
   "No Redfish service with this certificate. Nothing was saved.": "無法以此憑證連上 Redfish 服務，未儲存。",
   "Duplicate device identity": "裝置識別碼重複",
-  "Wait for discovery to finish": "請等待探索完成"
+  "Wait for discovery to finish": "請等待探索完成",
+  "Manager type": "控制器類型",
+  "Manager name": "控制器名稱",
+  "Manager UUID": "控制器 UUID",
+  "Model": "型號",
+  "Managed   /   Last successful read": "已納管   /   上次成功讀取",
+  "Managed   /   Sign in again to read all fields": "已納管   /   重新登入以讀取所有欄位",
+  "Sign in to read the controller details.": "登入後才會讀取控制器資料。",
+  "Rename": "重新命名",
+  "Rename device": "重新命名裝置",
+  "Save": "儲存",
+  "Stored on this computer only. Leave blank to use the name reported by the BMC.": "只儲存在這台電腦。留白則使用 BMC 回報的名稱。",
+  "Device name saved.": "已儲存裝置名稱。"
 }

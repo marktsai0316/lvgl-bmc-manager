@@ -10,8 +10,15 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <psapi.h>
+extern "C" {
+struct sqlite3;
+int sqlite3_open(const char*,sqlite3**);
+int sqlite3_exec(sqlite3*,const char*,int(*)(void*,int,char**,char**),void*,char**);
+int sqlite3_close(sqlite3*);
+}
 #else
 #include <sys/resource.h>
+#include <sqlite3.h>
 #endif
 using namespace std;
 using Clock09=chrono::steady_clock;
@@ -121,7 +128,9 @@ int main(int argc,char** argv){
         vector<double> times;
         for(auto& n:r.nodes){
             auto t=Clock09::now();
-            storeDevice(Device{n,"Test09","operator","Lab","1","OK"});
+            Device d{n,"Test09","operator","Lab","1","OK"};
+            d.manager={"BMC","Manager","m-"+n.uuid};
+            storeDevice(d);
             times.push_back(ms09(t));
         }
         sort(times.begin(),times.end());
@@ -148,6 +157,7 @@ int main(int argc,char** argv){
         Schedule plan;
         plan.due=time(nullptr)+3600;plan.enabled=true;plan.id=1;plan.action="On";plan.targets={{first.uuid,first.endpoint,"operator"}};
         savePlan(plan);
+        renameDevice(first.uuid,u8"機房 A");renameDevice("missing","none");
         snapshot09("backup.sqlite");
         closeInventory();
         openInventory("restored.sqlite",true);
@@ -161,6 +171,24 @@ int main(int argc,char** argv){
             getGroups().at(first.uuid).group=="Lab/A/Child");
         try{restore09("backup.sqlite");return 5;}catch(const runtime_error&){}
         verify09(loadDevices().size()==count);
+        auto same=[&](const Device& d){return d.manager.type=="BMC"&&d.manager.name=="Manager"&&d.manager.uuid=="m-"+first.uuid;};
+        verify09(same(loaded.at(first.uuid))&&same(restored.at(first.uuid)));
+        verify09(displayName(loaded.at(first.uuid))==first.name&&displayName(restored.at(first.uuid))==u8"機房 A");
+        // 重新登入會覆寫裝置紀錄，自訂名稱不受影響。清空後恢復回報的名稱。
+        storeDevice(Device{first,"Test09","operator","Lab","2","OK"});
+        verify09(loadDevices().at(first.uuid).alias==u8"機房 A");
+        renameDevice(first.uuid,"");
+        verify09(displayName(loadDevices().at(first.uuid))==first.name);
+        closeInventory();
+        // 舊版備份沒有 managers 與 names 資料表，還原後欄位為空。
+        sqlite3* old=nullptr;
+        verify09(!sqlite3_open("backup.sqlite",&old)&&!sqlite3_exec(old,"DROP TABLE managers;DROP TABLE names",nullptr,nullptr,nullptr));
+        sqlite3_close(old);
+        openInventory("older.sqlite",true);
+        restore09("backup.sqlite");
+        auto older=loadDevices();
+        verify09(older.size()==count&&older.at(first.uuid).model=="Lab"&&older.at(first.uuid).manager.type.empty());
+        forgetDevice(first.uuid);verify09(loadDevices().size()==count-1);
         closeInventory();
     }catch(const exception& e){cerr<<e.what()<<endl;return 1;}
     endNetwork();

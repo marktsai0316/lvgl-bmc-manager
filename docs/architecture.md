@@ -223,7 +223,7 @@ erDiagram
 
 正常模式使用 `devices.sqlite`，展示模式使用 `lab.sqlite`。備份名稱以 `devices-` 或 `lab-` 區分來源。`snapshot09()` 與 `restore09()` 負責資料庫快照與還原，系統認證庫中的密碼不隨快照搬移。快照仍含設備位址、帳號、作業及設定紀錄，應按管理資料保護。
 
-啟動時指定 `--restore`，若目標資料庫已存在或備份名稱與模式不相符，程式會拒絕還原。還原先建立暫存資料庫，檢查來源結構與資料表，再將成功建立的資料庫複製到目標路徑。相容舊版備份時，允許缺少 `online_slots` 或 `rack_slots`。因此還原後清單存在但機櫃空白，可能只是來源備份沒有位置資料。
+啟動時指定 `--restore`，若目標資料庫已存在或備份名稱與模式不相符，程式會拒絕還原。還原先建立暫存資料庫，檢查來源結構與資料表，再將成功建立的資料庫複製到目標路徑。相容舊版備份時，允許缺少 `online_slots`、`rack_slots`、`managers` 或 `names`。因此還原後清單存在但機櫃空白，可能只是來源備份沒有位置資料。
 
 ## 10. 維護與驗證
 
@@ -249,6 +249,7 @@ erDiagram
 | `firmware`、`remote` | [test_firmware.py](../tests/test_firmware.py)、[test_remote.py](../tests/test_remote.py) | 模擬環境中的派送、失敗處理與遠端操作 |
 | `tls_name` | [tls_name.cpp](../tests/tls_name.cpp)、[test_tls_name.py](../tests/test_tls_name.py) | 憑證名稱與連線位址不同時的核對、錯誤名稱與格式不符 |
 | `trust` | [trust.cpp](../tests/trust.cpp)、[test_trust.py](../tests/test_trust.py) | 未確認時拒絕、確認後登入、紀錄損壞、憑證更換後在送出密碼前拒絕 |
+| `discovery` | [discovery.cpp](../tests/discovery.cpp)、[test_discovery.py](../tests/test_discovery.py) | 多個位址沒有回應時的耗時、結果順序、重複識別碼與取消 |
 | `sensors` | [sensors.cpp](../tests/sensors.cpp)、[test_sensors.py](../tests/test_sensors.py) | 感測器分頁、上下限、未安裝、狀態代碼與升級後的歷史 |
 | `ui_languages` | [ui_check.cpp](../tests/ui_check.cpp) | 多語介面與資源檢查 |
 

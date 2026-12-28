@@ -261,5 +261,17 @@
   "Checking the confirmed certificate": "Checking the confirmed certificate",
   "No Redfish service with this certificate. Nothing was saved.": "No Redfish service with this certificate. Nothing was saved.",
   "Duplicate device identity": "Duplicate device identity",
-  "Wait for discovery to finish": "Wait for discovery to finish"
+  "Wait for discovery to finish": "Wait for discovery to finish",
+  "Manager type": "Manager type",
+  "Manager name": "Manager name",
+  "Manager UUID": "Manager UUID",
+  "Model": "Model",
+  "Managed   /   Last successful read": "Managed   /   Last successful read",
+  "Managed   /   Sign in again to read all fields": "Managed   /   Sign in again to read all fields",
+  "Sign in to read the controller details.": "Sign in to read the controller details.",
+  "Rename": "Rename",
+  "Rename device": "Rename device",
+  "Save": "Save",
+  "Stored on this computer only. Leave blank to use the name reported by the BMC.": "Stored on this computer only. Leave blank to use the name reported by the BMC.",
+  "Device name saved.": "Device name saved."
 }

@@ -4,12 +4,14 @@ extern map<string,string> lastPower;
 vector<Node> rows;
 Node selected;
 bool managedOnly=false,confirmRemove=false;
-lv_obj_t *detail=nullptr,*profileInput,*userInput,*passwordInput,*note,*saveSwitch,*submitBtn,*summary,*listBtn;
+lv_obj_t *detail=nullptr,*profileInput,*userInput,*passwordInput,*note,*saveSwitch,*submitBtn,*summary,*listBtn,*nameLabel,*renameBtn;
 lv_group_t* inputs;
 future<Device> pending;
 void draw();
 void configure113();
 #include "monitor.inc"
+#include "controller_ui.inc"
+#include "rename_ui.inc"
 void closeDetail(){
     if(pending.valid()) return;
     lv_textarea_set_text(passwordInput,"");
@@ -33,13 +35,11 @@ lv_obj_t* input(int x,int y,const char* title,string value,bool hidden=false){
     return f;
 }
 void showSummary(){
-    string text="Unassigned\n\nSign in to read the controller details.";
-    if(devices.count(selected.uuid)){
-        auto& d=devices.at(selected.uuid);
-        text="Managed   /   Last successful read\n\nModel             "+d.model.substr(0,20)+
-             "\n\nFirmware       "+d.firmware.substr(0,20)+"\n\nHealth            "+d.health.substr(0,18);
-    }
-    lv_label_set_text(summary,text.c_str());
+    auto it=devices.find(selected.uuid);
+    controllerRows(summary,it==devices.end()?nullptr:&it->second);
+    if(it!=devices.end())selected.name=displayName(it->second);
+    lv_label_set_text(nameLabel,selected.name.c_str());
+    lv_obj_set_hidden(renameBtn,it==devices.end()||!permitted09('m',selected.uuid));
 }
 lv_obj_t *savedLabel,*credentialDialog=nullptr;
 string currentProfile(){return lv_textarea_get_text(profileInput);}
@@ -55,19 +55,21 @@ void resetSave(){
 }
 void submit(bool save=false){
     if(pending.valid()) return;
-    if(none_of(report.nodes.begin(),report.nodes.end(),[](const Node& n){
+    auto found=find_if(report.nodes.begin(),report.nodes.end(),[](const Node& n){
         return n.uuid==selected.uuid && n.endpoint==selected.endpoint;
-    })){
+    });
+    if(found==report.nodes.end()){
         lv_label_set_text(note,"This endpoint is outside the current discovery results. Rediscover before signing in.");
         return;
     }
+    auto node=selected;node.name=found->name; // 儲存目前回報的名稱，自訂名稱另外保存
     if(!permitted09('m',selected.uuid)||((save||!*lv_textarea_get_text(passwordInput))&&!permitted09('s',selected.uuid))){
         lv_label_set_text(note,"Access denied. Operators must enter a one-time password.");return;
     }
     string pass=lv_textarea_get_text(passwordInput);
     lv_textarea_set_text(passwordInput,"");
     lv_label_set_text(note,"Verifying identity and opening a Redfish session...");
-    pending=async(launch::async,authenticate,selected,scope.lab,string(lv_textarea_get_text(profileInput)),
+    pending=async(launch::async,authenticate,node,scope.lab,string(lv_textarea_get_text(profileInput)),
                   string(lv_textarea_get_text(userInput)),move(pass),save);
     resetSave();
 }
@@ -90,7 +92,7 @@ void reviewPassword(bool remove){
     string names;
     for(auto& item:devices){
         auto& d=item.second;
-        if(d.profile==p && d.user==u)names+=d.node.endpoint+"    "+d.node.name+"\n";
+        if(d.profile==p && d.user==u)names+=d.node.endpoint+"    "+displayName(d)+"\n";
     }
     if(!remove)names+="Sign in to: "+selected.endpoint;
     auto list=lv_obj_create(credentialDialog);
@@ -126,6 +128,7 @@ void pollLogin(){
         auto d=pending.get();
         if(!permitted09('m',d.node.uuid))throw runtime_error("Login access revoked");
         storeDevice(d);
+        if(devices.count(d.node.uuid))d.alias=devices.at(d.node.uuid).alias;
         streams.erase(d.node.uuid);
         lastPower[d.node.uuid]=d.hostPower;
         devices[d.node.uuid]=d;
@@ -135,6 +138,22 @@ void pollLogin(){
     }catch(const exception& e){lv_label_set_text(note,e.what());}
     refreshSaved();
 }
+// 自訂名稱寫入稽核紀錄，不會傳給裝置。
+void pollRename(){
+    if(renameDialog::poll()!=renameDialog::Save)return;
+    try{
+        if(!permitted09('m',selected.uuid)||!devices.count(selected.uuid))throw runtime_error("Access restricted");
+        auto& d=devices.at(selected.uuid);
+        auto name=renameDialog::text==d.node.name?"":renameDialog::text;
+        if(name==d.alias)return;
+        renameDevice(selected.uuid,name);
+        auto before=displayName(d);
+        d.alias=name;
+        logPower(0,{selected.uuid,selected.endpoint,d.user},"Rename device",before+" -> "+displayName(d));
+        showSummary();
+        lv_label_set_text(note,tr("Device name saved.").c_str());
+    }catch(const exception& e){lv_label_set_text(note,tr(e.what()).c_str());}
+}
 void openDetail(Node n){
     if(detail) return;
     selected=n;resumeSensors=false;saveSwitch=nullptr;confirmRemove=false;
@@ -143,7 +162,14 @@ void openDetail(Node n){
     button(detail,1010,40,210,"Sensors & history",[](lv_event_t*){openSensors();},true);
     if(devices.count(n.uuid)&&access09::user.can('c'))
         button(detail,736,40,250,"Configuration",[](lv_event_t*){configure113();});
-    label(detail,60,120,n.name.substr(0,32),ink,28);
+    nameLabel=label(detail,60,120,n.name,ink,28);
+    lv_label_set_long_mode(nameLabel,LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_size(nameLabel,920,lv_font_get_line_height(lang10::font(28)));
+    renameBtn=lv_obj_get_parent(button(detail,1010,112,210,LV_SYMBOL_EDIT "   "+tr("Rename"),[](lv_event_t*){
+        if(pending.valid()||!devices.count(selected.uuid))return;
+        auto& d=devices.at(selected.uuid);
+        renameDialog::open(d.node.name,d.alias);
+    },false,false));
     string source=n.announced?"SSDP + HTTPS":tr("Unknown");
     for(auto& entry:report.nodes)if(entry.uuid==n.uuid&&entry.endpoint==n.endpoint)
         source=entry.announced?"SSDP + HTTPS":"HTTPS";
@@ -151,8 +177,7 @@ void openDetail(Node n){
     box(detail,60,230,540,460,panel);
     box(detail,625,230,595,460,panel);
     label(detail,96,264,"Controller overview",teal,20);
-    summary=label(detail,96,325,"",ink,20);
-    lv_obj_set_width(summary,468);
+    summary=box(detail,96,310,492,276,panel,0);
     showSummary();
     if(devices.count(n.uuid)) button(detail,96,595,215,"Remove from list",[](lv_event_t*){
         if(pending.valid()) return;

@@ -8,6 +8,8 @@ host = '127.0.0.1'
 st = 'urn:dmtf-org:service:redfish-rest:1'
 if not 1 <= cfg['count'] <= 1000:
     raise ValueError('count')
+def manager_id(i):
+    return str(uuid.uuid5(uuid.NAMESPACE_DNS,f'manager-{i}.example.invalid'))
 def ident(i):
     if i == cfg.get('duplicate'): i=1
     return str(uuid.uuid5(uuid.NAMESPACE_DNS, f'bmc-{i}.example.invalid'))
@@ -402,7 +404,7 @@ class Service(http.server.BaseHTTPRequestHandler):
             if self.path=='/redfish/v1/Managers':
                 data={'Members':[{'@odata.id':url}]}
             elif self.path==url:
-                data={'LastResetTime' :self.server.bmc_reset,'Actions':{'#Manager.Reset':{'target':bmc_uri,'ResetType@Redfish.AllowableValues':['GracefulRestart']}},'Model':'Lab Controller','FirmwareVersion':self.server.config['BMC'],'Status':{'Health':'OK'}}
+                data={'LastResetTime' :self.server.bmc_reset,'Actions':{'#Manager.Reset':{'target':bmc_uri,'ResetType@Redfish.AllowableValues':['GracefulRestart']}},'Model':'Lab Controller','ManagerType':'BMC','Name':'Lab Manager','UUID':manager_id(self.server.server_port-cfg['base']),'FirmwareVersion':self.server.config['BMC'],'Status':{'Health':'OK'}}
                 if self.remote08():
                     data['Oem']={'Lab':{'ConsolePort':console08.server_port,'Media':media_uri}}
             else:

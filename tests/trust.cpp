@@ -21,6 +21,7 @@ int main(int argc,char** argv){
             try{
                 auto d=authenticate(n,true,"Trust","operator",getenv("BMC_LAB_ONETIME"),false);
                 signedIn=!d.sample().empty();
+                if(d.manager.type!="BMC"||d.manager.name!="Lab Manager"||d.manager.uuid.size()!=36)throw runtime_error("Manager fields missing");
             }catch(const exception&){if(expected)throw;}
             if(signedIn!=expected)throw runtime_error("Unexpected sign-in result");
         }else{

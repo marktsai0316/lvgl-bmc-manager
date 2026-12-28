@@ -14,6 +14,10 @@ struct Remote08 {
     std::string console,image,boot,revision;
 };
 using RemoteCall=std::function<Remote08(std::string,std::string)>;
+// Manager 資源回報的識別資料，UUID 可能與服務根的不同。
+struct ManagerInfo {
+    std::string type,name,uuid;
+};
 struct Device {
     Node node;
     std::string profile,user,model,firmware,health;
@@ -24,11 +28,17 @@ struct Device {
     fw::Call firmwareCall;
     RemoteCall remote;
     std::string hostPower;
+    ManagerInfo manager;
+    std::string alias;
 };
+// 有自訂名稱時優先顯示，node.name 保留裝置回報的名稱。
+inline const std::string& displayName(const Device& d){return d.alias.empty()?d.node.name:d.alias;}
 using Inventory=std::map<std::string,Device>;
 void openInventory(const std::string& path,bool lab);
 Inventory loadDevices();
 void forgetDevice(const std::string& uuid);
+// 空白名稱會恢復為裝置回報的名稱。
+void renameDevice(const std::string& uuid,const std::string& name);
 void closeInventory();
 void snapshot09(const std::string& path);
 void restore09(const std::string& path);

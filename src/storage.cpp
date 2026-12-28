@@ -60,6 +60,9 @@ void openInventory(const string& path,bool lab){
     if(sqlite3_open(path.c_str(),&db)) throw runtime_error("Cannot open local database");
     sqlite3_busy_timeout(db,1500);
     query("CREATE TABLE IF NOT EXISTS devices(uuid TEXT PRIMARY KEY,name TEXT,endpoint TEXT,profile TEXT,user TEXT,model TEXT,firmware TEXT,health TEXT)");
+    // 另立資料表，保持 devices 結構不變，舊備份才能還原。
+    query("CREATE TABLE IF NOT EXISTS managers(uuid TEXT PRIMARY KEY,type TEXT,name TEXT,manager_uuid TEXT)");
+    query("CREATE TABLE IF NOT EXISTS names(uuid TEXT PRIMARY KEY,name TEXT)");
     query("CREATE TABLE IF NOT EXISTS rack_slots(uuid TEXT PRIMARY KEY NOT NULL,rack INTEGER NOT NULL CHECK(rack BETWEEN 1 AND 99),"
           "base INTEGER NOT NULL CHECK(base BETWEEN 1 AND 42),height INTEGER NOT NULL CHECK(height BETWEEN 1 AND 43-base))");
     sensorTables();powerTables();eventTables();
@@ -90,20 +93,36 @@ void unplaceRack(const string& id){
 }
 Inventory loadDevices(){
     Inventory result;
-    for(auto& r:query("SELECT uuid,name,endpoint,profile,user,model,firmware,health FROM devices",{},8))
-        result[r[0]]={{r[0],r[1],r[2],false},r[3],r[4],r[5],r[6],r[7]};
+    for(auto& r:query("SELECT d.uuid,d.name,d.endpoint,d.profile,d.user,d.model,d.firmware,d.health,m.type,m.name,m.manager_uuid,n.name "
+                      "FROM devices d LEFT JOIN managers m ON m.uuid=d.uuid LEFT JOIN names n ON n.uuid=d.uuid",{},12)){
+        Device d{{r[0],r[1],r[2],false},r[3],r[4],r[5],r[6],r[7]};
+        d.manager={r[8],r[9],r[10]};d.alias=r[11];
+        result[r[0]]=move(d);
+    }
     return result;
 }
 void closeInventory(){sqlite3_close(db);db=nullptr;}
 void forgetDevice(const string& uuid){
     query("DELETE FROM rack_slots WHERE uuid=?",{uuid});
+    query("DELETE FROM managers WHERE uuid=?",{uuid});
+    query("DELETE FROM names WHERE uuid=?",{uuid});
     query("DELETE FROM online_slots WHERE uuid=?",{uuid});
     query("DELETE FROM membership WHERE uuid=?",{uuid});
     query("DELETE FROM devices WHERE uuid=?",{uuid});
 }
+void renameDevice(const string& uuid,const string& name){
+    access09::require('m');
+    if(name.empty())query("DELETE FROM names WHERE uuid=?",{uuid});
+    else query("INSERT OR REPLACE INTO names SELECT uuid,? FROM devices WHERE uuid=?",{name,uuid});
+}
 void storeDevice(const Device& d){
-    query("INSERT OR REPLACE INTO devices VALUES(?,?,?,?,?,?,?,?)",
-        {d.node.uuid,d.node.name,d.node.endpoint,d.profile,d.user,d.model,d.firmware,d.health});
+    query("BEGIN IMMEDIATE");
+    try{
+        query("INSERT OR REPLACE INTO devices VALUES(?,?,?,?,?,?,?,?)",
+            {d.node.uuid,d.node.name,d.node.endpoint,d.profile,d.user,d.model,d.firmware,d.health});
+        query("INSERT OR REPLACE INTO managers VALUES(?,?,?,?)",{d.node.uuid,d.manager.type,d.manager.name,d.manager.uuid});
+        query("COMMIT");
+    }catch(...){query("ROLLBACK");throw;}
 }
 // SQLite 只保留設定檔名稱與帳號，密碼僅交給作業系統。
 SavedState savedState(const string& profile,const string& user){
@@ -256,12 +275,14 @@ void backup06(const Target& t,int area,const Config06& snapshot,long long job){
 // \u53ea\u63a5\u53d7\u76ee\u524d\u7ba1\u7406\u7a0b\u5f0f\u7684\u8cc7\u6599\u8868\uff0c\u4e0d\u57f7\u884c\u5099\u4efd\u4e2d\u7684 SQL\u3002
 namespace {
 const vector<string> tables09={"devices","membership","samples","limits","alerts","events",
-    "jobs","targets","power_log","config_backup","online_slots","rack_slots"};
+    "jobs","targets","power_log","config_backup","online_slots","rack_slots","managers","names"};
+// 較早版本的備份可能沒有這些資料表。
+bool added09(const string& table){return table=="online_slots"||table=="rack_slots"||table=="managers"||table=="names";}
 void inspect09(const string& schema){
     auto result=query(("PRAGMA "+schema+".integrity_check").c_str(),{},1);
     if(result.size()!=1||result[0][0]!="ok")throw runtime_error("Database integrity check failed");
     auto rows=query(("SELECT name FROM "+schema+".sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").c_str(),{},1);
-    if(rows.size()!=tables09.size()&&!(schema=="saved"&&rows.size()+2>=tables09.size()))throw runtime_error("Unexpected inventory schema");
+    if(rows.size()!=tables09.size()&&!(schema=="saved"&&rows.size()+4>=tables09.size()))throw runtime_error("Unexpected inventory schema");
     for(auto& row:rows)if(find(tables09.begin(),tables09.end(),row[0])==tables09.end())throw runtime_error("Unknown table");
     if(!query(("SELECT name FROM "+schema+".sqlite_master WHERE type IN ('trigger','view')").c_str(),{},1).empty())
         throw runtime_error("Unexpected database objects");
@@ -287,7 +308,7 @@ void restore09(const string& path){
         for(auto& table:tables09){
             if(!query(("SELECT 1 FROM main."+table+" LIMIT 1").c_str(),{},1).empty())
                 throw runtime_error("Restore requires an empty inventory");
-            if((table=="online_slots"||table=="rack_slots")&&
+            if(added09(table)&&
                query("SELECT name FROM saved.sqlite_master WHERE type='table' AND name=?",{table},1).empty())continue;
             auto expected=query("SELECT sql FROM main.sqlite_master WHERE type='table' AND name=?",{table},1);
             if(expected.empty()||query("SELECT sql FROM saved.sqlite_master WHERE type='table' AND name=?",{table},1)!=expected)

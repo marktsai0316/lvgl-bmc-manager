@@ -20,5 +20,6 @@ void closeNotifications();
 bool startup113(bool,bool);
 void minimize113();
 void allowIme(bool);
+std::string imeComposition();
 bool externalEnabled();
 bool deliverNotice(std::string,bool);

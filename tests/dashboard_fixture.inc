@@ -14,6 +14,7 @@ int hue(string s){return s=="OK"?teal:s=="Warning"?0xffc467:s=="Critical"?0xff81
 bool canScan11(){return true;}
 bool lab11(){return true;}
 bool canBatch11(){return true;}
+string name11(const Node& n){return n.name;}
 bool saved11(string){return false;}
 string scopeName11(){return "Administrator / *";}
 string time11(long long t){return t==3?"2026-12-19 10:00:00":t==2?"2026-12-19 09:58:12":"2026-12-19 09:56:41";}

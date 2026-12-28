@@ -18,6 +18,7 @@ long long frozenEnd=0;
 const int minutes[]={5,60,1440};
 string feedback;
 bool testing=false;
+#include "scroll_ui.inc"
 long long nowMs(){
     return chrono::duration_cast<chrono::milliseconds>(chrono::system_clock::now().time_since_epoch()).count();
 }
@@ -94,23 +95,41 @@ void adjust(int action){
     }catch(const exception& e){feedback=e.what();}
     dirty=true;
 }
-void moveFocus(int step){
-    auto list=listedSensors(streams[selected.uuid].latest,showInactive);
-    if(list.empty())return;
-    long at=lower_bound(list.begin(),list.end(),focusIndex)-list.begin();
-    focusIndex=list[clamp(at+step,0L,long(list.size())-1)];
-    dirty=true;
+// 只建立看得到的列，捲動時單獨重畫清單。
+const int sensorRows=8;
+lv_obj_t *rowBox=nullptr,*rangeLabel;
+bool showFocus=false;
+void drawRows(){
+    auto& values=streams[selected.uuid].latest;
+    auto list=listedSensors(values,showInactive);
+    int first=listBar::top,end=min(first+sensorRows,int(list.size()));
+    lv_obj_clean(rowBox);
+    for(int at=first;at<end;at++){
+        size_t i=list[at];
+        auto& v=values[i];
+        auto row=box(rowBox,0,(at-first)*65,440,58,i==focusIndex?0x204659:panel);
+        if(i==focusIndex)box(row,0,8,4,42,teal);
+        label(row,16,19,v.name.substr(0,19));
+        label(row,219,19,readingText(v));
+        label(row,340,19,v.measured()?v.state():tr(v.state()),hue(v.state()));
+        lv_obj_set_clickable(row,true);
+        lv_obj_add_event_cb(row,[](lv_event_t* e){
+            focusIndex=reinterpret_cast<uintptr_t>(lv_event_get_user_data(e));dirty=true;feedback.clear();
+        },LV_EVENT_CLICKED,reinterpret_cast<void*>(i));
+    }
+    lv_label_set_text(rangeLabel,(to_string(first+1)+" - "+to_string(end)+"   /   "+to_string(list.size())).c_str());
 }
 void renderSensors(){
     dirty=false;
     auto& stream=streams[selected.uuid];
     auto& values=stream.latest;
+    rowBox=nullptr;
     lv_obj_clean(monitor);
     button(monitor,32,26,142,LV_SYMBOL_LEFT "   Overview",[](lv_event_t*){
         lv_obj_delete_async(monitor);monitor=nullptr;
     });
     label(monitor,202,30,"Sensors",ink,28);
-    label(monitor,350,39,selected.name.substr(0,18),muted);
+    label(monitor,350,39,lang10::clip(selected.name,18),muted);
     bool live=devices.count(selected.uuid)&&devices.at(selected.uuid).sample && stream.error.empty();
     button(monitor,830,26,110,to_string(period)+" s poll",[](lv_event_t*){
         period=period==5?10:period==10?30:period==30?1:5;
@@ -156,28 +175,15 @@ void renderSensors(){
     auto found=lower_bound(list.begin(),list.end(),focusIndex);
     if(found==list.end())--found;
     focusIndex=*found;
-    size_t start=size_t(found-list.begin())/8*8;
     label(monitor,36,132,"SENSOR",muted);label(monitor,257,132,"READING",muted);label(monitor,372,132,"STATUS",muted);
-    for(size_t at=start;at<min(start+8,list.size());at++){
-        size_t i=list[at];
-        auto& v=values[i];
-        auto row=box(monitor,32,164+int(at-start)*65,440,58,i==focusIndex?0x204659:panel);
-        if(i==focusIndex)box(row,0,8,4,42,teal);
-        label(row,16,19,v.name.substr(0,19));
-        label(row,219,19,readingText(v));
-        label(row,340,19,v.measured()?v.state():tr(v.state()),hue(v.state()));
-        lv_obj_set_clickable(row,true);
-        lv_obj_add_event_cb(row,[](lv_event_t* e){
-            focusIndex=reinterpret_cast<uintptr_t>(lv_event_get_user_data(e));dirty=true;feedback.clear();
-        },LV_EVENT_CLICKED,reinterpret_cast<void*>(i));
-    }
-    if(list.size()>8){
-        button(monitor,34,690,100,"Previous",[](lv_event_t*){moveFocus(-8);});
-        button(monitor,150,690,96,"Next",[](lv_event_t*){moveFocus(8);});
-    }
+    rowBox=box(monitor,32,164,440,sensorRows*65,0x0a1525,0);
+    rangeLabel=label(monitor,34,701,"",muted);
+    listBar::create(monitor,477,164,sensorRows*65-7,int(list.size()),sensorRows,drawRows);
+    if(showFocus){listBar::reveal(int(found-list.begin()));listBar::place();showFocus=false;}
+    drawRows();
     auto inactive=count_if(values.begin(),values.end(),[](auto& v){return v.inactive();});
     if(inactive)button(monitor,262,690,210,tr(showInactive?"Hide inactive":"Show inactive")+"  ("+to_string(inactive)+")",[](lv_event_t*){
-        showInactive=!showInactive;dirty=true;
+        showInactive=!showInactive;showFocus=dirty=true;
     },false,false);
     auto& s=values[focusIndex];
     auto show=[&](double v){return fmt(s.unit=="C"?prefs::temperature(v):v);};
@@ -267,6 +273,7 @@ void openSensors(){
     auto& st=streams[selected.uuid];
     try{if(st.latest.empty())st.latest=lastSamples(selected.uuid);}
     catch(const exception& e){st.error=e.what();}
+    rowBox=nullptr;listBar::top=0;listBar::held=false;
     focusIndex=0;frozenEnd=0;feedback.clear();comparing=false;
     monitor=box(lv_screen_active(),0,0,lv_pct(100),lv_pct(100),0x0a1525,0);
     dirty=true;
@@ -303,7 +310,8 @@ void pollStreams(){
         }
     }
     if(refresh && !detail)draw();
-    if(monitor&&dirty){
+    // 拖曳捲軸時先不重建畫面，放開後再更新。
+    if(monitor&&dirty&&!listBar::held){
         try{renderSensors();}
         catch(const exception& e){label(monitor,36,752,e.what(),0xff747b);}
     }

@@ -16,10 +16,12 @@ using SOCKET=int;
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
+#include <future>
 #include <memory>
 #include <regex>
 #include <set>
 #include <stdexcept>
+#include <system_error>
 using namespace std;
 
 bool startNetwork(){
@@ -95,6 +97,26 @@ static bool readRoot(const string& endpoint,bool lab,Node& node,bool* badCert=nu
     return node.uuid!="00000000-0000-0000-0000-000000000000";
 }
 
+// 同時檢查的位址數。沒有回應的位址要等到逾時，逐一檢查 /24 需數分鐘。
+const unsigned checkers=32;
+struct Checked {
+    bool done=false,ok=false;
+    Node node;
+    CertInfo cert; // 憑證未通過時取得，否則 pin 為空
+};
+static Checked check(const string& ep,bool lab,bool announced){
+    Checked out;
+    out.node={"","",ep,announced};
+    bool badCert=false;
+    out.ok=readRoot(ep,lab,out.node,&badCert);
+    if(!out.ok&&lab){
+        out.node.endpoint="127.0.0.2"+ep.substr(ep.find(':'));
+        out.node.announced=false;
+        out.ok=readRoot(out.node.endpoint,true,out.node);
+    }else if(!out.ok&&badCert)out.cert=trust::inspect(ep);
+    out.done=true;
+    return out;
+}
 Report discover(Scope scope,atomic_bool& cancel){
     Report out;
     vector<string> targets;
@@ -132,26 +154,30 @@ Report discover(Scope scope,atomic_bool& cancel){
     }
     if(s!=INVALID_SOCKET) closesocket(s);
     stable_partition(targets.begin(),targets.end(),[&](auto& x){return announced.count(x);});
+    // 每個位址只寫入自己的欄位，全部完成後依原順序彙整，結果不受完成先後影響。
+    vector<Checked> results(targets.size());
+    atomic<size_t> next{0};
+    auto work=[&]{
+        for(size_t i;!cancel&&(i=next++)<targets.size();)
+            results[i]=check(targets[i],scope.lab,announced.count(targets[i])>0);
+    };
+    {
+        vector<future<void>> helpers;
+        try{
+            while(helpers.size()+1<min<size_t>(checkers,targets.size()))helpers.push_back(async(launch::async,work));
+        }catch(const system_error&){} // 無法再建立執行緒時，以現有數量繼續
+        work();
+        for(auto& h:helpers)h.get();
+    }
     set<string> seen;
-    for(auto& ep:targets){
-        if(cancel) break;
-        Node node{"","",ep,announced.count(ep)>0};
-        bool badCert=false;
-        if(!readRoot(ep,scope.lab,node,&badCert)){
-            if(!scope.lab){
-                out.failed++;
-                if(badCert){
-                    auto cert=trust::inspect(ep);
-                    if(!cert.pin.empty())out.issues.push_back({ep,cert,trust::find(ep).fingerprint});
-                }
-                continue;
-            }
-            node.endpoint="127.0.0.2"+ep.substr(ep.find(':'));
-            if(!readRoot(node.endpoint,true,node)){out.failed++;continue;}
-            node.announced=false;
-        }
-        if(!seen.insert(node.uuid).second){out.conflicts++;continue;}
-        out.nodes.push_back(node);
+    for(size_t i=0;i<targets.size();i++){
+        auto& r=results[i];
+        if(!r.done)continue;
+        if(!r.ok){
+            out.failed++;
+            if(!r.cert.pin.empty())out.issues.push_back({targets[i],r.cert,trust::find(targets[i]).fingerprint});
+        }else if(!seen.insert(r.node.uuid).second)out.conflicts++;
+        else out.nodes.push_back(r.node);
     }
     sort(out.nodes.begin(),out.nodes.end(),[](auto& a,auto& b){return a.endpoint<b.endpoint;});
     return out;

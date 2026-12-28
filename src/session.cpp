@@ -147,6 +147,7 @@ static Device verifyLogin(Node node,bool lab,string profile,string user,const st
     auto m=c.get(link);
     Device d{node,profile,user,field(m.get(),"Model"),field(m.get(),"FirmwareVersion"),
              field(cJSON_GetObjectItem(m.get(),"Status"),"Health")};
+    d.manager={field(m.get(),"ManagerType"),field(m.get(),"Name"),field(m.get(),"UUID")};
     auto chassis=field(cJSON_GetObjectItem(root.get(),"Chassis"),"@odata.id");
     auto gate=make_shared<mutex>();
     if(lab&&regex_match(node.endpoint,regex(R"(127\.0\.0\.[12]:184(4[1-9]|50))"))&&user=="operator"){

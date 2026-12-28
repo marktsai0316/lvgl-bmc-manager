@@ -123,7 +123,7 @@ void renderConfig(){
         return;
     }
     auto it=devices.find(target06.uuid);
-    line04(52,112,661,(it==devices.end()?target06.uuid:it->second.node.name.substr(0,24))+" / "+target06.endpoint+" / "+target06.account,teal);
+    line04(52,112,661,(it==devices.end()?target06.uuid:lang10::clip(displayName(it->second),24))+" / "+target06.endpoint+" / "+target06.account,teal);
     if(reviewMode06){
         line04(716,112,480,target06.uuid,muted);
         auto& r=snapshot06.rows.at(index06);

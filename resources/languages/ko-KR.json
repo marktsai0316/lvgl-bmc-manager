@@ -261,5 +261,17 @@
   "Checking the confirmed certificate": "확인한 인증서로 연결 중",
   "No Redfish service with this certificate. Nothing was saved.": "이 인증서로 Redfish에 연결할 수 없습니다. 저장하지 않았습니다.",
   "Duplicate device identity": "장치 ID가 중복됨",
-  "Wait for discovery to finish": "검색이 끝날 때까지 기다리세요"
+  "Wait for discovery to finish": "검색이 끝날 때까지 기다리세요",
+  "Manager type": "관리자 유형",
+  "Manager name": "관리자 이름",
+  "Manager UUID": "관리자 UUID",
+  "Model": "모델",
+  "Managed   /   Last successful read": "관리 중   /   마지막으로 읽은 값",
+  "Managed   /   Sign in again to read all fields": "관리 중   /   다시 로그인하면 모든 항목 표시",
+  "Sign in to read the controller details.": "로그인하면 컨트롤러 정보를 읽습니다.",
+  "Rename": "이름 변경",
+  "Rename device": "장치 이름 변경",
+  "Save": "저장",
+  "Stored on this computer only. Leave blank to use the name reported by the BMC.": "이 컴퓨터에만 저장됩니다. 비워 두면 BMC가 보고한 이름을 사용합니다.",
+  "Device name saved.": "장치 이름을 저장했습니다."
 }
