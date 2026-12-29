@@ -22,7 +22,7 @@ inline constexpr Field fields[]={
     {5,"Idle exit (min)",4},{7,"Daily backup",1,'a'},{8,"Debug log",1,'a'}
 };
 static_assert(sizeof(fields)/sizeof(Field)==Count);
-inline constexpr Values defaults={0,0,0,0,0,1,1,1,1,0,0,1,0,1,0,1,0,1,1,0,1,0};
+inline constexpr Values defaults={0,0,0,0,0,0,1,1,1,0,0,1,0,1,0,1,0,1,1,0,1,0};
 inline Values saved=defaults,changes=defaults;
 inline constexpr int widths[]={1280,1440,1600},heights[]={800,900,1000};
 inline constexpr int periods[]={1,5,10,30},days[]={30,60,90},minutes[]={0,5,15,30,60},timeouts[]={2500,5000,10000};
