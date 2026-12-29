@@ -18,6 +18,8 @@ struct Scope {
     unsigned first=0, count=10;
 };
 Scope parseScope(std::string cidr);
+// 解析畫面輸入的範圍，並寫回標準 CIDR：單一位址補上 /32，主機位元歸零。
+Scope typedScope(std::string& text);
 Report discover(Scope scope, std::atomic_bool& cancel);
 // 以待確認的憑證試連，確認對方是 Redfish 服務。不儲存任何資料。
 bool probeCertificate(const CertIssue& issue,Node& node);

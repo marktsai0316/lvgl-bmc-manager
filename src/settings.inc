@@ -3,7 +3,7 @@ namespace settings {
 using namespace prefs;
 const char* names[]={"General","Display","Discovery","Monitoring","Notifications","Security","User management","Database","Advanced"};
 const char* icons[]={LV_SYMBOL_SETTINGS,LV_SYMBOL_IMAGE,LV_SYMBOL_REFRESH,LV_SYMBOL_CHARGE,LV_SYMBOL_BELL,LV_SYMBOL_KEYBOARD,LV_SYMBOL_LIST,LV_SYMBOL_SAVE,LV_SYMBOL_EDIT};
-lv_obj_t *overlay=nullptr,*page,*nav[9],*apply,*ok,*cancel,*resetButton,*message,*controls[Count],*interval;
+lv_obj_t *overlay=nullptr,*page,*nav[9],*apply,*ok,*cancel,*resetButton,*message,*controls[Count],*interval,*rangeField=nullptr;
 int tab=0;
 bool dirty=false;
 enum Request {None,Apply,Accept,BackupNow,Diagnostic,ToDevices,ToSensors};
@@ -16,9 +16,9 @@ string lang(int id){return id?lang10::codes.at(id-1):"auto";}
 void feedback(string text){lv_label_set_text(message,tr(text).c_str());}
 void buttons(){
     auto b=lv_obj_get_parent(apply);
-    lv_obj_set_clickable(b,changes!=saved);
-    lv_obj_set_style_bg_color(b,lv_color_hex(color(changes==saved?0x203851:teal)),0);
-    lv_obj_set_style_text_color(apply,lv_color_hex(color(changes==saved?muted:0x071922)),0);
+    lv_obj_set_clickable(b,edited());
+    lv_obj_set_style_bg_color(b,lv_color_hex(color(edited()?teal:0x203851)),0);
+    lv_obj_set_style_text_color(apply,lv_color_hex(color(edited()?0x071922:muted)),0);
 }
 void choose(int k,int value){
     if(!allowed(k)||value<0||value>fields[k].max)return;
@@ -76,8 +76,35 @@ void setting(int k,int y){
         if(key==Poll)lv_label_set_text(interval,(to_string(periods[changes[key]])+" s").c_str());
     },LV_EVENT_VALUE_CHANGED,reinterpret_cast<void*>(uintptr_t(k)));
 }
+void rangeSetting(int y){
+    label(page,12,y+10,"Default scan range",rangeAllowed?ink:muted);
+    rangeField=rangeText(page,380,y,262);
+    lv_obj_set_style_text_font(rangeField,lang10::font(14),0);
+    lv_obj_set_style_bg_color(rangeField,lv_color_hex(color(0x203851)),0);
+    lv_obj_set_style_text_color(rangeField,lv_color_hex(color(ink)),0);
+    lv_obj_set_style_border_color(rangeField,lv_color_hex(0x456581),0);
+    lv_obj_set_style_border_color(rangeField,lv_color_hex(color(teal)),LV_STATE_FOCUSED);
+    lv_obj_set_style_border_width(rangeField,1,0);
+    lv_textarea_set_placeholder_text(rangeField,builtinRange.c_str());
+    lv_textarea_set_text(rangeField,rangeDraft.c_str());
+    if(!rangeAllowed)lv_obj_add_state(rangeField,LV_STATE_DISABLED);
+}
+// 點選欄位後才接收文字。Esc 還原為已儲存的範圍，按「套用」或「確定」才會存檔。
+void key(const SDL_Event& e){
+    if(!rangeField||!rangeAllowed||request!=None||!lv_obj_has_state(rangeField,LV_STATE_FOCUSED))return;
+    editKey(rangeField,e);
+    if(e.type==SDL_KEYDOWN){
+        auto k=e.key.keysym.sym;
+        if(k==SDLK_a&&(e.key.keysym.mod&KMOD_CTRL))lv_textarea_set_text(rangeField,"");
+        if(k==SDLK_ESCAPE)lv_textarea_set_text(rangeField,savedRange.c_str());
+        if((k==SDLK_RETURN||k==SDLK_KP_ENTER)&&!e.key.repeat&&edited()){request=Apply;return;}
+    }
+    if(rangeDraft==lv_textarea_get_text(rangeField))return;
+    rangeDraft=lv_textarea_get_text(rangeField);
+    buttons();feedback("");
+}
 void render(){
-    dirty=false;lv_obj_clean(page);fill(begin(controls),end(controls),nullptr);
+    dirty=false;rangeField=nullptr;lv_obj_clean(page);fill(begin(controls),end(controls),nullptr);
     for(int i=0;i<9;i++){
         lv_obj_set_style_bg_color(nav[i],lv_color_hex(color(i==tab?0x193d49:0x101f32)),0);
         lv_obj_set_style_text_color(lv_obj_get_child(nav[i],0),lv_color_hex(color(i==tab?teal:muted)),0);
@@ -88,7 +115,11 @@ void render(){
     auto note=[&](string s){
         auto t=label(page,12,y+6,tr(s),muted);lv_obj_set_width(t,633);y+=56;
     };
-    if(tab==2){note(tr("Scope")+"   /   "+tr(range));note("Scope is fixed at launch");}
+    if(tab==2){
+        rangeSetting(y);y+=56;
+        note(tr("Current scan range")+"   /   "+tr(range));
+        note("The default applies now and at startup. A --scope argument takes priority.");
+    }
     if(tab==3){
         note("Monitoring > Sensors & history");
         button(page,12,y,250,"Monitoring",[](lv_event_t*){request=ToSensors;});
@@ -117,18 +148,18 @@ void render(){
         }else note("Access denied for this role or group.");
     }
     if(tab==8){
-        note(tr("Simulator")+"   /   "+tr(simulation?"On":"Off"));note("Scope is fixed at launch");
+        note(tr("Simulator")+"   /   "+tr(simulation?"On":"Off"));note("Simulator mode is fixed at launch.");
         button(page,12,y,268,"Export diagnostics",[](lv_event_t*){request=Diagnostic;});
     }
     buttons();
 }
 void close(){
     if(!overlay)return;
-    lv_obj_delete(overlay);overlay=nullptr;changes=saved;request=None;dirty=false;
+    lv_obj_delete(overlay);overlay=rangeField=nullptr;revert();request=None;dirty=false;
 }
 void open(int index=0){
     if(overlay)return;
-    changes=saved;tab=index;request=None;userPage=0;
+    revert();tab=index;request=None;userPage=0;
     overlay=box(lv_screen_active(),0,0,lv_pct(100),lv_pct(100),0x040b15,0);
     lv_obj_set_style_bg_opa(overlay,LV_OPA_80,0);lv_obj_set_clickable(overlay,true);
     auto panelRoot=box(overlay,0,0,1000,700,panel,16);lv_obj_center(panelRoot);
@@ -145,8 +176,8 @@ void open(int index=0){
     page=box(panelRoot,282,24,690,566,panel,0);
     message=label(panelRoot,295,591,"",teal);lv_obj_set_width(message,666);
     resetButton=button(panelRoot,295,633,201,"Restore defaults",[](lv_event_t*){reset();dirty=true;feedback("");});
-    cancel=button(panelRoot,537,633,130,"Cancel",[](lv_event_t*){request=None;dirty=false;lv_obj_delete_async(overlay);overlay=nullptr;changes=saved;});
-    apply=button(panelRoot,681,633,132,"Apply",[](lv_event_t*){if(changes!=saved)request=Apply;});
+    cancel=button(panelRoot,537,633,130,"Cancel",[](lv_event_t*){request=None;dirty=false;lv_obj_delete_async(overlay);overlay=rangeField=nullptr;revert();});
+    apply=button(panelRoot,681,633,132,"Apply",[](lv_event_t*){if(edited())request=Apply;});
     ok=button(panelRoot,827,633,137,"OK",[](lv_event_t*){request=Accept;},true);
     render();
 }

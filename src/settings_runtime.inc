@@ -26,6 +26,12 @@ void sync113(SDL_Window* window,bool initial,bool resize){
         SDL_SetWindowSize(window,w,h);
     }
 }
+// 檔案遺失或內容無效時使用內建範圍。
+void loadRange(){
+    string text;
+    prefs::savedRange=ifstream(prefs::rangeFile())>>text&&rangeOK(text)?text:prefs::builtinRange;
+    prefs::rangeDraft=prefs::savedRange;
+}
 void initSettings113(SDL_Window* window){
     using namespace prefs;
     if(testing)return;
@@ -43,6 +49,9 @@ void initSettings113(SDL_Window* window){
     if(!windows)saved[Tray]=0;
     if(!admin){saved[Mail]=0;saved[Hook]=0;saved[Backup]=0;}
     if(!prefs::discover)saved[AutoScan]=0;
+    rangeAllowed=u.global()&&prefs::discover&&!scope.lab;
+    loadRange();
+    if(rangeAllowed&&!rangeFixed)useRange(savedRange);
     sync113(window,true,false);debug113("Startup");
 }
 void openSettings113(){
@@ -68,7 +77,20 @@ void commit113(SDL_Window* window,bool done){
     access09::require('v');
     if(!permitted(changes))throw runtime_error("Invalid settings");
     for(int i=0;i<Count;i++)if(fields[i].right&&changes[i]!=saved[i])access09::require(fields[i].right);
-    if(changes==saved){if(done)settings::close();return;}
+    auto range=rangeDraft;
+    if(range!=savedRange){
+        access09::require('d');
+        if(!rangeAllowed||!rangeOK(range))throw runtime_error("Enter one IPv4 address or a range from /24 to /32");
+        rangeDraft=range;
+    }
+    if(!edited()){if(done)settings::close();else settings::dirty=true;return;}
+    if(range!=savedRange){
+        if(!saveRange(range))throw runtime_error("Cannot save preference");
+        savedRange=range;
+        // 啟動參數優先，否則後續探索立即改用新的預設範圍。
+        if(!rangeFixed)useRange(range);
+        settings::range=rangeName;
+    }
     auto before=saved;
     auto next=changes;
     auto oldChoice=lang10::choice;
@@ -117,7 +139,7 @@ void tickSettings113(SDL_Window* window){
             out<<info10()<<"\nLanguage "<<lang10::code<<"\n";out.close();
             settings::feedback(out?"diagnostics.txt":"Cannot save preference");
         }else if(op==ToDevices||op==ToSensors){
-            if(changes!=saved){settings::feedback("Apply changes first");return;}
+            if(edited()){settings::feedback("Apply changes first");return;}
             settings::close();
             dash11::go(op==ToDevices?dash11::InventoryView:dash11::Monitoring,0);
         }else if(op==BackupNow){

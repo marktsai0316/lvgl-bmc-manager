@@ -324,7 +324,27 @@ int main(int argc,char** argv){
                 }
                 lv_obj_delete(page);
             }
-            testDashboard11();
+            canRange=false;scans=0;lv_obj_delete(dash11::rail);lv_obj_delete(dash11::area);dash11::create();testRange();
+            canRange=true;labFixture=false;rangeName="192.0.2.0/24";
+            lv_obj_delete(dash11::rail);lv_obj_delete(dash11::area);dash11::create();testRange();
+            lv_refr_now(display);bounds(bounds,dash11::area);
+            if(argc==2&&string(argv[1])=="--preview"&&width==1440){
+                auto image=SDL_CreateRGBSurfaceWithFormatFrom(screen,width,height,32,1440*4,SDL_PIXELFORMAT_RGB888);
+                check(image&&SDL_SaveBMP(image,("scan-"+id+".bmp").c_str())==0);
+                SDL_FreeSurface(image);
+            }
+            canRange=false;labFixture=true;rangeName="Local demo";scans=0;status="Ready";
+            lv_obj_delete(dash11::rail);lv_obj_delete(dash11::area);dash11::create();dash11::go(dash11::Home);
+            if(argc==2&&string(argv[1])=="--preview"&&width==1440)linkedPreview=[&]{
+                for(int theme:{1,0}){
+                    prefs::saved[prefs::Theme]=theme;
+                    lv_obj_delete(dash11::rail);lv_obj_delete(dash11::area);dash11::create();lv_refr_now(display);
+                    auto image=SDL_CreateRGBSurfaceWithFormatFrom(screen,width,height,32,1440*4,SDL_PIXELFORMAT_RGB888);
+                    check(image&&SDL_SaveBMP(image,((theme?"linked-light-":"linked-")+id+".bmp").c_str())==0);
+                    SDL_FreeSurface(image);
+                }
+            };
+            testDashboard11();linkedPreview={};
             lv_refr_now(display);bounds(bounds,dash11::area);
             if(argc==2&&string(argv[1])=="--preview"&&id=="zh-TW"&&width==1440){
                 auto image=SDL_CreateRGBSurfaceWithFormatFrom(screen,width,height,32,1440*4,SDL_PIXELFORMAT_RGB888);
@@ -345,12 +365,13 @@ int main(int argc,char** argv){
             auto clickSetting=[](lv_obj_t* o){lv_obj_send_event(o,LV_EVENT_CLICKED,nullptr);};
             check(!lv_obj_is_clickable(lv_obj_get_parent(settings::apply)));
             for(int n=0;n<9;n++){
+                prefs::rangeAllowed=width==1440;
                 clickSetting(settings::nav[n]);settings::render();lv_refr_now(display);
                 check(settings::tab==n);
                 bounds(bounds,settings::overlay);
-                if(n==0&&argc==2&&string(argv[1])=="--preview"&&id=="zh-TW"&&width==1440){
+                if((n==0||n==2)&&argc==2&&string(argv[1])=="--preview"&&id=="zh-TW"){
                     auto image=SDL_CreateRGBSurfaceWithFormatFrom(screen,width,height,32,1440*4,SDL_PIXELFORMAT_RGB888);
-                    check(image&&SDL_SaveBMP(image,"settings-zh-TW.bmp")==0);
+                    check(image&&SDL_SaveBMP(image,n?width==1440?"settings-range-zh-TW.bmp":"settings-locked-zh-TW.bmp":"settings-zh-TW.bmp")==0);
                     SDL_FreeSurface(image);
                 }
                 if(n==0){
@@ -363,7 +384,7 @@ int main(int argc,char** argv){
             clickSetting(lv_obj_get_parent(settings::cancel));lv_timer_handler();
             check(!settings::overlay&&prefs::saved==prefs::changes&&prefs::saved[prefs::Temp]==0);
             prefs::saved[prefs::Theme]=1;
-            settings::open(3);lv_refr_now(display);bounds(bounds,settings::overlay);settings::close();
+            prefs::rangeAllowed=false;settings::open(3);lv_refr_now(display);bounds(bounds,settings::overlay);settings::close();
             prefs::saved=prefs::defaults;
             lv_obj_clean(lv_screen_active());
         }

@@ -51,9 +51,10 @@ lv_obj_t *area,*rail,*nav[12],*navLabel[12],*stats[6],*numbers[6],*heading,*capt
 void render();
 void cell(lv_obj_t*,int,int,const string&,int);
 #include "query112.inc"
+#include "scan_range.inc"
 void go(View v,int which=-1){
     pages[view]=page;
-    typing112=false;
+    typing112=false;resetRange();
     if(which==0||(which>0&&view!=InventoryView))resetQuery112();
     if(which>=3)query112.health.clear();
     view=v;
@@ -94,6 +95,9 @@ void render(){
     update112=false;
     managedOnly=view!=Scan;
     lv_obj_set_hidden(tools112,view!=InventoryView);
+    lv_obj_set_hidden(rangeTools,view!=Scan);
+    lv_obj_set_width(caption,view==Scan?540:590);
+    paintRange();
     int current=view==Rack?11:view==Monitoring?4:int(view);
     for(int i=0;i<12;i++){
         lv_obj_set_style_bg_color(nav[i],lv_color_hex(prefs::color(i==current?0x193d49:0x101f32)),0);
@@ -111,7 +115,9 @@ void render(){
     rows.clear();visible.clear();
     int values[6]={};
     long long last=0;
+    vector<string> linked; // 已納管且目前讀得到健康狀態
     if(view==Scan){
+        for(auto& r:snapshot11())if(r.health!="Unknown")linked.push_back(r.node.uuid);
         for(auto& n:report.nodes){
             values[0]++;values[n.announced?1:2]++;
             if(!filterMode||(filterMode==1)==n.announced)rows.push_back(n);
@@ -159,7 +165,7 @@ void render(){
         lv_obj_set_style_text_color(numbers[i],lv_color_hex(prefs::color(scan?ink:colors[i])),0);
         lv_obj_set_style_bg_color(stats[i],lv_color_hex(prefs::color(view==InventoryView&&filter==i?0x214453:panel)),0);
     }
-    string line=view==Scan?tr(status):tr("Last sample")+"   /   "+(last?time11(last):tr("Not sampled"));
+    string line=view==Scan?tr(rangeBad?rangeError:status):tr("Last sample")+"   /   "+(last?time11(last):tr("Not sampled"));
     if(view!=Scan)line+="     /     "+tr("Connection")+" "+tr("Unknown")+"   "+to_string(values[0]-values[1]-values[2]);
     lv_label_set_text(statusLabel,line.c_str());
     string title=tr(view==Scan?"Device nodes":view==Monitoring?"Select a device for sensor history":
@@ -196,7 +202,14 @@ void render(){
             if(n.uuid.empty()){
                 bool changed=any_of(report.issues.begin(),report.issues.end(),[&](auto& c){return c.endpoint==n.endpoint&&!c.previous.empty();});
                 cell(row,833,156,tr(changed?"Certificate changed":"Confirm certificate"),changed?0xff818a:0xffc467);
-            }else cell(row,833,156,tr(saved11(n.uuid)?"Managed":"Discovered"));
+            }else{
+                bool managed=saved11(n.uuid),live=managed&&find(linked.begin(),linked.end(),n.uuid)!=linked.end();
+                auto state=tr(live?"Linked":managed?"Managed":"Discovered");
+                int shade=live?0x00d15a:managed?0x5aa9ff:0xb7c5dc;
+                cell(row,833,156,state,shade);
+                // 字型沒有粗體，已納管的裝置錯開 1 像素再畫一次讓筆畫加粗。
+                if(managed)cell(row,834,155,state,shade);
+            }
         }else{
             auto& r=visible[index];
             if(view==InventoryView&&canBatch11()){
@@ -240,7 +253,7 @@ void create(){
     brand=label(rail,80,32,"BMC",ink,20);
     foldBtn=button(rail,162,26,40,LV_SYMBOL_LEFT,[](lv_event_t*){folded=!folded;sidebar();});
     for(int i=0;i<12;i++){
-        navLabel[i]=button(rail,12,98+(i==11?3:i>=3?i+1:i)*46,196,navText[i],[](lv_event_t* e){
+        navLabel[i]=button(rail,12,98+(i==11?9:i>=9?i+1:i)*46,196,navText[i],[](lv_event_t* e){
             for(int j=0;j<12;j++)if(lv_event_get_current_target(e)==nav[j]){
                 if(j<3)go(View(j));
                 else if(j==4)go(Monitoring);
@@ -261,7 +274,9 @@ void create(){
     heading=label(area,0,28,"Dashboard",ink,28);
     caption=label(area,0,72,"",muted);
     lv_obj_set_width(caption,590);lv_obj_set_height(caption,24);
-    actionLabel=button(area,814,35,186,"Discover",[](lv_event_t*){discovery11();},true);
+    actionLabel=button(area,814,35,186,"Discover",[](lv_event_t*){
+        if(active)discovery11();else applyRange();
+    },true);
     for(int i=0;i<6;i++){
         auto b=stats[i]=box(area,i*169,110,155,99,panel);
         label(b,14,15,titles[i],muted);
@@ -273,7 +288,7 @@ void create(){
     }
     environment=box(area,814,40,186,32,0x193d49,16);
     lv_obj_center(label(environment,0,0,lab11()?"Simulator":"Management",teal));
-    toolsCreate112();
+    toolsCreate112();rangeCreate();
     overview=box(area,0,225,1000,344,0x0a1525,0);
     mode=label(area,0,241,"",ink,20);
     clearBtn=button(area,604,27,106,"Clear",[](lv_event_t*){picked.clear();render();});

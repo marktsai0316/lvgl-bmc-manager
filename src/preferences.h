@@ -29,6 +29,13 @@ inline constexpr int periods[]={1,5,10,30},days[]={30,60,90},minutes[]={0,5,15,3
 inline atomic<int> timeoutMs{2500};
 inline atomic<bool> mail{true},hook{true};
 inline filesystem::path file;
+// 預設掃描範圍與其他偏好分開存放，舊版偏好檔仍可讀取。
+inline const string builtinRange="10.1.9.0/24";
+inline string savedRange=builtinRange,rangeDraft=builtinRange;
+inline bool rangeAllowed=false;
+inline bool edited(){return changes!=saved||rangeDraft!=savedRange;}
+inline void revert(){changes=saved;rangeDraft=savedRange;}
+inline filesystem::path rangeFile(){auto path=file;path+=".range";return path;}
 inline bool admin=false,discover=false,windows=false,startAllowed=false;
 inline bool allowed(int i){
     if(i==Start&&!startAllowed)return false;
@@ -46,6 +53,7 @@ inline bool permitted(const Values& v){
 }
 inline void reset(){
     for(int i=0;i<Count;i++)if(allowed(i))changes[i]=defaults[i];
+    if(rangeAllowed)rangeDraft=builtinRange;
 }
 inline filesystem::path location(const string& dir,const string& principal){
     string key="prefs-";
@@ -72,6 +80,15 @@ inline bool save(const Values& v){
     if(out){filesystem::rename(tmp,file,ec);if(!ec)return true;}
     filesystem::remove(tmp,ec);return false;
 }
+inline bool saveRange(const string& text){
+    if(!rangeAllowed||file.empty())return false;
+    auto tmp=rangeFile();tmp+=".tmp";
+    ofstream out(tmp,ios::trunc);
+    out<<text<<'\n';out.close();
+    error_code ec;
+    if(out){filesystem::rename(tmp,rangeFile(),ec);if(!ec)return true;}
+    filesystem::remove(tmp,ec);return false;
+}
 inline double temperature(double c){return saved[Temp]?c*1.8+32:c;}
 inline string unit(){return saved[Temp]?"F":"C";}
 inline int color(int c){
@@ -84,6 +101,8 @@ inline int color(int c){
     case 0xe8f1fb:return 0x11283d;
     case 0x99adc5:case 0xb7c5dc:return 0x425970;
     case 0x46e0bf:case 0x65e3ac:return 0x00685b;
+    case 0x00d15a:return 0x006b2e;
+    case 0x5aa9ff:return 0x1455b5;
     case 0xff747b:case 0xff818a:return 0xb02a35;
     case 0xffc467:case 0xf7bf65:case 0xffbb76:return 0x915000;
     case 0x071922:return 0xffffff;

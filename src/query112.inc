@@ -8,6 +8,7 @@ lv_obj_t *tools112,*search112,*group112,*health112,*reset112;
 vector<string> folders;
 const char* states112[]={"Normal","Warning","Critical","Unknown"};
 bool typing112=false,update112=false;
+void rangeKey(const SDL_Event& e);
 string fold112(string s){
     for(char& c:s)if(c>='A'&&c<='Z')c+='a'-'A';
     return s;
@@ -84,21 +85,14 @@ void clearSearch112(){
     query112.term.clear();change112();
 }
 void key112(const SDL_Event& e){
+    if(view==Scan){rangeKey(e);return;}
     if(view!=InventoryView||!typing112)return;
-    if(e.type==SDL_TEXTINPUT)lv_textarea_add_text(search112,e.text.text);
+    editKey(search112,e);
     if(e.type!=SDL_KEYDOWN)return;
     switch(e.key.keysym.sym){
-        case SDLK_BACKSPACE:lv_textarea_delete_char(search112);break;
-        case SDLK_DELETE:lv_textarea_delete_char_forward(search112);break;
-        case SDLK_LEFT:lv_textarea_cursor_left(search112);break;
-        case SDLK_RIGHT:lv_textarea_cursor_right(search112);break;
         case SDLK_RETURN:typing112=false;break;
         case SDLK_ESCAPE:clearSearch112();typing112=false;break;
         case SDLK_a:if(e.key.keysym.mod&KMOD_CTRL)clearSearch112();break;
-        case SDLK_v:if(e.key.keysym.mod&KMOD_CTRL){
-            auto p=SDL_GetClipboardText();
-            if(p){string v=p;SDL_free(p);v=v.substr(0,v.find_first_of("\r\n"));lv_textarea_add_text(search112,v.c_str());}
-        }break;
     }
 }
 void style112(lv_obj_t* o){

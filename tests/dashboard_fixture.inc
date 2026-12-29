@@ -12,10 +12,11 @@ lv_obj_t *tableBox,*statusLabel,*actionLabel,*pager,*filterLabel,*listBtn,*event
 string fmt(double v){return to_string(int(v));}
 int hue(string s){return s=="OK"?teal:s=="Warning"?0xffc467:s=="Critical"?0xff818a:muted;}
 bool canScan11(){return true;}
-bool lab11(){return true;}
+bool labFixture=true;
+bool lab11(){return labFixture;}
 bool canBatch11(){return true;}
 string name11(const Node& n){return n.name;}
-bool saved11(string){return false;}
+bool saved11(string id){return !id.empty()&&isdigit((unsigned char)id[0]);} // A、B 等英文代號為未納管
 string scopeName11(){return "Administrator / *";}
 string time11(long long t){return t==3?"2026-12-19 10:00:00":t==2?"2026-12-19 09:58:12":"2026-12-19 09:56:41";}
 int inspected=0,staged=0;
@@ -24,7 +25,21 @@ void detail11(Node n,bool){inspected++;inspectedId=n.uuid;}
 string certificateId;
 void certificate11(const string& endpoint){certificateId=endpoint;}
 void navigate11(int){}
-void discovery11(){}
+int stopped=0,scans=0;
+bool canRange=true;
+void discovery11(){stopped++;}
+bool canRange11(){return canRange;}
+// 格式解析由 discovery 測試涵蓋，這裡只需分辨有效與無效。
+bool rangeOK(string& text){
+    if(text.find('/')==string::npos)text+="/32";
+    return regex_match(text,regex("[0-9.]+/(2[4-9]|3[0-2])"));
+}
+bool rangeFixed=false;
+void useRange(string text){rangeName=text;}
+string scan11(string text){
+    if(!rangeOK(text))return "Enter one IPv4 address or a range from /24 to /32";
+    rangeName=text;scans++;return "";
+}
 void batch11(const vector<string>& ids){staged=int(ids.size());}
 namespace dash11 {struct Summary;vector<Summary> snapshot11();}
 bool recovered111=false,empty111=false;
@@ -62,9 +77,52 @@ vector<dash11::Summary> dash11::snapshot11(){
     }
     return out;
 }
+// 掃描範圍：只有 Enter 或「探索」會套用，無效內容不可開始掃描。
+void testRange(){
+    using namespace dash11;
+    auto expect=[](bool v,int line=__builtin_LINE()){if(!v)throw runtime_error("Range check failed "+to_string(line));};
+    auto type=[](const char* s){SDL_Event e{};e.type=SDL_TEXTINPUT;SDL_strlcpy(e.text.text,s,sizeof e.text.text);key112(e);};
+    auto press=[](SDL_Keycode k,int mod=0){SDL_Event e{};e.type=SDL_KEYDOWN;e.key.keysym.sym=k;e.key.keysym.mod=Uint16(mod);key112(e);};
+    auto text=[]{return string(lv_textarea_get_text(rangeInput));};
+    auto go11=[]{lv_obj_send_event(lv_obj_get_parent(actionLabel),LV_EVENT_CLICKED,nullptr);};
+    expect(lv_obj_has_state(rangeInput,LV_STATE_DISABLED)==!canRange);
+    expect(lv_obj_is_hidden(rangeTools));
+    go(Scan);
+    expect(!lv_obj_is_hidden(rangeTools)&&lv_obj_is_hidden(tools112));
+    if(!canRange){
+        expect(text().empty()&&tr("Loopback lab")==lv_textarea_get_placeholder_text(rangeInput));
+        lv_obj_send_event(rangeInput,LV_EVENT_CLICKED,nullptr);type("1");expect(text().empty());
+        int before=stopped;go11();expect(stopped==before+1&&!scans);
+        go(Home);return;
+    }
+    expect(text()=="192.0.2.0/24");
+    type("9");expect(text()=="192.0.2.0/24"); // 尚未點選欄位
+    lv_obj_send_event(rangeInput,LV_EVENT_CLICKED,nullptr);
+    press(SDLK_a,KMOD_CTRL);expect(text().empty());
+    type("198.51.100.7x");expect(text()=="198.51.100.7"&&rangeName=="192.0.2.0/24"&&!scans);
+    press(SDLK_RETURN);expect(scans==1&&rangeName=="198.51.100.7/32"&&text()==rangeName&&!typingRange);
+    lv_obj_send_event(rangeInput,LV_EVENT_CLICKED,nullptr);
+    press(SDLK_BACKSPACE);press(SDLK_BACKSPACE);type("16");go11();
+    expect(scans==1&&rangeBad&&text()=="198.51.100.7/16"&&rangeName=="198.51.100.7/32"&&tr(rangeError)==lv_label_get_text(statusLabel));
+    lv_obj_update_layout(statusLabel);
+    lv_point_t size;lv_text_get_size(&size,tr(rangeError).c_str(),lang10::font(14),0,0,LV_COORD_MAX,LV_TEXT_FLAG_NONE);
+    expect(size.x<=710);
+    press(SDLK_BACKSPACE);expect(!rangeBad&&update112);render();expect(tr(status)==lv_label_get_text(statusLabel));
+    press(SDLK_ESCAPE);expect(text()==rangeName&&!typingRange);
+    lv_obj_send_event(rangeInput,LV_EVENT_CLICKED,nullptr);type("1");go(Home);go(Scan);expect(text()==rangeName&&!typingRange);
+    // 掃描中按鈕維持取消，Enter 則改用新範圍。
+    active=true;int before=stopped;go11();expect(stopped==before+1&&scans==1);
+    lv_obj_send_event(rangeInput,LV_EVENT_CLICKED,nullptr);press(SDLK_RETURN);expect(scans==2);
+    active=false;
+}
+function<void()> linkedPreview;
 void testDashboard11(){
     using namespace dash11;
     auto expect=[](bool v,int line=__builtin_LINE()){if(!v)throw runtime_error("Dashboard check failed "+to_string(line));};
+    // 側欄由上到下的順序：機櫃檢視在事件與設定之間，間距一致。
+    const int order[]={0,1,2,3,4,5,6,7,8,11,9,10};
+    lv_obj_update_layout(rail);
+    for(int k=1;k<12;k++)expect(lv_obj_get_y(nav[order[k]])-lv_obj_get_y(nav[order[k-1]])==46);
     auto click=[](lv_obj_t* o){lv_obj_send_event(o,LV_EVENT_CLICKED,nullptr);};
     auto unknown=summarize({"X","Test","",false},"","",false,false,"OK",{},0);
     expect(unknown.link=="Unknown"&&unknown.health=="Unknown"&&unknown.cpu=="-"&&unknown.power=="-");
@@ -112,6 +170,24 @@ void testDashboard11(){
     picked.resize(2);selection();
     report.nodes={{"A","Lab A","192.0.2.30",true},{"B","Lab B","192.0.2.31",false}};
     click(nav[1]);expect(rows.size()==2);
+    {
+        // 已納管且健康狀態已知（正常、警告、嚴重）才顯示 Linked，離線或沒有讀值維持 Managed。
+        auto before=report.nodes;
+        report.nodes={{"5","S5","192.0.2.5",true},{"2","S2","192.0.2.2",true},{"1","S1","192.0.2.1",true},
+            {"3","S3","192.0.2.3",true},{"4","S4","192.0.2.4",true},{"A","Lab A","192.0.2.30",true}};
+        render();
+        const char* states[]={"Linked","Linked","Linked","Managed","Managed","Discovered"};
+        for(int i=0;i<6;i++)expect(tr(states[i])==lv_label_get_text(lv_obj_get_child(lv_obj_get_child(tableBox,i),3)));
+        // 三種狀態的顏色在兩種主題下都要不同。
+        for(int theme:{1,0}){
+            prefs::saved[prefs::Theme]=theme;render();
+            auto shade=[](int i){return lv_color_to_u32(lv_obj_get_style_text_color(lv_obj_get_child(lv_obj_get_child(tableBox,i),3),LV_PART_MAIN));};
+            expect(shade(0)==shade(2)&&shade(3)==shade(4)&&shade(0)!=shade(3)&&shade(3)!=shade(5)&&shade(0)!=shade(5));
+        }
+        lv_refr_now(nullptr);
+        if(linkedPreview)linkedPreview();
+        report.nodes=before;render();
+    }
     CertInfo cert{string(95,'A'),"pin","CN=bmc","CN=ca","from","until"};
     report.issues={{"192.0.2.32",cert,""},{"192.0.2.33",cert,string(95,'B')}};render();
     auto state=[](int i){return string(lv_label_get_text(lv_obj_get_child(lv_obj_get_child(tableBox,i),3)));};

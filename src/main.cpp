@@ -23,14 +23,22 @@ using namespace std;
 
 namespace {
 Scope scope;
+// 啟動時核准的範圍。畫面上改掃描範圍時不放寬改寫 BMC 位址的限制。
+Scope launchScope;
 string labCode(){
     auto value=SDL_getenv("BMC_LAB_ONETIME");
     return scope.lab && value ? value : "";
 }
 // 未指定範圍時探索的管理網段。模擬器需以 --lab 指定。
-string rangeName="10.1.9.0/24";
+string rangeName=prefs::builtinRange;
+bool rangeFixed=false; // 啟動參數指定了範圍，本次執行不改用設定頁的預設值
+bool rangeOK(string& text){
+    try{typedScope(text);return true;}catch(const invalid_argument&){return false;}
+}
+void useRange(string text){scope=typedScope(text);rangeName=text;}
 atomic_bool cancelFlag{false};
 future<Report> job;
+bool rescan=false; // 取消目前的掃描後，以新範圍重新開始
 Report report;
 bool active=false, finished=false;
 int page=0, filterMode=0;
@@ -78,6 +86,8 @@ void openAbout10(bool language=false);
 #include "config_entry.inc"
 void openSettings113();
 void discovery11();
+bool canRange11();
+string scan11(string text);
 bool lab11(){return scope.lab;}
 bool canBatch11(){return access09::user.can('p');}
 void batch11(const vector<string>& ids){
@@ -211,8 +221,24 @@ void pollTrust(){
 }
 void discovery11(){
     if(trustWork.valid())return;
+    rescan=false;
     if(!active)begin();
     else{cancelFlag=true;status="Cancelling...";draw();}
+}
+void restart(){
+    if(!active){begin();return;}
+    rescan=cancelFlag=true;status="Cancelling...";draw();
+}
+// 群組受限的帳號只能確認已納管裝置，沿用啟動時的範圍。
+bool canRange11(){return !scope.lab&&access09::user.global()&&access09::user.can('d');}
+// 回傳錯誤訊息，空白表示已開始掃描。只影響本次執行。
+string scan11(string text){
+    if(!canRange11())return "Discovery restricted   /   Saved devices only";
+    if(trustWork.valid())return "Checking the confirmed certificate";
+    if(!rangeOK(text))return "Enter one IPv4 address or a range from /24 to /32";
+    useRange(text);
+    restart();
+    return "";
 }
 void ui(){dash11::create();}
 // 攔截視窗關閉，等待背景工作結束後才釋放資源。
@@ -314,6 +340,7 @@ int runGui(bool smoke){
     testing=smoke;exportDir=dir;
     trust::open(dir);
     initSettings113(window);
+    launchScope=scope;
     string dbPath=dir+(powerTestMode?"power.sqlite":scope.lab?"lab.sqlite":"devices.sqlite");
     bool existing=filesystem::exists(filesystem::u8path(dbPath));
     try{
@@ -377,7 +404,8 @@ int runGui(bool smoke){
         if(detail&&!SDL_IsTextInputActive()&&SDL_GetKeyboardFocus()==window)SDL_StartTextInput();
         for(auto& ev:current){
             if(exitDialog::shade){exitDialog::key(ev);continue;}
-            if(wantExit||about10||settings::overlay)continue;
+            if(wantExit||about10)continue;
+            if(settings::overlay){settings::key(ev);continue;}
             if(trustDialog::shade){trustDialog::key(ev);continue;}
             if(renameDialog::shade){renameDialog::key(ev);continue;}
             if(powerPanel){powerKey(ev);continue;}
@@ -444,7 +472,8 @@ int runGui(bool smoke){
                 status="Complete  /  "+to_string(report.failed)+" unverified  /  "+
                     to_string(report.conflicts)+" conflicts  "+report.error;
             }else status="Cancelled  /  Previous results retained";
-            draw();finished=true;next=SDL_GetTicks()+300000;
+            if(rescan){rescan=false;begin();}
+            else{draw();finished=true;next=SDL_GetTicks()+300000;}
         }
         if(smoke && finished){
             if(powerTestMode){
@@ -466,11 +495,14 @@ int runGui(bool smoke){
             if(phase==1){
                 if(report.nodes.size()!=10 || !cancelFlag) return 6;
                 click(actionLabel);
+                restart(); // 掃描中改範圍：取消後要自動重掃
+                if(!rescan||!cancelFlag)return 6;
                 phase++;
                 finished=false;
                 continue;
             }
             if(scope.lab && phase==2){
+                if(cancelFlag||rescan||report.nodes.size()!=10)return 6;
                 lv_obj_send_event(lv_obj_get_child(tableBox,0),LV_EVENT_CLICKED,nullptr);
                 if(!detail) return 11;
                 lv_textarea_set_text(passwordInput,"invalid");
@@ -603,10 +635,11 @@ int main(int argc,char** argv){
             else if(arg=="--power-test"){powerTestMode=true;smoke=true;}
             else if(arg=="--smoke") smoke=true;
             else if(arg=="--cancel-test") stop=cli=true;
-            else if(arg=="--scope" && i+1<argc) scope=parseScope(rangeName=argv[++i]);
+            else if(arg=="--scope" && i+1<argc) {scope=parseScope(rangeName=argv[++i]);rangeFixed=true;}
             else if(arg=="--lab"){scope=Scope{};rangeName="Loopback lab";}
             else throw invalid_argument("Usage: manager [--lab | --scope IPv4/prefix] [--scan]");
         }
+        launchScope=scope;
         if(smoke && (!scope.lab || labCode().size()!=12 || !SDL_getenv("BMC_SIM_AUDIT"))) return 2;
         int rc=0;
         if(cli){
@@ -615,6 +648,10 @@ int main(int argc,char** argv){
             access09::user=access09::lookup(access09::policy,access09::osIdentity());
             access09::require('d');
             if(!access09::user.global())return 2;
+            if(!scope.lab&&!rangeFixed){
+                prefs::file=prefs::location(data09(false),access09::user.principal);
+                loadRange();useRange(prefs::savedRange);
+            }
             trust::open(data09(false));
             auto f=async(launch::async,discover,scope,ref(cancelFlag));
             if(stop){SDL_Delay(70);cancelFlag=true;}

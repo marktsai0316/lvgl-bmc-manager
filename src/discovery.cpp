@@ -55,6 +55,14 @@ static string addr(unsigned n){
     char buf[32];
     return inet_ntop(AF_INET,&ip,buf,sizeof buf);
 }
+Scope typedScope(string& text){
+    auto first=text.find_first_not_of(" \t");
+    auto value=first==string::npos?"":text.substr(first,text.find_last_not_of(" \t")-first+1);
+    if(value.find('/')==string::npos)value+="/32";
+    auto result=parseScope(value);
+    text=addr(result.first-(result.count>2))+value.substr(value.find('/'));
+    return result;
+}
 static size_t receive(char* data,size_t size,size_t n,void* user){
     auto& s=*static_cast<string*>(user);
     if(size*n>262144-s.size()) return 0;

@@ -15,6 +15,17 @@ string save09(bool){throw runtime_error("Unexpected backup");}
 void sensitive09(char,function<void()>){throw runtime_error("Unexpected request");}
 #include "settings_runtime.inc"
 }
+// 以滑鼠事件點選元件中央，確認焦點由實際點擊取得。
+void pressAt(lv_obj_t* o){
+    static lv_point_t at;static bool down;
+    lv_area_t a;lv_obj_update_layout(o);lv_obj_get_coords(o,&a);
+    at={(a.x1+a.x2)/2,(a.y1+a.y2)/2};
+    auto mouse=lv_indev_create();
+    lv_indev_set_type(mouse,LV_INDEV_TYPE_POINTER);
+    lv_indev_set_read_cb(mouse,[](lv_indev_t*,lv_indev_data_t* d){d->point=at;d->state=down?LV_INDEV_STATE_PRESSED:LV_INDEV_STATE_RELEASED;});
+    down=true;lv_indev_read(mouse);down=false;lv_indev_read(mouse);
+    lv_indev_delete(mouse);
+}
 void testSettingsRuntime(const filesystem::path& tmp){
     using namespace fixture113;
     auto check=[](bool ok){if(!ok)throw runtime_error("Settings runtime check failed");};
@@ -62,8 +73,41 @@ void testSettingsRuntime(const filesystem::path& tmp){
     check(text.find(APP_VERSION)!=string::npos&&text.find("os:offline")==string::npos);
     in.close();settings::close();lv_obj_clean(lv_screen_active());
 
+    check(!prefs::rangeAllowed&&!filesystem::exists(prefs::rangeFile()));
+    // 預設掃描範圍：儲存、重新載入、拒絕無效內容，啟動參數優先。
+    auto before=rangeName;
+    ofstream(access09::policy)<<"os:offline Administrator * -\n";
+    access09::user=access09::lookup(access09::policy,"os:offline");
+    scope.lab=false;initSettings113(w);
+    check(prefs::rangeAllowed&&rangeName==prefs::builtinRange);
+    ui();dash11::go(dash11::Scan);pressAt(dash11::rangeInput);check(dash11::typingRange==canRange11());
+    openSettings113();settings::tab=2;settings::render();
+    auto type=[](const char* s){SDL_Event e{};e.type=SDL_TEXTINPUT;SDL_strlcpy(e.text.text,s,sizeof e.text.text);settings::key(e);};
+    auto press=[](SDL_Keycode k,int mod=0){SDL_Event e{};e.type=SDL_KEYDOWN;e.key.keysym.sym=k;e.key.keysym.mod=Uint16(mod);settings::key(e);};
+    type("9");check(!prefs::edited()); // 尚未點選欄位
+    auto focus=[]{pressAt(settings::rangeField);};
+    focus();press(SDLK_a,KMOD_CTRL);type("192.0.2.0/16");
+    check(prefs::edited()&&lv_obj_is_clickable(lv_obj_get_parent(settings::apply)));
+    press(SDLK_RETURN);tickSettings113(w);
+    check(settings::overlay&&!filesystem::exists(prefs::rangeFile())&&rangeName==prefs::builtinRange);
+    check(tr("Enter one IPv4 address or a range from /24 to /32")==lv_label_get_text(settings::message));
+    press(SDLK_ESCAPE);check(!prefs::edited()&&!lv_obj_is_clickable(lv_obj_get_parent(settings::apply)));
+    press(SDLK_a,KMOD_CTRL);type("192.0.2.0/26");
+    settings::request=settings::Apply;tickSettings113(w);
+    check(settings::overlay&&settings::tab==2&&prefs::savedRange=="192.0.2.0/26"&&rangeName==prefs::savedRange&&settings::range==rangeName);
+    settings::close();rangeName="";initSettings113(w);check(rangeName=="192.0.2.0/26");
+    rangeFixed=true;rangeName="198.51.100.0/24";initSettings113(w);check(rangeName=="198.51.100.0/24");
+    openSettings113();settings::tab=2;settings::render();focus();
+    press(SDLK_a,KMOD_CTRL);type("203.0.113.9");
+    settings::request=settings::Accept;tickSettings113(w);
+    check(!settings::overlay&&prefs::savedRange=="203.0.113.9/32"&&rangeName=="198.51.100.0/24");
+    prefs::reset();check(prefs::rangeDraft==prefs::builtinRange&&prefs::edited());prefs::revert();
+    ofstream(prefs::rangeFile())<<"broken\n";loadRange();check(prefs::savedRange==prefs::builtinRange);
+    scope.lab=true;initSettings113(w);check(!prefs::rangeAllowed&&!prefs::saveRange("192.0.2.0/24"));
+    rangeFixed=false;rangeName=before;lv_obj_clean(lv_screen_active());
+
     SDL_DestroyWindow(w);SDL_QuitSubSystem(SDL_INIT_VIDEO);
     auto window=prefs::file;window+=".window";
-    for(auto& f:{window,prefs::file,access09::policy,tmp/"diagnostics.txt"})filesystem::remove(f);
+    for(auto& f:{window,prefs::rangeFile(),prefs::file,access09::policy,tmp/"diagnostics.txt"})filesystem::remove(f);
     cout<<"Settings: scoped access, apply, reload, diagnostics OK"<<endl;
 }

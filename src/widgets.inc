@@ -150,3 +150,33 @@ bool loginKey(lv_obj_t* field,const SDL_Event& e,decltype(&SDL_GetClipboardText)
     }
     return false;
 }
+// 一般文字欄位的編輯按鍵。Enter、Esc 與清空由各畫面自行處理。
+void editKey(lv_obj_t* field,const SDL_Event& e){
+    if(e.type==SDL_TEXTINPUT)lv_textarea_add_text(field,e.text.text);
+    if(e.type!=SDL_KEYDOWN)return;
+    switch(e.key.keysym.sym){
+        case SDLK_BACKSPACE:lv_textarea_delete_char(field);break;
+        case SDLK_DELETE:lv_textarea_delete_char_forward(field);break;
+        case SDLK_LEFT:lv_textarea_cursor_left(field);break;
+        case SDLK_RIGHT:lv_textarea_cursor_right(field);break;
+        case SDLK_v:if(e.key.keysym.mod&KMOD_CTRL){
+            auto p=SDL_GetClipboardText();
+            if(p){string v=p;SDL_free(p);v=v.substr(0,v.find_first_of("\r\n"));lv_textarea_add_text(field,v.c_str());}
+        }break;
+    }
+}
+// 掃描範圍欄位只收 CIDR 會用到的字元。停用時維持深色底，只將文字轉灰。
+lv_obj_t* rangeText(lv_obj_t* parent,int x,int y,int width){
+    auto o=lv_textarea_create(parent);
+    lv_textarea_set_one_line(o,true);
+    lv_textarea_set_accepted_chars(o,"0123456789./");
+    lv_textarea_set_max_length(o,18);
+    lv_obj_set_pos(o,x,y);lv_obj_set_size(o,width,40);
+    lv_obj_set_style_pad_top(o,11,0);lv_obj_set_style_pad_bottom(o,6,0);
+    lv_obj_set_scrollbar_mode(o,LV_SCROLLBAR_MODE_OFF);
+    lv_obj_set_style_text_color(o,lv_color_hex(prefs::color(muted)),LV_PART_TEXTAREA_PLACEHOLDER);
+    lv_obj_set_style_text_color(o,lv_color_hex(prefs::color(muted)),LV_STATE_DISABLED);
+    lv_obj_set_style_color_filter_opa(o,LV_OPA_TRANSP,LV_STATE_DISABLED);
+    lv_obj_set_style_recolor_opa(o,LV_OPA_TRANSP,LV_STATE_DISABLED);
+    return o;
+}

@@ -13,6 +13,24 @@ server = Path(__file__).resolve().parents[1]/"simulator"/"server.py"
 env = dict(os.environ, BMC_LAB_ONETIME=secrets.token_hex(12))
 silent = 45
 
+def parsed(text):
+    out = subprocess.run([binary, "--range", text], capture_output=True, text=True, timeout=20)
+    assert out.returncode in (0, 3), (text, out.returncode)
+    return out.stdout.split() if out.returncode==0 else None
+
+base = 0xC0000200  # 192.0.2.0
+for text, expected in {
+    "192.0.2.0/24": ("192.0.2.0/24", base+1, 254),
+    "192.0.2.77/24": ("192.0.2.0/24", base+1, 254),
+    " 192.0.2.7 ": ("192.0.2.7/32", base+7, 1),
+    "192.0.2.7/31": ("192.0.2.6/31", base+6, 2),
+    "192.0.2.77/28": ("192.0.2.64/28", base+65, 14),
+}.items():
+    assert parsed(text)==[expected[0], "0", str(expected[1]), str(expected[2])], (text, parsed(text))
+for text in ("", " ", "/", "/24", "192.0.2", "192.0.2.256", "192.0.2.0/23", "192.0.2.0/33", "192.0.2.0/", "192.0.2.0/24/24",
+             "192.0.2.1,192.0.2.2", "0.0.0.0/24", "224.0.0.1", "example.invalid"):
+    assert parsed(text) is None, (text, parsed(text))
+
 with tempfile.TemporaryDirectory() as tmp:
     config = Path(tmp)/"nodes.json"
     # 第 3 台與第 1 台識別碼相同，第 5 台不發公告。

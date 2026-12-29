@@ -52,7 +52,7 @@ void validate06(){
             addr+=target06.endpoint.substr(target06.endpoint.find(':'));
         }else{
             auto ip=parseScope(addr+"/32").first;
-            if(ip<scope.first||ip-scope.first>=scope.count)throw runtime_error("Outside the current management range");
+            if(ip<launchScope.first||ip-launchScope.first>=launchScope.count)throw runtime_error("Outside the current management range");
         }
         for(auto& n:report.nodes)if(n.endpoint==addr)throw runtime_error("Address already discovered");
         for(auto& [id,d]:devices)if(d.node.endpoint==addr)throw runtime_error("Address already managed");
