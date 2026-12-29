@@ -449,7 +449,8 @@ int runGui(bool smoke){
         }
         pollTrust();pollLogin();pollRename();pollLed();
         int turns=wheelTurns.exchange(0);
-        if(turns&&monitor&&rowBox&&!exitDialog::shade&&!listBar::held)listBar::move(listBar::top-turns*3);
+        bool deviceList=dash11::listTrack&&!dash11::menuOpen()&&!detail&&!powerPanel&&!settings::overlay&&!about10&&!trustDialog::shade;
+        if(turns&&((monitor&&rowBox)||deviceList)&&!exitDialog::shade&&!listBar::held)listBar::move(listBar::top-turns*3);
         pollStreams();tickFeeds();tickPower();
         if(dash11::view==dash11::Home&&nowMs()>=trendDeadline112)summaryDirty111=true;
         static long long bucket112=nowMs()/slot112;

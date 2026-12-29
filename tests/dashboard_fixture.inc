@@ -116,6 +116,7 @@ void testRange(){
     active=false;
 }
 function<void()> linkedPreview;
+function<void(const char*)> scrollPreview;
 void testDashboard11(){
     using namespace dash11;
     auto expect=[](bool v,int line=__builtin_LINE()){if(!v)throw runtime_error("Dashboard check failed "+to_string(line));};
@@ -188,6 +189,31 @@ void testDashboard11(){
         if(linkedPreview)linkedPreview();
         report.nodes=before;render();
     }
+    {
+        // 探索與已納管裝置以捲軸瀏覽，其他清單維持分頁。
+        auto before=report.nodes;
+        auto name=[](int i){return string(lv_label_get_text(lv_obj_get_child(lv_obj_get_child(tableBox,i),0)));};
+        auto fill=[&](int n){
+            report.nodes.clear();
+            for(int i=0;i<n;i++)report.nodes.push_back({"N"+to_string(i),"Node "+to_string(i),"192.0.2."+to_string(i+1),i%2==0});
+        };
+        expect(!listTrack&&lv_obj_is_hidden(pageBtn[0])&&lv_obj_is_hidden(pageBtn[1])&&string(lv_label_get_text(pager))=="1 - 2   /   2");
+        fill(10);render();expect(!listTrack&&lv_obj_get_child_count(tableBox)==10);
+        fill(45);render();expect(listTrack&&listTrack==listBar::track&&name(0)=="Node 0");
+        listBar::move(listBar::top+3);expect(page==3&&lv_obj_get_child_count(tableBox)==10&&name(0)=="Node 3");
+        expect(string(lv_label_get_text(pager))=="4 - 13   /   45");
+        inspected=0;click(lv_obj_get_child(tableBox,2));expect(inspected==1&&inspectedId=="N5");
+        lv_refr_now(nullptr);
+        if(scrollPreview)scrollPreview("scroll-");
+        // 更新結果或切換頁面後留在原位置，拖曳途中延後更新。
+        render();expect(page==3&&name(0)=="Node 3");
+        click(nav[4]);expect(!listTrack&&!lv_obj_is_hidden(pageBtn[0]));
+        click(nav[1]);expect(listTrack&&page==3&&name(0)=="Node 3");
+        listBar::held=true;fill(12);render();expect(update112&&rows.size()==45&&name(0)=="Node 3");
+        listBar::held=false;listBar::move(99);expect(page==35&&name(9)=="Node 44");
+        render();expect(!update112&&rows.size()==12&&page==2&&name(9)=="Node 11");
+        report.nodes=before;render();expect(!listTrack&&!page&&rows.size()==2);
+    }
     CertInfo cert{string(95,'A'),"pin","CN=bmc","CN=ca","from","until"};
     report.issues={{"192.0.2.32",cert,""},{"192.0.2.33",cert,string(95,'B')}};render();
     auto state=[](int i){return string(lv_label_get_text(lv_obj_get_child(lv_obj_get_child(tableBox,i),3)));};
@@ -219,7 +245,23 @@ void testDashboard11(){
     click(lv_obj_get_parent(reset112));render();expect(rows.size()==12);
     click(lv_obj_get_child(head,1));render();expect(rows[1].uuid=="2"&&rows[9].uuid=="10");
     click(lv_obj_get_child(head,1));render();expect(rows.front().uuid=="12");
-    page=1;render();expect(lv_obj_get_child_count(tableBox)==2);
+    page=1;render();expect(listTrack&&page==1&&lv_obj_get_child_count(tableBox)==10&&lv_obj_is_hidden(pageBtn[0]));
+    {
+        // 排序後捲到底，列的內容、勾選與點選都對應同一台，捲回來勾選仍保留。
+        auto endpoint=[](int i){return string(lv_label_get_text(lv_obj_get_child(lv_obj_get_child(tableBox,i),2)));};
+        auto mark=[](int i){return string(lv_label_get_text(lv_obj_get_child(lv_obj_get_child(lv_obj_get_child(tableBox,i),0),0)));};
+        listBar::move(99);expect(page==2&&string(lv_label_get_text(pager))=="3 - 12   /   12");
+        for(int i=0;i<10;i++)expect(endpoint(i)==rows[i+2].endpoint);
+        picked.clear();click(lv_obj_get_child(lv_obj_get_child(tableBox,9),0));
+        expect(picked==vector<string>{rows[11].uuid}&&mark(9)==LV_SYMBOL_OK&&mark(8)=="+");
+        inspected=0;click(lv_obj_get_child(tableBox,3));expect(inspected==1&&inspectedId==rows[5].uuid);
+        listBar::move(0);expect(!page&&mark(9)=="+");listBar::move(2);expect(mark(9)==LV_SYMBOL_OK);
+        lv_refr_now(nullptr);
+        if(scrollPreview)scrollPreview("scroll-devices-");
+        expect(!menuOpen());lv_dropdown_open(group112);expect(menuOpen());lv_dropdown_close(group112);expect(!menuOpen());
+        // 縮小結果後不需捲動。
+        type("192.0.2.1");expect(!listTrack&&!page&&rows.size()==4);type("");
+    }
     click(lv_obj_get_parent(reset112));render();expect(!page&&query112.column==-1&&rows.size()==12);
     click(nav[0]);expect(rows.size()==12);
     demoRack={{"1",{1,41,2}},{"2",{1,36,3}},{"3",{1,30,2}},{"4",{1,25,1}},{"5",{1,19,4}},

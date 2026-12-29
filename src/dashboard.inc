@@ -91,7 +91,75 @@ void selection(){
 }
 #include "overview.inc"
 #include "rack.inc"
+// 探索與已納管裝置以捲軸瀏覽，page 是第一列的索引。其他清單的 page 是頁碼。
+lv_obj_t *listTrack=nullptr,*pageBtn[2];
+vector<string> linked; // 已納管且目前讀得到健康狀態
+const int columnX[]={56,240,426,556,689,800,895,994};
+int shownRows(){return view==Home?3:10;}
+bool scrolls(){return view==Scan||view==InventoryView;}
+bool menuOpen(){return view==InventoryView&&(lv_dropdown_is_open(group112)||lv_dropdown_is_open(health112));}
+void drawList(){
+    lv_obj_clean(tableBox);
+    int first=scrolls()?page:page*shownRows();
+    for(int i=0;i<shownRows()&&first+i<int(rows.size());i++){
+        int index=first+i;
+        auto& n=rows[index];
+        auto row=box(tableBox,0,i*41,1000,41,i%2?0x162a40:panel,0);
+        auto data=reinterpret_cast<void*>(uintptr_t(index));
+        if(view==Scan){
+            cell(row,28,300,name11(n));cell(row,338,280,n.endpoint);
+            cell(row,628,198,n.announced?"SSDP + HTTPS":"HTTPS",teal);
+            if(n.uuid.empty()){
+                bool changed=any_of(report.issues.begin(),report.issues.end(),[&](auto& c){return c.endpoint==n.endpoint&&!c.previous.empty();});
+                cell(row,833,156,tr(changed?"Certificate changed":"Confirm certificate"),changed?0xff818a:0xffc467);
+            }else{
+                bool managed=saved11(n.uuid),live=managed&&find(linked.begin(),linked.end(),n.uuid)!=linked.end();
+                auto state=tr(live?"Linked":managed?"Managed":"Discovered");
+                int shade=live?0x00d15a:managed?0x5aa9ff:0xb7c5dc;
+                cell(row,833,156,state,shade);
+                // 字型沒有粗體，已納管的裝置錯開 1 像素再畫一次讓筆畫加粗。
+                if(managed)cell(row,834,155,state,shade);
+            }
+        }else{
+            auto& r=visible[index];
+            if(view==InventoryView&&canBatch11()){
+                bool chosen=find(picked.begin(),picked.end(),n.uuid)!=picked.end();
+                auto b=button(row,5,1,40,chosen?LV_SYMBOL_OK:"+",[](lv_event_t*){},chosen);
+                lv_obj_add_event_cb(lv_obj_get_parent(b),[](lv_event_t* e){
+                    auto k=reinterpret_cast<uintptr_t>(lv_event_get_user_data(e));
+                    if(k>=rows.size())return;
+                    auto& id=rows[k].uuid;
+                    auto it=find(picked.begin(),picked.end(),id);
+                    bool add=it==picked.end();
+                    if(add)picked.push_back(id);else picked.erase(it);
+                    auto obj=static_cast<lv_obj_t*>(lv_event_get_current_target(e));
+                    lv_label_set_text(lv_obj_get_child(obj,0),add?LV_SYMBOL_OK:"+");
+                    lv_obj_set_style_bg_color(obj,lv_color_hex(prefs::color(add?teal:0x203851)),0);
+                    lv_obj_set_style_text_color(lv_obj_get_child(obj,0),lv_color_hex(prefs::color(add?panel:ink)),0);
+                    selection();
+                },LV_EVENT_CLICKED,data);
+            }else label(row,18,12,r.link=="Online"?LV_SYMBOL_OK:r.link=="Offline"?LV_SYMBOL_CLOSE:"?",r.link=="Online"?teal:muted);
+            string fields[]={n.name,n.endpoint,tr(r.power),tr(r.health),r.cpu,r.fan,r.fw};
+            // 沒有持續讀取的裝置以灰色顯示電源，表示是最後已知狀態。
+            for(int j=0;j<7;j++)cell(row,columnX[j],columnX[j+1]-columnX[j]-6,fields[j],j==3?hue(r.health=="Normal"?"OK":r.health):
+                j==2&&r.link!="Online"?muted:ink);
+        }
+        lv_obj_set_clickable(row,true);
+        lv_obj_add_event_cb(row,[](lv_event_t* e){
+            auto k=reinterpret_cast<uintptr_t>(lv_event_get_user_data(e));
+            if(k>=rows.size())return;
+            if(rows[k].uuid.empty())certificate11(rows[k].endpoint);
+            else detail11(rows[k],view==Monitoring);
+        },LV_EVENT_CLICKED,data);
+    }
+    if(scrolls()){
+        int last=min(first+shownRows(),int(rows.size()));
+        lv_label_set_text(pager,rows.empty()?"":(to_string(first+1)+" - "+to_string(last)+"   /   "+to_string(rows.size())).c_str());
+    }
+}
 void render(){
+    // 拖曳捲軸時先不重建清單，放開後再更新。
+    if(listTrack&&listBar::held){update112=true;return;}
     update112=false;
     managedOnly=view!=Scan;
     lv_obj_set_hidden(tools112,view!=InventoryView);
@@ -115,7 +183,8 @@ void render(){
     rows.clear();visible.clear();
     int values[6]={};
     long long last=0;
-    vector<string> linked; // 已納管且目前讀得到健康狀態
+    linked.clear();
+    if(listTrack){lv_obj_delete(listTrack);listTrack=listBar::track=listBar::thumb=nullptr;}
     if(view==Scan){
         for(auto& r:snapshot11())if(r.health!="Unknown")linked.push_back(r.node.uuid);
         for(auto& n:report.nodes){
@@ -172,75 +241,32 @@ void render(){
         view==InventoryView?titles[filter]:"Managed devices")+"   /   "+to_string(rows.size());
     lv_label_set_text(mode,title.c_str());
     if(view==InventoryView)lv_label_set_text(caption,(title+"    /    "+scopeName11()).c_str());
-    const int x[]={56,240,426,556,689,800,895,998};
     const char* cols[]={"NAME","IP address","Host power","Health","CPU temp","Fan RPM","BMC FW"};
     if(view==Scan){
         label(head,28,12,"NAME",muted);label(head,338,12,"ENDPOINT",muted);
         label(head,628,12,"SOURCE",muted);label(head,833,12,"STATE",muted);
     }else for(int j=0;j<7;j++){
-        if(view==InventoryView)sortable112(j,x[j],x[j+1]-x[j],cols[j]);
-        else cell(head,x[j],x[j+1]-x[j]-6,tr(cols[j]),muted);
+        if(view==InventoryView)sortable112(j,columnX[j],columnX[j+1]-columnX[j],cols[j]);
+        else cell(head,columnX[j],columnX[j+1]-columnX[j]-6,tr(cols[j]),muted);
     }
     overview111();
-    int perPage=view==Home?3:10;
-    int count=max(1,(int(rows.size())+perPage-1)/perPage);
-    page=clamp(page,0,count-1);
-    lv_label_set_text_fmt(pager,"%d / %d",page+1,count);
+    for(auto b:pageBtn)lv_obj_set_hidden(b,scrolls());
+    lv_obj_set_x(pager,scrolls()?758:829);
+    lv_obj_set_width(pager,scrolls()?242:LV_SIZE_CONTENT);
+    if(scrolls()){
+        listBar::top=page;
+        listBar::create(area,990,332,406,int(rows.size()),shownRows(),[]{page=listBar::top;drawList();});
+        listTrack=listBar::track;page=listBar::top;
+    }else{
+        int count=max(1,(int(rows.size())+shownRows()-1)/shownRows());
+        page=clamp(page,0,count-1);
+        lv_label_set_text_fmt(pager,"%d / %d",page+1,count);
+    }
+    drawList();
     if(rows.empty()){
         auto t=label(tableBox,0,0,view==Scan&&active?"Discovering Redfish services...":
             view!=Scan&&!values[0]?"No managed devices":"No matching nodes",muted,20);
         lv_obj_center(t);
-    }
-    for(int i=0;i<perPage&&page*perPage+i<int(rows.size());i++){
-        int index=page*perPage+i;
-        auto& n=rows[index];
-        auto row=box(tableBox,0,i*41,1000,41,i%2?0x162a40:panel,0);
-        auto data=reinterpret_cast<void*>(uintptr_t(index));
-        if(view==Scan){
-            cell(row,28,300,name11(n));cell(row,338,280,n.endpoint);
-            cell(row,628,198,n.announced?"SSDP + HTTPS":"HTTPS",teal);
-            if(n.uuid.empty()){
-                bool changed=any_of(report.issues.begin(),report.issues.end(),[&](auto& c){return c.endpoint==n.endpoint&&!c.previous.empty();});
-                cell(row,833,156,tr(changed?"Certificate changed":"Confirm certificate"),changed?0xff818a:0xffc467);
-            }else{
-                bool managed=saved11(n.uuid),live=managed&&find(linked.begin(),linked.end(),n.uuid)!=linked.end();
-                auto state=tr(live?"Linked":managed?"Managed":"Discovered");
-                int shade=live?0x00d15a:managed?0x5aa9ff:0xb7c5dc;
-                cell(row,833,156,state,shade);
-                // 字型沒有粗體，已納管的裝置錯開 1 像素再畫一次讓筆畫加粗。
-                if(managed)cell(row,834,155,state,shade);
-            }
-        }else{
-            auto& r=visible[index];
-            if(view==InventoryView&&canBatch11()){
-                bool chosen=find(picked.begin(),picked.end(),n.uuid)!=picked.end();
-                auto b=button(row,5,1,40,chosen?LV_SYMBOL_OK:"+",[](lv_event_t*){},chosen);
-                lv_obj_add_event_cb(lv_obj_get_parent(b),[](lv_event_t* e){
-                    auto k=reinterpret_cast<uintptr_t>(lv_event_get_user_data(e));
-                    if(k>=rows.size())return;
-                    auto& id=rows[k].uuid;
-                    auto it=find(picked.begin(),picked.end(),id);
-                    bool add=it==picked.end();
-                    if(add)picked.push_back(id);else picked.erase(it);
-                    auto obj=static_cast<lv_obj_t*>(lv_event_get_current_target(e));
-                    lv_label_set_text(lv_obj_get_child(obj,0),add?LV_SYMBOL_OK:"+");
-                    lv_obj_set_style_bg_color(obj,lv_color_hex(prefs::color(add?teal:0x203851)),0);
-                    lv_obj_set_style_text_color(lv_obj_get_child(obj,0),lv_color_hex(prefs::color(add?panel:ink)),0);
-                    selection();
-                },LV_EVENT_CLICKED,data);
-            }else label(row,18,12,r.link=="Online"?LV_SYMBOL_OK:r.link=="Offline"?LV_SYMBOL_CLOSE:"?",r.link=="Online"?teal:muted);
-            string fields[]={n.name,n.endpoint,tr(r.power),tr(r.health),r.cpu,r.fan,r.fw};
-            // 沒有持續讀取的裝置以灰色顯示電源，表示是最後已知狀態。
-            for(int j=0;j<7;j++)cell(row,x[j],x[j+1]-x[j]-6,fields[j],j==3?hue(r.health=="Normal"?"OK":r.health):
-                j==2&&r.link!="Online"?muted:ink);
-        }
-        lv_obj_set_clickable(row,true);
-        lv_obj_add_event_cb(row,[](lv_event_t* e){
-            auto k=reinterpret_cast<uintptr_t>(lv_event_get_user_data(e));
-            if(k>=rows.size())return;
-            if(rows[k].uuid.empty())certificate11(rows[k].endpoint);
-            else detail11(rows[k],view==Monitoring);
-        },LV_EVENT_CLICKED,data);
     }
 }
 
@@ -303,9 +329,11 @@ void create(){
     tableBox=box(area,0,330,1000,410,panel,0);
     statusLabel=label(area,0,762,"",muted);
     lv_obj_set_width(statusLabel,710);lv_obj_set_height(statusLabel,24);
-    button(area,758,750,58,LV_SYMBOL_LEFT,[](lv_event_t*){page--;render();});
+    pageBtn[0]=lv_obj_get_parent(button(area,758,750,58,LV_SYMBOL_LEFT,[](lv_event_t*){page--;render();}));
     pager=label(area,829,762,"1 / 1");
-    button(area,942,750,58,LV_SYMBOL_RIGHT,[](lv_event_t*){page++;render();});
+    lv_obj_set_style_text_align(pager,LV_TEXT_ALIGN_RIGHT,0);
+    pageBtn[1]=lv_obj_get_parent(button(area,942,750,58,LV_SYMBOL_RIGHT,[](lv_event_t*){page++;render();}));
+    listTrack=nullptr;
     rack12::create();
     render();
 }

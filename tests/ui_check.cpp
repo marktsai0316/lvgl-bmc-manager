@@ -403,7 +403,14 @@ int main(int argc,char** argv){
                     SDL_FreeSurface(image);
                 }
             };
-            testDashboard11();linkedPreview={};
+            scrollPreview=[&](const char* name){
+                bounds(bounds,dash11::area);
+                if(argc!=2||string(argv[1])!="--preview"||width!=1440)return;
+                auto image=SDL_CreateRGBSurfaceWithFormatFrom(screen,width,height,32,1440*4,SDL_PIXELFORMAT_RGB888);
+                check(image&&SDL_SaveBMP(image,(name+id+".bmp").c_str())==0);
+                SDL_FreeSurface(image);
+            };
+            testDashboard11();linkedPreview={};scrollPreview={};
             lv_refr_now(display);bounds(bounds,dash11::area);
             if(argc==2&&string(argv[1])=="--preview"&&id=="zh-TW"&&width==1440){
                 auto image=SDL_CreateRGBSurfaceWithFormatFrom(screen,width,height,32,1440*4,SDL_PIXELFORMAT_RGB888);
