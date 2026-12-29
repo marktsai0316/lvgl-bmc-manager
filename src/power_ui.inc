@@ -1,4 +1,6 @@
 extern string eventStatus,eventTerm,imeText;
+extern vector<string> openedEvent;
+extern string proposed06;
 lv_obj_t *powerPanel=nullptr;
 bool powerTestMode=false,reviewing=false;
 Schedule draft;
@@ -8,13 +10,17 @@ string* editing=nullptr;
 deque<function<void()>> handlers;
 const string modes[]={"Now","Once","Daily","Weekly"};
 void navigate04(int n){
-    section=n;offset04=0;editing=nullptr;reviewing=false;powerDirty=true;
+    section=n;offset04=0;editing=nullptr;openedEvent.clear();reviewing=false;powerDirty=true;
 }
 void openPower(){
     powerPanel=box(lv_screen_active(),0,0,lv_pct(100),lv_pct(100),0x091626,0);
     navigate04(0);
 }
 void powerKey(SDL_Event& e){
+    if(!openedEvent.empty()){
+        if(e.type==SDL_KEYDOWN&&e.key.keysym.sym==SDLK_ESCAPE){openedEvent.clear();powerDirty=true;}
+        return;
+    }
     if(!editing)return;
     if(section==4)offset04=0;
     if(e.type==SDL_KEYDOWN){
@@ -25,7 +31,7 @@ void powerKey(SDL_Event& e){
     if(e.type==SDL_TEXTINPUT&&editing==&eventTerm){
         if(editing->size()+strlen(e.text.text)<=120)*editing+=e.text.text;
     }else if(e.type==SDL_TEXTINPUT)for(unsigned char c:string(e.text.text))
-        if(c>=32&&c<127&&editing->size()<40)*editing+=char(c);
+        if(c>=32&&c<127&&editing->size()<(editing==&proposed06?120:40))*editing+=char(c);
     powerDirty=true;
 }
 void act(int x,int y,int w,string text,function<void()> fn,bool highlight=false,bool translate=true){
@@ -88,7 +94,7 @@ void editJob(Schedule j){
 #include "firmware_ui.inc"
 #include "remote_ui.inc"
 void render04(){
-    powerDirty=false;lv_obj_clean(powerPanel);handlers.clear();
+    powerDirty=false;listBar::events=false;lv_obj_clean(powerPanel);handlers.clear();
     auto p=powerPanel;
     if(!update07.id&&!work06.valid()&&!remotePanel.work.valid())act(32,24,112,"Back",[]{update07=FirmwareJob{};lv_obj_delete_async(powerPanel);powerPanel=nullptr;});
     label(p,170,31,section==5?(scope.lab?"Config / Lab":"Config / Live"):section==4?(scope.lab?"Events   /   Lab":"Events   /   Live"):(scope.lab?"Power   /   Lab":"Power   /   Live"),ink,20);
@@ -246,7 +252,7 @@ void tickPower(){
             }
         }
         poll06();tick07();poll08();if(!update07.id&&!work06.valid()&&!remotePanel.work.valid())pumpPower();
-        if(powerPanel&&powerDirty)render04();
+        if(powerPanel&&powerDirty&&!(listBar::events&&listBar::held))render04();
     }catch(const exception& e){
         for(auto& r:runs)r.cancel=true;
         powerMessage=e.what();powerDirty=true;

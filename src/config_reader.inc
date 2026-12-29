@@ -22,7 +22,10 @@ bool available06(cJSON* a){
         cJSON_IsFalse(prop06(a,"Locked"))&&!cJSON_IsTrue(prop06(a,"PasswordChangeRequired"))&&
         !cJSON_IsTrue(prop06(a,"PasswordExpired"));
 }
+Config06 readTime06(Client&);
+Config06 writeTime06(Client&,const Option06&,const string&);
 Config06 readConfig06(Client& c,const string& user,int area){
+    if(area==3)return readTime06(c);
     Config06 out;
     if(area==0){
         auto sys=members06(c,"/redfish/v1/Systems",1).front();
@@ -93,6 +96,7 @@ Config06 readConfig06(Client& c,const string& user,int area){
 }
 Config06 configure06(Client& c,Node node,string user,int area,const Option06& selectedRow,const string& value){
     if(!verifyRoot(node,c.lab))throw runtime_error("Device identity or TLS changed");
+    if(area==3&&!value.empty())return writeTime06(c,selectedRow,value);
     auto out=readConfig06(c,user,area);
     if(value.empty())return out;
     auto it=find_if(out.rows.begin(),out.rows.end(),[&](auto& r){

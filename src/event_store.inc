@@ -23,12 +23,20 @@ bool saveNotice(const string& uuid,const Notice& n,long long ms){
           {uuid,n.key,n.origin,n.level,n.message,n.source,n.created,to_string(ms),notify?"1":"0"});
     return notify;
 }
-LogRows eventRows(string term,string group,string level,long long since,int count,int offset){
-    return query("SELECT e.seq,e.ms,coalesce(d.endpoint,e.uuid),e.level,e.source,e.message,e.ack,e.notify,e.created,e.origin,e.uuid "
-        "FROM events e LEFT JOIN devices d ON e.uuid=d.uuid LEFT JOIN membership m ON m.uuid=e.uuid "
+// 事件發生的時間（秒）。裝置沒有提供或格式無法辨識時改用接收時間。
+static const string eventTime="coalesce(CAST(strftime('%s',e.created) AS INTEGER),e.ms/1000) ";
+// since 是事件時間的下限（毫秒），0 為不限。
+static const string eventMatch="FROM events e LEFT JOIN devices d ON e.uuid=d.uuid LEFT JOIN membership m ON m.uuid=e.uuid "
         "WHERE (?='*' OR (d.uuid IS NOT NULL AND (m.folder=? OR instr(m.folder,?||'/')=1))) AND instr(lower(e.message||' '||e.origin||' '||e.uuid||' '||coalesce(d.endpoint,'')),lower(?))>0 "
-        "AND (?='' OR m.folder=? OR instr(m.folder,?||'/')=1) AND (?='All' OR e.level=?) AND e.ms>=? ORDER BY e.seq DESC LIMIT ? OFFSET ?",
-        {access09::user.scope,access09::user.scope,access09::user.scope,term,group,group,group,level,level,to_string(since),to_string(count),to_string(offset)},11);
+        "AND (?='' OR m.folder=? OR instr(m.folder,?||'/')=1) AND (?='All' OR e.level=?) AND (CAST(? AS INTEGER)=0 OR "+eventTime+">=CAST(? AS INTEGER)) ";
+LogRows eventRows(string term,string group,string level,long long since,int count,int offset){
+    auto sql="SELECT e.seq,e.ms,coalesce(d.endpoint,e.uuid),e.level,e.source,e.message,e.ack,e.notify,e.created,e.origin,e.uuid,"+eventTime+eventMatch+"ORDER BY "+eventTime+"DESC,e.seq DESC LIMIT ? OFFSET ?";
+    return query(sql.c_str(),
+        {access09::user.scope,access09::user.scope,access09::user.scope,term,group,group,group,level,level,to_string(since/1000),to_string(since/1000),to_string(count),to_string(offset)},12);
+}
+int eventCount(string term,string group,string level,long long since){
+    auto& scope=access09::user.scope;
+    return stoi(query(("SELECT count(*) "+eventMatch).c_str(),{scope,scope,scope,term,group,group,group,level,level,to_string(since/1000),to_string(since/1000)},1)[0][0]);
 }
 LogRows recentAlerts111(){
     if(!access09::user.can('v'))return {};

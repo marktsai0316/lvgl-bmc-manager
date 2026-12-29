@@ -95,6 +95,8 @@ void selection(){
 lv_obj_t *listTrack=nullptr,*pageBtn[2];
 vector<string> linked; // 已納管且目前讀得到健康狀態
 const int columnX[]={56,240,426,556,689,800,895,994};
+struct ScanColumns {bool maker;int endpoint,endpointWidth,source,sourceWidth;};
+ScanColumns scanColumns(){return prefs::saved[prefs::Maker]?ScanColumns{true,270,170,670,155}:ScanColumns{false,338,280,628,198};}
 int shownRows(){return view==Home?3:10;}
 bool scrolls(){return view==Scan||view==InventoryView;}
 bool menuOpen(){return view==InventoryView&&(lv_dropdown_is_open(group112)||lv_dropdown_is_open(health112));}
@@ -107,8 +109,9 @@ void drawList(){
         auto row=box(tableBox,0,i*41,1000,41,i%2?0x162a40:panel,0);
         auto data=reinterpret_cast<void*>(uintptr_t(index));
         if(view==Scan){
-            cell(row,28,300,name11(n));cell(row,338,280,n.endpoint);
-            cell(row,628,198,n.announced?"SSDP + HTTPS":"HTTPS",teal);
+            auto at=scanColumns();
+            cell(row,28,at.endpoint-38,name11(n));cell(row,at.endpoint,at.endpointWidth,n.endpoint);
+            cell(row,at.source,at.sourceWidth,n.announced?"SSDP + HTTPS":"HTTPS",teal);
             if(n.uuid.empty()){
                 bool changed=any_of(report.issues.begin(),report.issues.end(),[&](auto& c){return c.endpoint==n.endpoint&&!c.previous.empty();});
                 cell(row,833,156,tr(changed?"Certificate changed":"Confirm certificate"),changed?0xff818a:0xffc467);
@@ -119,6 +122,10 @@ void drawList(){
                 cell(row,833,156,state,shade);
                 // 字型沒有粗體，已納管的裝置錯開 1 像素再畫一次讓筆畫加粗。
                 if(managed)cell(row,834,155,state,shade);
+            }
+            if(at.maker){
+                auto maker=n.maker+(n.maker.empty()||n.model.empty()?"":" / ")+n.model;
+                cell(row,450,210,maker.empty()?"-":maker);
             }
         }else{
             auto& r=visible[index];
@@ -159,7 +166,7 @@ void drawList(){
 }
 void render(){
     // 拖曳捲軸時先不重建清單，放開後再更新。
-    if(listTrack&&listBar::held){update112=true;return;}
+    if((listTrack&&listBar::held)||listBar::events){update112=true;return;}
     update112=false;
     managedOnly=view!=Scan;
     lv_obj_set_hidden(tools112,view!=InventoryView);
@@ -243,8 +250,10 @@ void render(){
     if(view==InventoryView)lv_label_set_text(caption,(title+"    /    "+scopeName11()).c_str());
     const char* cols[]={"NAME","IP address","Host power","Health","CPU temp","Fan RPM","BMC FW"};
     if(view==Scan){
-        label(head,28,12,"NAME",muted);label(head,338,12,"ENDPOINT",muted);
-        label(head,628,12,"SOURCE",muted);label(head,833,12,"STATE",muted);
+        auto at=scanColumns();
+        label(head,28,12,"NAME",muted);label(head,at.endpoint,12,"ENDPOINT",muted);
+        if(at.maker)label(head,450,12,"MANUFACTURER / MODEL",muted);
+        label(head,at.source,12,"SOURCE",muted);label(head,833,12,"STATE",muted);
     }else for(int j=0;j<7;j++){
         if(view==InventoryView)sortable112(j,columnX[j],columnX[j+1]-columnX[j],cols[j]);
         else cell(head,columnX[j],columnX[j+1]-columnX[j]-6,tr(cols[j]),muted);

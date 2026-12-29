@@ -174,11 +174,30 @@ void testDashboard11(){
     {
         // 已納管且健康狀態已知（正常、警告、嚴重）才顯示 Linked，離線或沒有讀值維持 Managed。
         auto before=report.nodes;
-        report.nodes={{"5","S5","192.0.2.5",true},{"2","S2","192.0.2.2",true},{"1","S1","192.0.2.1",true},
+        report.nodes={{"5","S5","192.0.2.5",true,"Lab Systems","Lab-BMC"},{"2","S2","192.0.2.2",true,"Lab Systems"},{"1","S1","192.0.2.1",true,"","Lab-BMC"},
             {"3","S3","192.0.2.3",true},{"4","S4","192.0.2.4",true},{"A","Lab A","192.0.2.30",true}};
         render();
         const char* states[]={"Linked","Linked","Linked","Managed","Managed","Discovered"};
         for(int i=0;i<6;i++)expect(tr(states[i])==lv_label_get_text(lv_obj_get_child(lv_obj_get_child(tableBox,i),3)));
+        // 製造商與型號預設不顯示。開啟後有提供才顯示，沒有時畫短線。
+        auto headings=[&]{
+            lv_obj_update_layout(head);
+            for(uint32_t i=1;i<lv_obj_get_child_count(head);i++){
+                auto left=lv_obj_get_child(head,i-1),right=lv_obj_get_child(head,i);
+                expect(lv_obj_get_x(left)+lv_obj_get_width(left)<lv_obj_get_x(right));
+            }
+            return lv_obj_get_child_count(head);
+        };
+        expect(!prefs::defaults[prefs::Maker]&&headings()==4);
+        for(int i=0;i<6;i++)for(uint32_t c=0;c<lv_obj_get_child_count(lv_obj_get_child(tableBox,i));c++)
+            expect(string(lv_label_get_text(lv_obj_get_child(lv_obj_get_child(tableBox,i),c))).find("Lab-BMC")==string::npos);
+        prefs::saved[prefs::Maker]=1;render();expect(headings()==5);
+        auto maker=[](int i){auto row=lv_obj_get_child(tableBox,i);return lv_obj_get_child(row,lv_obj_get_child_count(row)-1);};
+        lv_obj_update_layout(tableBox);
+        const char* makers[]={"Lab Systems / Lab-BMC","Lab Systems","Lab-BMC"};
+        for(int i=0;i<3;i++)expect(string(lv_label_get_text(maker(i)))==makers[i]);
+        for(int i=3;i<6;i++)expect(!lv_obj_check_type(maker(i),&lv_label_class)&&lv_obj_get_width(maker(i))==14);
+        prefs::saved[prefs::Maker]=0;
         // 三種狀態的顏色在兩種主題下都要不同。
         for(int theme:{1,0}){
             prefs::saved[prefs::Theme]=theme;render();

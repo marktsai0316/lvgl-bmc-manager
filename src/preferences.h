@@ -9,7 +9,7 @@
 namespace prefs {
 using namespace std;
 enum Key {Language,Theme,Temp,Clock,Start,Tray,Remember,Confirm,Size,Font,Fold,
-          AutoScan,Timeout,Poll,Retention,Desktop,Sound,Mail,Hook,Idle,Backup,Debug,Count};
+          AutoScan,Timeout,Poll,Retention,Desktop,Sound,Mail,Hook,Idle,Backup,Debug,Maker,Count};
 using Values=array<int,Count>;
 struct Field {int tab;const char* name;int max;char right=0;};
 inline constexpr Field fields[]={
@@ -19,10 +19,11 @@ inline constexpr Field fields[]={
     {2,"Automatic discovery",1,'d'},{2,"Discovery timeout",2,'d'},
     {3,"Sampling interval",3},{3,"Retention (days)",2,'a'},
     {4,"Desktop notifications",1},{4,"Sound",1},{4,"Email",1,'a'},{4,"Webhook",1,'a'},
-    {5,"Idle exit (min)",4},{7,"Daily backup",1,'a'},{8,"Debug log",1,'a'}
+    {5,"Idle exit (min)",4},{7,"Daily backup",1,'a'},{8,"Debug log",1,'a'},
+    {2,"Show manufacturer / model",1}
 };
 static_assert(sizeof(fields)/sizeof(Field)==Count);
-inline constexpr Values defaults={0,0,0,0,0,0,1,1,1,0,0,1,0,1,0,1,0,1,1,0,1,0};
+inline constexpr Values defaults={0,0,0,0,0,0,1,1,1,0,0,1,0,1,0,1,0,1,1,0,1,0,0};
 inline Values saved=defaults,changes=defaults;
 inline constexpr int widths[]={1280,1440,1600},heights[]={800,900,1000};
 inline constexpr int periods[]={1,5,10,30},days[]={30,60,90},minutes[]={0,5,15,30,60},timeouts[]={2500,5000,10000};
@@ -62,9 +63,12 @@ inline filesystem::path location(const string& dir,const string& principal){
     return filesystem::u8path(dir)/(key+".txt");
 }
 inline bool read(Values& out){
-    ifstream in(file);string tag;Values tmp{};
+    ifstream in(file);string tag;Values tmp=defaults;
     if(!(in>>tag)||tag!="BMC-PREFS-1")return false;
-    for(auto& n:tmp)if(!(in>>n))return false;
+    // Maker 之後加入，舊版偏好檔沒有這個值時使用預設值。
+    int n=0;
+    for(int value;n<Count&&in>>value;)tmp[n++]=value;
+    if(n<Maker||(n<Count&&!in.eof()))return false;
     if(!valid(tmp)||(in>>tag))return false;
     for(int i=0;i<Count;i++)if(allowed(i)&&i!=Start)out[i]=tmp[i];
     return true;
@@ -74,7 +78,8 @@ inline bool save(const Values& v){
     auto tmp=file;tmp+=".tmp";
     ofstream out(tmp,ios::trunc);
     out<<"BMC-PREFS-1\n";
-    for(int n:v)out<<n<<' ';
+    // 維持預設時不寫入，讓舊版程式也能讀取。
+    for(int i=0;i<(v[Maker]?Count:Maker);i++)out<<v[i]<<' ';
     out<<'\n';out.close();
     error_code ec;
     if(out){filesystem::rename(tmp,file,ec);if(!ec)return true;}

@@ -1,5 +1,6 @@
 #pragma once
 #include "power.h"
+#include "time_values.h"
 struct Option06 {
     std::string name,current,pending,path,etag,property,info;
     std::vector<std::string> choices;

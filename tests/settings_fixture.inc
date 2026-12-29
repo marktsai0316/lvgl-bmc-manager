@@ -68,6 +68,24 @@ void testSettingsRuntime(const filesystem::path& tmp){
     int width,height;SDL_GetWindowSize(w,&width,&height);
     check(width==1280&&height==800&&prefs::saved[prefs::Theme]&&prefs::saved[prefs::Clock]);
 
+    {
+        // 沒有製造商選項的舊版偏好檔仍可讀取，其他偏好不受影響。
+        auto stored=[]{ifstream in(prefs::file);string tag;int n=-1;while(in>>tag)n++;return n;};
+        auto kept=prefs::saved;
+        check(!kept[prefs::Maker]&&stored()==prefs::Maker);
+        openSettings113();settings::tab=2;settings::render();
+        check(settings::controls[prefs::Maker]&&!lv_obj_has_state(settings::controls[prefs::Maker],LV_STATE_CHECKED));
+        pressAt(settings::controls[prefs::Maker]);check(prefs::changes[prefs::Maker]==1);
+        settings::request=settings::Accept;tickSettings113(w);
+        check(prefs::saved[prefs::Maker]&&stored()==prefs::Count);
+        auto on=kept;on[prefs::Maker]=1;
+        settings::close();prefs::saved=prefs::defaults;initSettings113(w);check(prefs::saved==on);
+        prefs::Values out=prefs::defaults;
+        for(auto bad:{"BMC-PREFS-1\n0 0 0","BMC-PREFS-1\n0 0 0 0 0 0 1 1 1 0 0 1 0 1 0 1 0 1 1 0 1 0 x","BMC-PREFS-1\n0 0 0 0 0 0 1 1 1 0 0 1 0 1 0 1 0 1 1 0 1 0 2",
+            "BMC-PREFS-1\n0 0 0 0 0 0 1 1 1 0 0 1 0 1 0 1 0 1 1 0 1 0 1 1"}){ofstream(prefs::file)<<bad;check(!prefs::read(out)&&out==prefs::defaults);}
+        prefs::saved=kept;check(prefs::save(kept)&&stored()==prefs::Maker);
+        lv_obj_clean(lv_screen_active());ui();
+    }
     openSettings113();settings::request=settings::Diagnostic;tickSettings113(w);
     ifstream in(tmp/"diagnostics.txt");string text((istreambuf_iterator<char>(in)),{});
     check(text.find(APP_VERSION)!=string::npos&&text.find("os:offline")==string::npos);

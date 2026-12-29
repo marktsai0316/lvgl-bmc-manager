@@ -442,6 +442,7 @@ int runGui(bool smoke){
             }
             powerDirty=true;
         }
+        if(!powerPanel)listBar::events=false;
         if(!detail&&!powerPanel&&lv_obj_is_hidden(dash11::rail))draw();
         if(bool(detail||powerPanel)!=lv_obj_is_hidden(dash11::rail)){
             lv_obj_set_hidden(dash11::rail,detail||powerPanel);
@@ -450,7 +451,8 @@ int runGui(bool smoke){
         pollTrust();pollLogin();pollRename();pollLed();
         int turns=wheelTurns.exchange(0);
         bool deviceList=dash11::listTrack&&!dash11::menuOpen()&&!detail&&!powerPanel&&!settings::overlay&&!about10&&!trustDialog::shade;
-        if(turns&&((monitor&&rowBox)||deviceList)&&!exitDialog::shade&&!listBar::held)listBar::move(listBar::top-turns*3);
+        bool eventList=listBar::events&&powerPanel&&openedEvent.empty()&&!about10&&!trustDialog::shade&&!settings::overlay;
+        if(turns&&((monitor&&rowBox)||deviceList||eventList)&&!exitDialog::shade&&!listBar::held)listBar::move(listBar::top-turns*3);
         pollStreams();tickFeeds();tickPower();
         if(dash11::view==dash11::Home&&nowMs()>=trendDeadline112)summaryDirty111=true;
         static long long bucket112=nowMs()/slot112;

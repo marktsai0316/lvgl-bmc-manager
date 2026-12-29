@@ -12,6 +12,7 @@ void eventTables();
 LogRows recentAlerts111();
 bool saveNotice(const std::string&,const Notice&,long long);
 LogRows eventRows(std::string,std::string,std::string,long long,int,int);
+int eventCount(std::string,std::string,std::string,long long);
 void acknowledge(const std::string&);
 void cleanEvents(long long);
 void bindNotificationWindow(unsigned);

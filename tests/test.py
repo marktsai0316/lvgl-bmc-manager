@@ -109,12 +109,13 @@ with tempfile.TemporaryDirectory() as d:
         test_mailbox()
         if os.getenv("BMC_CAPTURE"):
             (original/"power.bmp").write_bytes(Path("power.bmp").read_bytes())
-            (original/"events.bmp").write_bytes(Path("events.bmp").read_bytes())
-            for name in ("settings","review","accounts","network"):
+            for name in ("events","events-long","events-detail","events-scroll"):
+                (original/(name+".bmp")).write_bytes(Path(name+".bmp").read_bytes())
+            for name in ("settings","review","accounts","network","time","time-review","time-done"):
                 (original/(name+".bmp")).write_bytes(Path(name+".bmp").read_bytes())
         assert "127.0.0.2:18441" in run("--scan")
         writes=[line for line in Path("sim.audit").read_text().splitlines() if line.startswith("config ")]
-        assert writes==["config /redfish/v1/"+p for p in ["Systems/Host/Bios/Settings","AccountService/Accounts/2","Managers/BMC/EthernetInterfaces/eth0","Managers/BMC/EthernetInterfaces/eth0","Managers/BMC/EthernetInterfaces/eth0"]],writes
+        assert writes==["config /redfish/v1/"+p for p in ["Systems/Host/Bios/Settings","AccountService/Accounts/2","Managers/BMC","Managers/BMC/NetworkProtocol","Managers/BMC/NetworkProtocol","Managers/BMC/NetworkProtocol","Managers/BMC/EthernetInterfaces/eth0","Managers/BMC/EthernetInterfaces/eth0","Managers/BMC/EthernetInterfaces/eth0"]],writes
         rows=json.loads(next(Path(".").glob("events-*.json")).read_text(encoding="utf-8"))
         with next(Path(".").glob("events-*.csv")).open(encoding="utf-8",newline="") as f:
             assert rows==list(csv.DictReader(f))
@@ -124,8 +125,8 @@ with tempfile.TemporaryDirectory() as d:
         assert posts==["power 18441 "+v for v in ("ForceOff False","On False","GracefulRestart False","ForceRestart False","PowerCycle False","Nmi False","GracefulRestart True","GracefulShutdown False","On False")],posts
         db=sqlite3.connect("power.sqlite")
         assert db.execute("select count(*) from events where k='old'").fetchone()==(0,)
-        assert db.execute("select count(*) from events where ack=1").fetchone()==(1,)
-        assert db.execute("select count(distinct job) from config_backup").fetchone()==(5,)
+        assert db.execute("select count(*) from events where ack=1").fetchone()==(2,)
+        assert db.execute("select count(distinct job) from config_backup").fetchone()==(10,)
         assert db.execute("select count(*) from devices where endpoint='127.0.0.2:18441'").fetchone()==(1,)
         assert db.execute("select count(*) from power_log where action like 'Network%' and result like 'Verified%'").fetchone()==(2,)
         assert db.execute("select count(*) from devices where endpoint='127.0.0.1:18442'").fetchone()==(1,)

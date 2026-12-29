@@ -6,6 +6,7 @@
 struct Node {
     std::string uuid, name, endpoint;
     bool announced;
+    std::string maker{}, model{}; // 廠商自訂的 HTTPS 回應標頭，沒有提供時為空
 };
 struct Report {
     std::vector<Node> nodes;
@@ -21,6 +22,8 @@ Scope parseScope(std::string cidr);
 // 解析畫面輸入的範圍，並寫回標準 CIDR：單一位址補上 /32，主機位元歸零。
 Scope typedScope(std::string& text);
 Report discover(Scope scope, std::atomic_bool& cancel);
+// 判斷 SSDP 回應是否為 Redfish 服務，且服務網址指向 endpoint。
+bool announces(const std::string& packet,const std::string& endpoint);
 // 以待確認的憑證試連，確認對方是 Redfish 服務。不儲存任何資料。
 bool probeCertificate(const CertIssue& issue,Node& node);
 bool startNetwork();

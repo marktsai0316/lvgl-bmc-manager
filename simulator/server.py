@@ -90,7 +90,7 @@ def sensor_case(node,path,base):
     return None
 
 images={}
-import secrets,math,datetime
+import secrets,math,datetime,re
 sessions={}
 lab_code=os.environ.get("BMC_LAB_ONETIME") or secrets.token_hex(6)
 path='/redfish/v1/SessionService/Sessions'
@@ -312,6 +312,8 @@ class Service(http.server.BaseHTTPRequestHandler):
         state=self.server.config
         bios=system_uri+'/Bios'
         net=manager_uri+'/EthernetInterfaces'
+        if self.path==manager_uri+'/NetworkProtocol':
+            return {'Id':'NetworkProtocol','NTP':{'ProtocolEnabled':self.server.config['ntp'],'NTPServers':self.server.config['servers'],'Port':123}}
         accounts='/redfish/v1/AccountService/Accounts'
         registry='/redfish/v1/Registries'
         def members(items):
@@ -340,6 +342,10 @@ class Service(http.server.BaseHTTPRequestHandler):
         if not 0<size<1024: return self.send_error(400)
         payload=json.loads(self.rfile.read(size))
         with state['lock']:
+            # 模擬 ETag 隨時間變動的 BMC，第一次寫入時已過期。
+            if self.path==manager_uri and not state.get('ticked'):
+                state['ticked']=True
+                state['rev']+=1
             if self.headers.get('If-Match')!='"%d"'%state['rev']: return self.send_error(412)
             if cfg.get('sensor_cases') and self.path=='/redfish/v1/Chassis/Board':
                 # 只有第 3 台的機箱可以寫入閃爍，並反映到主機。
@@ -389,6 +395,26 @@ class Service(http.server.BaseHTTPRequestHandler):
                     addr=payload['IPv4StaticAddresses'][0]['Address']
                     if addr not in (host,'127.0.0.2'):return self.send_error(400)
                     state['ip']=addr
+            elif self.path==manager_uri:
+                offset=payload.get('DateTimeLocalOffset','')
+                if set(payload)!={'DateTimeLocalOffset'} or not re.fullmatch(r'[+-]\d\d:\d\d',offset):return self.send_error(400)
+                if offset=='+05:45':
+                    data=json.dumps({'error':{'code':'Base.1.5.GeneralError','@Message.ExtendedInfo':[{'MessageId':'Base.1.5.PropertyValueNotInList'}]}}).encode()
+                    self.send_response(400)
+                    self.send_header('Content-Length',str(len(data)))
+                    self.end_headers()
+                    return self.wfile.write(data)
+                state['offset']=offset
+            elif self.path==manager_uri+'/NetworkProtocol':
+                ntp=payload.get('NTP',{})
+                if set(payload)!={'NTP'} or len(ntp)!=1:return self.send_error(400)
+                if type(ntp.get('ProtocolEnabled')) is bool:
+                    state['ntp']=ntp['ProtocolEnabled']
+                    if state['ntp']:state['ahead']=0
+                elif 'NTPServers' in ntp:
+                    # 接受但不生效的情境。
+                    if 'ignored.example' not in ntp['NTPServers']:state['servers']=ntp['NTPServers']
+                else:return self.send_error(400)
             elif self.path.startswith('/redfish/v1/AccountService/Accounts/'):
                 record=self.config_resource()
                 if not record or record['UserName']=='operator' or set(payload)!={'Enabled'} or type(payload['Enabled']) is not bool:return self.send_error(403)
@@ -488,11 +514,17 @@ class Service(http.server.BaseHTTPRequestHandler):
                 data={'Members':[{'@odata.id':url}]}
             elif self.path==url:
                 data={'LastResetTime' :self.server.bmc_reset,'Actions':{'#Manager.Reset':{'target':bmc_uri,'ResetType@Redfish.AllowableValues':['GracefulRestart']}},'Model':'Lab Controller','ManagerType':'BMC','Name':'Lab Manager','EthernetInterfaces':{'@odata.id':url+'/EthernetInterfaces'},'UUID':manager_id(self.server.server_port-cfg['base']),'FirmwareVersion':self.server.config['BMC'],'Status':{'Health':'OK'}}
+                state=self.server.config
+                sign=-1 if state['offset'][0]=='-' else 1
+                zone=datetime.timezone(sign*datetime.timedelta(hours=int(state['offset'][1:3]),minutes=int(state['offset'][4:])))
+                now=datetime.datetime.now(zone)+datetime.timedelta(seconds=state['ahead'])
+                data.update({'DateTime':now.isoformat(timespec='seconds'),'DateTimeLocalOffset':state['offset'],'NetworkProtocol':{'@odata.id':url+'/NetworkProtocol'}})
                 if self.remote08():
                     data['Oem']={'Lab':{'ConsolePort':console08.server_port,'Media':media_uri}}
             else:
                 return self.send_error(404)
             self.send_response(200)
+            self.send_header('ETag','"%d"'%self.server.config['rev'])
             self.send_header('Content-Type','application/json')
             self.send_header('Content-Length',str(len(json.dumps(data).encode())))
             self.end_headers()
@@ -511,6 +543,9 @@ class Service(http.server.BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header('Content-Type','application/json')
         self.send_header('Content-Length',str(len(body)))
+        # 部分廠商以自訂標頭提供製造商與型號。
+        for name,value in cfg.get('root_headers',{}).get(str(i),{}).items():
+            self.send_header(name,value)
         self.end_headers()
         self.wfile.write(body)
     def log_message(self,*args):
@@ -531,7 +566,7 @@ if __name__ == '__main__':
         server.power='On'
         server.led=None
         server.bmc_reset=server.host_reset='2026-01-01T00:00:00Z'
-        server.config={'image':'','boot':'','BMC':'2.0.1','BIOS':'1.6.0','pending':{},'ip':host,'hostname':'lab-%02d'%i,'rev':1,'lock':threading.Lock(),'accounts':{
+        server.config={'image':'','boot':'','BMC':'2.0.1','BIOS':'1.6.0','pending':{},'ip':host,'hostname':'lab-%02d'%i,'rev':1,'offset':'+00:00','ntp':False,'servers':['ntp.example.com',''],'ahead':cfg.get('clock_ahead',{}).get(str(i),0),'lock':threading.Lock(),'accounts':{
             '1':{'UserName':'operator','Enabled':True,'Locked':False,'RoleId':'Administrator'},
             '2':{'UserName':'standby','Enabled':True,'Locked':False,'RoleId':'Administrator'},
             '3':{'UserName':'viewer','Enabled':False,'Locked':False,'RoleId':'ReadOnly'}}}
@@ -555,6 +590,8 @@ if __name__ == '__main__':
             continue
         for i in range(1,len(servers)+1):
             if i not in cfg['ssdp_off']:
-                msg = (f'HTTP/1.1 200 OK\r\nST: {st}\r\nUSN: uuid:{ident(i)}::{st}\r\n'
-                       f'LOCATION: https://{host}:{cfg["base"]+i}/redfish/v1/\r\n\r\n')
+                # 標準以 AL 提供服務網址，ssdp_location 模擬改用 LOCATION 的裝置。
+                key = 'LOCATION' if i in cfg.get('ssdp_location',[]) else 'AL'
+                msg = (f'HTTP/1.1 200 OK\r\nCACHE-CONTROL:max-age=1800\r\nST:{st}\r\nUSN:uuid:{ident(i)}::{st}\r\n'
+                       f'{key}:https://{host}:{cfg["base"]+i}/redfish/v1/\r\nEXT:\r\n\r\n')
                 udp.sendto(msg.encode(),addr)

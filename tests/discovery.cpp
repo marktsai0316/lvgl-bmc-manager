@@ -18,6 +18,11 @@ int main(int argc,char** argv){
             cout<<text<<" "<<s.lab<<" "<<s.first<<" "<<s.count<<endl;endNetwork();return 0;
         }catch(const invalid_argument&){endNetwork();return 3;}
     }
+    // --announce 端點：由標準輸入讀取一則 SSDP 回應，判斷是否為該端點的 Redfish 服務。
+    if(argc==3&&string(argv[1])=="--announce"){
+        string packet{istreambuf_iterator<char>(cin),{}};
+        cout<<announces(packet,argv[2])<<endl;return 0;
+    }
     if(argc!=3||!startNetwork())return 2;
     int rc=1;
     try{
@@ -31,7 +36,7 @@ int main(int argc,char** argv){
             <<" "<<r.failed<<" "<<r.conflicts<<" "<<r.issues.size();
         for(auto& n:r.nodes)cout<<" "<<n.endpoint<<(n.announced?"+":"");
         cout<<endl;
-        for(auto& n:r.nodes)cout<<n.name<<endl;
+        for(auto& n:r.nodes)cout<<n.name<<"|"<<n.maker<<"|"<<n.model<<endl;
         rc=0;
     }catch(const exception& e){cerr<<e.what()<<endl;}
     endNetwork();

@@ -164,6 +164,7 @@ struct Client {
 #include "led_redfish.inc"
 #include "event_reader.inc"
 #include "config_reader.inc"
+#include "time_redfish.inc"
 #include "remote_reader.inc"
 #include "login_password.h"
 static Device verifyLogin(Node node,bool lab,string profile,string user,const string& password){

@@ -20,6 +20,7 @@ using SOCKET=int;
 #include <memory>
 #include <regex>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <system_error>
 using namespace std;
@@ -69,6 +70,22 @@ static size_t receive(char* data,size_t size,size_t n,void* user){
     s.append(data,size*n);
     return size*n;
 }
+// 部分 BMC 在 HTTPS 回應標頭提供製造商與型號，只供顯示，不用於判斷身分。
+static size_t makerHeader(char* data,size_t size,size_t n,void* user){
+    auto& node=*static_cast<Node*>(user);
+    string line(data,size*n);
+    auto colon=line.find(':');
+    if(colon==string::npos)return size*n;
+    string name=line.substr(0,colon),value;
+    for(char& c:name)c=tolower((unsigned char)c);
+    if(name!="x-manufacturer"&&name!="x-model")return size*n;
+    // 只保留可列印的 ASCII，避免控制字元或無效編碼進入畫面。
+    for(char c:line.substr(colon+1))if(c>=' '&&c<='~')value+=c;
+    auto first=value.find_first_not_of(' ');
+    value=first==string::npos?"":value.substr(first,value.find_last_not_of(' ')-first+1);
+    (name=="x-model"?node.model:node.maker)=value.substr(0,42);
+    return size*n;
+}
 static bool readRoot(const string& endpoint,bool lab,Node& node,bool* badCert=nullptr,const string& pin=""){
     auto route=tlsRoute(endpoint);
     if(!pin.empty()){route=TlsRoute{};route.authority=endpoint;route.pin=pin;}
@@ -80,9 +97,11 @@ static bool readRoot(const string& endpoint,bool lab,Node& node,bool* badCert=nu
         return opt && !curl_easy_setopt(c.get(),opt->id,value);
     };
     const char* ca=lab?"test.pem":getenv("BMC_CA_FILE");
+    node.maker.clear();node.model.clear();
     if(!set("URL",url.c_str()) || !set("PROXY","") || !set("FAILONERROR",1L) ||
        !set("CONNECTTIMEOUT_MS",1200L) || !set("TIMEOUT_MS",long(prefs::timeoutMs.load())) ||
        !set("NOSIGNAL",1L) || !set("WRITEFUNCTION",&receive) || !set("WRITEDATA",&body) ||
+       !set("HEADERFUNCTION",&makerHeader) || !set("HEADERDATA",&node) ||
        (route.connect && !set("CONNECT_TO",route.connect.get())) ||
        (route.pin.empty() ? ca && !set("CAINFO",ca) : !set("PINNEDPUBLICKEY",route.pin.c_str()) ||
         !set("SSL_VERIFYPEER",0L) || !set("SSL_VERIFYHOST",0L))) return false;
@@ -125,6 +144,46 @@ static Checked check(const string& ep,bool lab,bool announced){
     out.done=true;
     return out;
 }
+static const string redfishService="urn:dmtf-org:service:redfish-rest:1";
+bool announces(const string& packet,const string& endpoint){
+    istringstream in(packet);
+    string line;
+    auto next=[&]{
+        if(!getline(in,line))return false;
+        for(char& c:line)c=tolower((unsigned char)c);
+        return true;
+    };
+    auto trim=[](const string& s){
+        auto a=s.find_first_not_of(" \t\r");
+        return a==string::npos?string():s.substr(a,s.find_last_not_of(" \t\r")-a+1);
+    };
+    if(!next()||line.rfind("http/1.1 200",0)!=0)return false;
+    bool service=false,match=false;
+    while(next()){
+        auto colon=line.find(':');
+        if(colon==string::npos)continue;
+        auto name=trim(line.substr(0,colon)),value=trim(line.substr(colon+1));
+        // 服務類型可附加次版本，例如 redfish-rest:1:4。
+        if(name=="st")service=value==redfishService||value.rfind(redfishService+":",0)==0;
+        // 標準以 AL 提供服務網址。部分裝置放在 LOCATION，標準中 LOCATION 指向 UPnP 描述檔。
+        else if(name=="al"||name=="location")for(auto& url:{"https://"+endpoint,"https://"+endpoint+":443"})
+            match|=value==url||value.rfind(url+"/",0)==0;
+    }
+    return service&&match;
+}
+
+// 有多張網卡時，系統預設的多播介面不一定通往掃描範圍，改用路由表選出的介面。
+static void useRoute(SOCKET s,unsigned target){
+    SOCKET probe=socket(AF_INET,SOCK_DGRAM,0);
+    if(probe==INVALID_SOCKET)return;
+    sockaddr_in to{},local{};
+    to.sin_family=AF_INET;to.sin_port=htons(1900);to.sin_addr.s_addr=htonl(target);
+    socklen_t size=sizeof local;
+    // UDP 的 connect 只查詢路由，不送出封包。
+    if(!connect(probe,reinterpret_cast<sockaddr*>(&to),sizeof to)&&!getsockname(probe,reinterpret_cast<sockaddr*>(&local),&size))
+        setsockopt(s,IPPROTO_IP,IP_MULTICAST_IF,reinterpret_cast<const char*>(&local.sin_addr),sizeof local.sin_addr);
+    closesocket(probe);
+}
 Report discover(Scope scope,atomic_bool& cancel){
     Report out;
     vector<string> targets;
@@ -137,9 +196,12 @@ Report discover(Scope scope,atomic_bool& cancel){
     dst.sin_port=htons(scope.lab?19190:1900);
     string host=scope.lab?"127.0.0.1":"239.255.255.250";
     inet_pton(AF_INET,host.c_str(),&dst.sin_addr);
-    string st="urn:dmtf-org:service:redfish-rest:1";
     string msg="M-SEARCH * HTTP/1.1\r\nHOST: "+host+":"+to_string(ntohs(dst.sin_port))+
-        "\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\nST: "+st+"\r\n\r\n";
+        "\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\nST: "+redfishService+"\r\n\r\n";
+    // Redfish 標準建議的多播 TTL。設定失敗時沿用系統預設值。
+    int ttl=2;
+    if(s!=INVALID_SOCKET)setsockopt(s,IPPROTO_IP,IP_MULTICAST_TTL,reinterpret_cast<const char*>(&ttl),sizeof ttl);
+    if(s!=INVALID_SOCKET&&!scope.lab)useRoute(s,scope.first);
     if(s==INVALID_SOCKET || sendto(s,msg.data(),int(msg.size()),0,(sockaddr*)&dst,sizeof dst)<0)
         out.error="SSDP unavailable";
     else {
@@ -151,13 +213,8 @@ Report discover(Scope scope,atomic_bool& cancel){
             char data[4096]; int n=recv(s,data,sizeof data,0);
             if(n<=0) continue;
             string packet(data,n);
-            for(char& ch:packet) ch=tolower((unsigned char)ch);
             // 公告僅作為提示，不追蹤外部 URL。
-            if(packet.find("http/1.1 200")!=0 || packet.find(st)==string::npos) continue;
-            for(auto& ep:targets)
-                if(packet.find("location: https://"+ep+"/")!=string::npos ||
-                   (!scope.lab && packet.find("location: https://"+ep+":443/")!=string::npos))
-                    announced.insert(ep);
+            for(auto& ep:targets)if(announces(packet,ep))announced.insert(ep);
         }
     }
     if(s!=INVALID_SOCKET) closesocket(s);

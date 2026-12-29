@@ -7,7 +7,23 @@ long long audit06=0;
 string proposed06,confirm06,action06;
 bool reviewMode06=false;
 map<string,string> imported06;
-const string areas06[]={"BIOS","Network","Accounts"};
+const string areas06[]={"BIOS","Network","Accounts","Time"};
+// 以文字輸入的欄位，其餘在允許的值之間切換。
+bool typed06(const Option06& r){return area06==1||(area06==3&&r.choices.empty());}
+// 與這台電腦相差的分鐘數，四捨五入，避免傳輸時間造成誤差。
+long long clockGap06(const string& info){return (llabs(stoll(info))+30)/60;}
+string clockNote06(const string& info){
+    auto seconds=stoll(info),minutes=clockGap06(info);
+    if(!minutes)return tr("Matches this computer");
+    string span;
+    if(minutes>=1440)span=to_string(minutes/1440)+" d ";
+    if(minutes>=60)span+=to_string(minutes/60%24)+" h ";
+    return tr(seconds>0?"Ahead of this computer by":"Behind this computer by")+" "+span+to_string(minutes%60)+" min";
+}
+string clockNote06(const Config06& all){
+    for(auto& r:all.rows)if(r.property=="DateTime"&&clockGap06(r.info))return tr("BMC time")+"   "+clockNote06(r.info);
+    return "";
+}
 void reset06(){
     imported06.clear();snapshot06={};original06={};reviewMode06=false;index06=-1;offset04=0;editing=nullptr;
     proposed06.clear();confirm06.clear();powerDirty=true;
@@ -35,7 +51,8 @@ void choose06(int i){
     index06=i;reviewMode06=false;confirm06.clear();proposed06.clear();
     auto effective=r.pending.empty()?r.current:r.pending;
     if(imported06.count(r.name))proposed06=imported06.at(r.name);
-    else if(area06==1)proposed06=effective;
+    else if(r.property=="DateTimeLocalOffset"&&!sameTime06(r.property,localOffset06(),effective))proposed06=localOffset06();
+    else if(typed06(r))proposed06=effective;
     else for(auto& value:r.choices)if(value!=effective){proposed06=value;break;}
     powerMessage="Only the selected field will change.";
 }
@@ -43,8 +60,14 @@ void validate06(){
     check06();
     auto& r=snapshot06.rows.at(index06);
     if(r.etag.empty())throw runtime_error("Read only: resource has no ETag");
+    if(area06==3&&!proposed06.empty()){
+        proposed06=timeValue06(r.property,proposed06);
+        if(sameTime06(r.property,proposed06,r.current))throw runtime_error("Choose a different value");
+        if(r.property=="ProtocolEnabled"&&proposed06=="Enabled")for(auto& other:snapshot06.rows)
+            if(other.property=="NTPServers"&&other.current.empty()&&other.info.empty())throw runtime_error("Set an NTP server first");
+    }
     if(proposed06.empty()||proposed06==(r.pending.empty()?r.current:r.pending))throw runtime_error("Choose a different value");
-    if(area06!=1&&find(r.choices.begin(),r.choices.end(),proposed06)==r.choices.end())throw runtime_error("Protected account or unsupported setting");
+    if(!typed06(r)&&find(r.choices.begin(),r.choices.end(),proposed06)==r.choices.end())throw runtime_error("Protected account or unsupported setting");
     if(r.property=="IPv4StaticAddresses"){
         string addr=proposed06;
         if(scope.lab){
@@ -98,6 +121,11 @@ void poll06(){
         if(!request||result.result.find("Verified")==0)snapshot06=move(result);
     }catch(const exception& e){powerMessage=e.what();}
     if(request)logPower(request,target06,action06,powerMessage);
+    // 改時區不會修正走錯的時鐘，寫入後仍有落差時提醒。
+    if(request&&area06==3&&powerMessage.rfind("Verified",0)==0){
+        auto left=clockNote06(snapshot06);
+        if(!left.empty())powerMessage+="   "+left;
+    }
     powerDirty=true;
 }
 void boot113();
@@ -123,7 +151,7 @@ void renderConfig(){
         return;
     }
     auto it=devices.find(target06.uuid);
-    line04(52,112,661,(it==devices.end()?target06.uuid:lang10::clip(displayName(it->second),24))+" / "+target06.endpoint+" / "+target06.account,teal);
+    line04(52,112,reviewMode06?661:596,(it==devices.end()?target06.uuid:lang10::clip(displayName(it->second),24))+" / "+target06.endpoint+" / "+target06.account,teal);
     if(reviewMode06){
         line04(716,112,480,target06.uuid,muted);
         auto& r=snapshot06.rows.at(index06);
@@ -133,14 +161,15 @@ void renderConfig(){
         label(p,52,320,"CURRENT",muted);label(p,442,320,"PENDING",muted);label(p,832,320,"PROPOSED",teal);
         line04(52,360,377,r.current);line04(442,360,377,r.pending.empty()?"-":r.pending);line04(832,360,377,proposed06,teal);
         label(p,52,426,area06==0?"Writes pending BIOS settings only. No restart will be sent.":area06==1?
-            "Connection may be lost. Verify address availability and ensure local recovery access.":"Changing account access may interrupt management sessions.",0xffbb76);
+            "Connection may be lost. Verify address availability and ensure local recovery access.":area06==3?
+            "BMC services may restart briefly. A new offset does not correct a wrong clock, NTP does.":"Changing account access may interrupt management sessions.",0xffbb76);
         label(p,52,487,"A local snapshot and an audit entry will be saved. Type APPLY to confirm.",muted);
         act(52,548,160,"Edit",[]{reviewMode06=false;confirm06.clear();});
         edit04(242,548,218,confirm06,"Type here");
         act(492,548,246,"Apply one change",[]{sensitive09('c',apply06);},true);
         return;
     }
-    for(int i=0;i<3;i++)act(706+132*i,102,126,areas06[i],[i]{load06(i);},area06==i);
+    for(int i=0;i<4;i++)act(662+110*i,102,104,areas06[i],[i]{load06(i);},area06==i);
     act(1102,102,132,"Boot once",boot113);
     label(p,52,164,snapshot06.title.empty()?areas06[area06]:snapshot06.title,ink,20);
     if(area06==0&&!snapshot06.rows.empty()&&imported06.empty()){
@@ -152,15 +181,16 @@ void renderConfig(){
     for(int i=offset04;i<min(offset04+9,int(snapshot06.rows.size()));i++){
         auto& r=snapshot06.rows[i];int y=231+47*(i-offset04);
         if(i==index06)box(p,44,y,1176,40,0x1e4250,6);
-        line04(52,y+11,268,r.name);line04(330,y+11,246,r.current);
-        line04(595,y+11,438,area06==0?(imported06.empty()?(r.pending.empty()?"-":r.pending):imported06.at(r.name)):r.info,muted);
-        if(r.etag.empty()||(area06!=1&&r.choices.empty()))label(p,1060,y+11,"Protected",muted);
+        line04(52,y+11,268,area06==3?tr(r.name):r.name);line04(330,y+11,area06==3&&r.property!="DateTime"&&r.info.empty()?700:246,r.current.empty()?"-":r.current,ink,22);
+        line04(595,y+11,438,area06==0?(imported06.empty()?(r.pending.empty()?"-":r.pending):imported06.at(r.name)):r.property=="DateTime"?clockNote06(r.info):r.info,r.property=="DateTime"&&clockGap06(r.info)?0xffbb76:muted);
+        if(r.property=="DateTime")label(p,1060,y+11,"Read only",muted);
+        else if(r.etag.empty()||(!typed06(r)&&r.choices.empty()))label(p,1060,y+11,"Protected",muted);
         else act(1056,y,150,"Edit",[i]{choose06(i);},i==index06);
     }
     act(32,690,130,"Devices",[]{open06();});
     act(172,690,124,"Reload",[]{load06(area06);});
     if(index06>=0){
-        if(area06==1)edit04(314,690,336,proposed06,"Enter new value");
+        if(typed06(snapshot06.rows.at(index06)))edit04(314,690,336,proposed06,"Enter new value");
         else act(314,690,336,proposed06+"   "+LV_SYMBOL_RIGHT,[]{
             auto& options=snapshot06.rows.at(index06).choices;
             auto i=find(options.begin(),options.end(),proposed06);
