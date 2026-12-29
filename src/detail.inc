@@ -4,7 +4,7 @@ extern map<string,string> lastPower;
 vector<Node> rows;
 Node selected;
 bool managedOnly=false,confirmRemove=false;
-lv_obj_t *detail=nullptr,*profileInput,*userInput,*passwordInput,*note,*saveSwitch,*submitBtn,*summary,*listBtn,*nameLabel,*renameBtn;
+lv_obj_t *detail=nullptr,*profileInput,*userInput,*passwordInput,*note,*saveSwitch,*submitBtn,*summary,*listBtn,*nameLabel,*renameBtn,*ledBtn;
 lv_group_t* inputs;
 future<Device> pending;
 void draw();
@@ -12,6 +12,7 @@ void configure113();
 #include "monitor.inc"
 #include "controller_ui.inc"
 #include "rename_ui.inc"
+#include "led_ui.inc"
 void closeDetail(){
     if(pending.valid()) return;
     lv_textarea_set_text(passwordInput,"");
@@ -36,11 +37,13 @@ lv_obj_t* input(int x,int y,const char* title,string value,bool hidden=false){
 }
 void showSummary(){
     auto it=devices.find(selected.uuid);
-    powerShown=powerText(selected.uuid);
-    controllerRows(summary,it==devices.end()?nullptr:&it->second,powerShown);
+    powerShown=powerText(selected.uuid);summaryShown=summaryState(selected.uuid);
+    controllerRows(summary,it==devices.end()?nullptr:&it->second,
+        powerShown.empty()?"":lastPower[selected.uuid],powerLive(selected.uuid));
     if(it!=devices.end())selected.name=displayName(it->second);
     lv_label_set_text(nameLabel,selected.name.c_str());
     lv_obj_set_hidden(renameBtn,it==devices.end()||!permitted09('m',selected.uuid));
+    lv_obj_set_hidden(ledBtn,it==devices.end()||!permitted09('p',selected.uuid));
 }
 lv_obj_t *savedLabel,*credentialDialog=nullptr;
 string currentProfile(){return lv_textarea_get_text(profileInput);}
@@ -155,6 +158,46 @@ void pollRename(){
         lv_label_set_text(note,tr("Device name saved.").c_str());
     }catch(const exception& e){lv_label_set_text(note,tr(e.what()).c_str());}
 }
+// 指示燈與電源使用相同權限，送出前後都寫入稽核。
+string checkTarget(const Target&);
+future<PowerResult> ledWork;
+Target ledTarget;
+string ledWanted;
+void openLed(){
+    if(pending.valid()||ledWork.valid()||!devices.count(selected.uuid))return;
+    auto& d=devices.at(selected.uuid);
+    Target t{selected.uuid,d.node.endpoint,d.user};
+    auto blocked=permitted09('p',t.uuid)?checkTarget(t):"Skipped: access denied";
+    if(!blocked.empty()){lv_label_set_text(note,ledMessage(blocked).c_str());return;}
+    ledTarget=t;
+    ledDialog::open(displayName(d),d.node.endpoint,d.led);
+}
+void pollLed(){
+    auto wanted=ledDialog::poll();
+    if(!wanted.empty()&&!ledWork.valid()){
+        ledWanted=wanted;
+        string blocked;
+        try{
+            blocked=permitted09('p',ledTarget.uuid)?checkTarget(ledTarget):"Skipped: access denied";
+            logPower(0,ledTarget,"Indicator LED "+wanted,blocked.empty()?"Dispatching":blocked);
+            if(blocked.empty()){
+                ledWork=async(launch::async,devices.at(ledTarget.uuid).indicate,wanted);
+                lv_label_set_text(note,tr("Setting the indicator LED...").c_str());
+            }
+        }catch(const exception& e){blocked=e.what();}
+        if(!blocked.empty())lv_label_set_text(note,ledMessage(blocked).c_str());
+        return;
+    }
+    if(!ledWork.valid()||ledWork.wait_for(chrono::seconds(0))!=future_status::ready)return;
+    PowerResult result;
+    try{result=ledWork.get();}catch(...){result.result="Unknown: worker error";}
+    auto it=devices.find(ledTarget.uuid);
+    if(it!=devices.end()&&!result.state.empty())it->second.led=result.state;
+    auto text=ledMessage(result.result);
+    try{logPower(0,ledTarget,"Indicator LED "+ledWanted,result.result);}
+    catch(const exception& e){text+="   /   "+string(e.what());}
+    if(detail&&selected.uuid==ledTarget.uuid)lv_label_set_text(note,text.c_str());
+}
 void openDetail(Node n){
     if(detail) return;
     selected=n;resumeSensors=false;saveSwitch=nullptr;confirmRemove=false;
@@ -175,12 +218,11 @@ void openDetail(Node n){
     for(auto& entry:report.nodes)if(entry.uuid==n.uuid&&entry.endpoint==n.endpoint)
         source=entry.announced?"SSDP + HTTPS":"HTTPS";
     label(detail,60,172,n.endpoint+"     /     "+n.uuid+"     /     "+source,muted);
-    box(detail,60,230,540,460,panel);
     box(detail,625,230,595,460,panel);
-    label(detail,96,264,"Controller overview",teal,20);
-    summary=box(detail,96,310,492,276,panel,0);
+    summary=box(detail,60,230,540,460,panel);
+    ledBtn=lv_obj_get_parent(button(detail,322,632,250,"Set indicator LED",[](lv_event_t*){openLed();}));
     showSummary();
-    if(devices.count(n.uuid)) button(detail,96,595,215,"Remove from list",[](lv_event_t*){
+    if(devices.count(n.uuid)) button(detail,88,632,215,"Remove from list",[](lv_event_t*){
         if(pending.valid()) return;
         if(!permitted09('m',selected.uuid)||!access09::user.global()){lv_label_set_text(note,"Removal requires global device management");return;}
         if(!confirmRemove){confirmRemove=true;lv_label_set_text(note,"Click Remove again to forget this local record. Shared credentials are kept.");return;}
@@ -188,15 +230,15 @@ void openDetail(Node n){
         catch(const exception& e){lv_label_set_text(note,e.what());}
     });
     if(!access09::user.can('m')){
-        label(detail,666,264,"Read only   /   Saved sensor history",teal,20);
+        label(detail,666,254,"Read only   /   Saved sensor history",teal,20);
         passwordInput=input(666,478,"","",true);
         lv_obj_set_hidden(passwordInput,true);
         note=label(detail,60,708,"Device sign-in is restricted for this role.",muted);
         return;
     }
-    label(detail,666,264,"Credential profile",teal,20);
+    label(detail,666,254,"Credential profile",teal,20);
     Device d=devices.count(n.uuid)?devices.at(n.uuid):Device{};
-    if(!devices.empty()) button(detail,1000,249,175,"Next profile",[](lv_event_t*){
+    if(!devices.empty()) button(detail,1000,244,175,"Next profile",[](lv_event_t*){
         if(pending.valid()) return;
         vector<pair<string,string>> profiles;
         for(auto& item:devices) profiles.emplace_back(item.second.profile,item.second.user);

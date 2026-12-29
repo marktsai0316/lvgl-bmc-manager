@@ -148,7 +148,7 @@ sequenceDiagram
 | 哪個感測器異常？ | [readings.inc](../src/readings.inc) 讀值、`limits`、`samples`、`alerts` | 必須同時保留感測器識別、單位與觀測時間 |
 | 控制器記錄了什麼？ | [event_reader.inc](../src/event_reader.inc) 與 [event_store.inc](../src/event_store.inc) | 控制器事件與本機閾值轉換有不同來源，確認事件不能代替重新取樣 |
 
-感測器畫面透過 `Device.sample` 取樣。主迴圈收取結果，更新記憶體中的最新讀值，並經儲存模組維護歷史。儀表板與機櫃檢視消費已有狀態，切換畫面無須另建一組設備連線。機櫃顯示時先判斷離線，再使用健康狀態，避免把舊的正常讀值當成當下狀態。
+感測器畫面透過 `Device.sample` 取樣。取樣失敗以 `SampleError` 或 `Unreachable11` 帶回錯誤碼與路徑，由 `logSampling()` 寫入稽核。BMC 拒絕單一請求但工作階段仍有效時略過該輪，連續三輪才停止。主迴圈收取結果，更新記憶體中的最新讀值，並經儲存模組維護歷史。儀表板與機櫃檢視消費已有狀態，切換畫面無須另建一組設備連線。機櫃顯示時先判斷離線，再使用健康狀態，避免把舊的正常讀值當成當下狀態。
 
 ### 6.2 Online Trend 如何計算
 
@@ -175,6 +175,7 @@ sequenceDiagram
 | 操作 | 執行路徑 | 失敗與支援邊界 |
 | --- | --- | --- |
 | 電源與排程 | [dispatch.inc](../src/dispatch.inc) → `Device.power` → [power_redfish.inc](../src/power_redfish.inc) | 派送前重新比對權限、UUID 對應的端點、帳號、登入及探索狀態。目標變更會跳過，背景工作異常可記為 `Unknown` |
+| 指示燈 | [detail.inc](../src/detail.inc) → `Device.indicate` → [led_redfish.inc](../src/led_redfish.inc) | 與電源使用相同的權限與派送前檢查。先寫主機資源，讀回未改變時改寫同一台主機的機箱，拒絕存取時停止。有 ETag 時附上 `If-Match`，主機資源讀回相符才記為 `Verified`，其餘記下狀態碼與訊息代碼 |
 | 單台設定 | [config_ui.inc](../src/config_ui.inc) → `Device.configure` → [config_reader.inc](../src/config_reader.inc) | 依控制器支援的資源處理。變更管理位址會影響後續連線，須在新端點核對設備身分 |
 | BMC／BIOS 韌體 | [firmware_ui.inc](../src/firmware_ui.inc) → [firmware.h](../src/firmware.h) → `Device.firmwareCall` | 目前只對指定實驗環境建立派送回呼，未提供實機刷寫介面 |
 | 遠端主控台與虛擬媒體 | [remote_ui.inc](../src/remote_ui.inc) → `Device.remote` → [remote_reader.inc](../src/remote_reader.inc) | 依賴模擬器的 OEM 欄位、固定路徑與範例映像，不能當成通用 KVM 或實機掛載功能 |
@@ -223,7 +224,7 @@ erDiagram
 
 正常模式使用 `devices.sqlite`，展示模式使用 `lab.sqlite`。備份名稱以 `devices-` 或 `lab-` 區分來源。`snapshot09()` 與 `restore09()` 負責資料庫快照與還原，系統認證庫中的密碼不隨快照搬移。快照仍含設備位址、帳號、作業及設定紀錄，應按管理資料保護。
 
-啟動時指定 `--restore`，若目標資料庫已存在或備份名稱與模式不相符，程式會拒絕還原。還原先建立暫存資料庫，檢查來源結構與資料表，再將成功建立的資料庫複製到目標路徑。相容舊版備份時，允許缺少 `online_slots`、`rack_slots`、`managers`、`names` 或 `hosts`。因此還原後清單存在但機櫃空白，可能只是來源備份沒有位置資料。
+啟動時指定 `--restore`，若目標資料庫已存在或備份名稱與模式不相符，程式會拒絕還原。還原先建立暫存資料庫，檢查來源結構與資料表，再將成功建立的資料庫複製到目標路徑。相容舊版備份時，允許缺少 `online_slots`、`rack_slots`、`managers`、`names`、`hosts`、`macs` 或 `details`。因此還原後清單存在但機櫃空白，可能只是來源備份沒有位置資料。
 
 ## 10. 維護與驗證
 

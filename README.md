@@ -79,9 +79,9 @@ access_admin 不帶參數只顯示系統身分。全域 OS 管理員可新增 lo
 | 角色 | 操作 |
 |---|---|
 | Viewer | 已納管清單、歷史感測器、事件查詢 |
-| Operator | Viewer 加探索、手動輸入 BMC 密碼登入、管理裝置、電源、KVM、事件確認與匯出 |
+| Operator | Viewer 加探索、手動輸入 BMC 密碼登入、管理裝置、電源、指示燈、KVM、事件確認與匯出 |
 | Administrator | 包含設定、韌體、媒體、開機、認證、群組與稽核。群組限定時仍禁止共用認證、跨群組管理、刪除裝置、排程、稽核和備份 |
-| Custom:vdmp | 自訂權限範例。v 查閱、d 探索、m 納管與匯出、p 電源、k 主控台、c 設定與媒體、f 韌體、s 共用認證、g 群組、a 稽核與備份。須含 v。需登入 BMC 的動作也需要 d 和 m |
+| Custom:vdmp | 自訂權限範例。v 查閱、d 探索、m 納管與匯出、p 電源與指示燈、k 主控台、c 設定與媒體、f 韌體、s 共用認證、g 群組、a 稽核與備份。須含 v。需登入 BMC 的動作也需要 d 和 m |
 
 群組比對區分大小寫。規則中的路徑不含空格。受限使用者只對已納管且在授權群組及目前網段內的端點重新驗證，不能列舉其他群組。管理整個網段的 CLI 探索需要全域 d。修改權限後請重新登入。
 
@@ -153,7 +153,7 @@ Windows x64 開發測試版。提供 Redfish 探索、工作階段驗證、裝�
 3. 搜尋支援 IP、UUID、訊息或來源資源。群組含子群組，嚴重度及接收時間可循環切換。Ctrl+A 清空輸入欄。Ack 僅確認本機紀錄，不清除 BMC 的 SEL。CSV 與 JSON 匯出全部符合條件的事件到資料庫所在資料夾。notify 表示符合通知條件，不代表已送達。
 4. Windows 預設開啟系統匣通知，音效預設關閉，設定只在當次工作階段生效。系統勿擾設定可能阻擋顯示。Desktop off 不會停用已設定的外部通知。
 5. 外部通知預設關閉，Demo 不對外傳送。實機模式啟動前設定 BMC_NOTIFY=1，再指定 BMC_WEBHOOK 為 HTTPS URL 或 BMC_SMTP 為 smtps://主機:465。郵件需設定 BMC_MAIL_FROM 和 BMC_MAIL_TO 各一個地址，驗證時同時設定 BMC_MAIL_USER 及 BMC_MAIL_PASSWORD。使用受保護的程序環境，勿將秘密寫進版本庫或指令稿。傳送內容含裝置端點、嚴重度與事件訊息，請僅設定獲授權的接收端。未提供 STARTTLS、持久佇列或自動重送。
-6. 未公告 SSE 或串流失敗時以約 30 秒間隔輪詢。支援第一個 Manager 下最多四個 LogServices 的首頁內嵌紀錄，每批最多 512 筆。超過 5 分鐘或時間無法辨識的補收日誌只保存，不推播。廠商自訂欄位、跨頁回補、遠端清除與實體 BMC 仍待驗證。
+6. 未公告 SSE 或串流失敗時以約 30 秒間隔輪詢。支援第一個 Manager 下最多四個 LogServices 的內嵌紀錄，逐頁讀取。首次讀取時分批補齊舊紀錄，之後只讀第一頁與最後一頁，每批最多 512 筆。超過 5 分鐘或時間無法辨識的補收日誌只保存，不推播。廠商自訂欄位、遠端清除與實體 BMC 仍待驗證。
 7. 自動測試另用本機 TCP 18451 模擬加密郵件接收。驗證 SSE 中斷、重複抑制、恢復、確認、匯出、保存期限及本機 Webhook 與郵件接收。桌面通知及提示音仍需互動驗證。
 
 ## v0.4 群組、電源與排程
@@ -172,20 +172,49 @@ Windows x64 開發測試版。提供 Redfish 探索、工作階段驗證、裝�
 3. 點選感測器更換曲線，Compare 疊加另一個同單位感測器。輪詢間隔按鈕依序切換 5、10、30、1 秒，適用於所有使用中的裝置，重啟後回到 5 秒。最多四台並行輪詢。返回清單仍會監控，左側顯示使用中裝置、告警感測器及停止取樣數。
 4. 時段按鈕切換 5 分鐘、1 小時或 24 小時。Older、Newer 前後翻頁，Latest 回到當前。點 Export CSV 將所選感測器該時段的資料寫入資料庫所在目錄。CSV 時間為 Unix 毫秒，數值顯示至小數點後兩位，圖表用本地時間。圖形最多 320 個時間格，長時段可能略去短暫尖峰，統計採完整有效讀值。
 5. 以 + / - 調整本機 Warning、Critical，Reset limits 在下一輪恢復硬體公告門檻。設定依裝置 UUID 及感測器路徑保存，不會修改硬體。BMC 同時公告上下限時，兩側都會判斷。本機可調整上限，下限沿用 BMC 公告值，並顯示於門檻面板。只有下限時可調整下限。沒有讀值顯示 Unknown。
-   未安裝、已停用的感測器與狀態代碼另外標示，不影響整體健康，也不發出告警。狀態代碼以十六進位顯示，不畫趨勢。清單預設不列出未安裝與已停用的感測器，按「顯示未安裝／停用」可展開。超過 8 項時，拖曳清單右側捲軸或用滑鼠滾輪捲動。頁面下方顯示最後取樣時間，讀值沒有變化時，可由此確認仍在更新。
-6. 關閉 Live 開關會停止該裝置後續輪詢並釋放工作階段。重新開啟 Live 會回到登入畫面，驗證成功後自動回到 Sensors。連線失敗會停止取樣，需手動重新登入。重新啟動仍可從 Managed 讀取歷史。取樣期間定期清除超過 30 天的讀值及狀態變化，移除裝置不立即刪除歷史。
+   未安裝、已停用的感測器與狀態代碼另外標示，不影響整體健康，也不發出告警。狀態代碼以十六進位顯示，不畫趨勢。機殼入侵等只有狀態、沒有讀值的感測器同樣視為狀態代碼，但 BMC 回報 Warning 或 Critical 時會照常影響健康並告警。清單預設不列出未安裝與已停用的感測器，按「顯示未安裝／停用」可展開。超過 8 項時，拖曳清單右側捲軸或用滑鼠滾輪捲動。頁面下方顯示最後取樣時間，讀值沒有變化時，可由此確認仍在更新。
+6. 關閉 Live 開關會停止該裝置後續輪詢並釋放工作階段。重新開啟 Live 會回到登入畫面，驗證成功後自動回到 Sensors。連線失敗會停止取樣，需手動重新登入。BMC 以 401 或 403 拒絕讀取時，程式會查詢一次目前的登入是否仍有效，不重送密碼。仍有效就略過這一輪並繼續，連續三輪被拒或登入已失效則停止。停止、略過與手動關閉 Live 都會記入 Audit 的 Sensor sampling，包含錯誤碼、路徑、已完成的輪數與時間。點選 Audit 的結果可在頁面下方查看全文。重新啟動仍可從 Managed 讀取歷史。取樣期間定期清除超過 30 天的讀值及狀態變化，移除裝置不立即刪除歷史。
 
 此版支援 Chassis 指向的 Sensors 集合，包括內嵌讀值與個別成員連結。Chassis 與 Sensors 集合會逐頁讀取，最多 32 頁，且只接受同一集合的下一頁連結。清單讀不完整時，畫面會提示，整體健康不會顯示為 Normal。目前未支援舊式 Thermal / Power 資源或 OEM 專用格式。告警顯示於軟體內並記錄到 SQLite，外部通知設定見 v0.5。
 
 ## 裝置納管
 
 1. 點選清單中的裝置，開啟 Controller overview。模擬器帳號為 operator，測試密碼由展示啟動器每次隨機產生，顯示於詳情頁下方。重新啟動後請使用新的密碼。僅適用於本機模擬器。
-2. 填入 Profile name、Username、Password，按 Sign in & manage。程式先驗證憑證和裝置 UUID，再建立 Session、讀取第一個 Manager 的型號、韌體及健康狀態，儲存本機紀錄，若有 Chassis 連結則保留記憶體中的 Session 供取樣使用。驗證失敗不自動重試。
+2. 填入 Profile name、Username、Password，按 Sign in & manage。程式先驗證憑證和裝置 UUID，再建立 Session、讀取第一個 Manager 的型號、韌體、健康狀態及 BMC MAC 位址，以及主機的製造商、型號與 BIOS 版本，儲存本機紀錄，若有 Chassis 連結則保留記憶體中的 Session 供取樣使用。驗證失敗不自動重試。
 3. Save password 預設關閉。開啟時將成功驗證的密碼寫入 Windows Credential Manager 或 Linux Secret Service，覆寫同名設定檔與帳號的既有密碼。Next profile 循環選擇已納管紀錄中的設定檔和帳號。密碼留空可取用已保存的密碼，只在信任的裝置上使用。未提供獨立的設定檔編輯或刪除頁。
 4. 返回 Device list，點左側 Managed。重新啟動後仍可查閱上次成功讀取的控制器資訊與歷史取樣，重新登入才會繼續取樣。重新驗證須在當前探索結果中找到相同端點及 UUID。
-5. 在詳情連按兩次 Remove from list 只移除本機紀錄。共用密碼可用 Forget password 另行刪除。
+5. 登入後按 Set indicator LED，可將主機的識別指示燈設為 Lit（亮起）、Blinking（閃爍）或 Off（關閉），以便在機櫃中找到裝置。按下選項就會立即送出，Cancel 不送出。需要電源權限。程式先寫主機資源（Systems），讀回未改變時再改寫同一台主機的機箱（Chassis），各送一次並讀回確認。結果與 BMC 回應的錯誤碼顯示在頁面下方並記入稽核。
+6. 在詳情連按兩次 Remove from list 只移除本機紀錄。共用密碼可用 Forget password 另行刪除。
 
-Windows 預設資料夾為 %APPDATA%/LVGL/BMCManager，亦可將 BMC_DATA_DIR 指向既有且僅限本人存取的資料夾。lab.sqlite 與 devices.sqlite 分開保存模擬及實機清單。SQLite 含端點、UUID、顯示名稱、設定檔、帳號、型號、韌體與健康狀態，不含密碼或 Token。設定檔名稱與帳號限英文、數字、空格和 _-.@，最多 48 字元。使用者介面目前以英文和 ASCII 輸入為主。
+### Profile（設定檔名稱）
+
+Profile 是自訂的登入標籤，用來區分和找回存在本機的密碼。它不是 BMC 上的設定，也不會傳給 BMC，實際登入使用 Username 和密碼。Profile 與 Username 合起來對應一筆已儲存的密碼，兩者都必須填寫。
+
+| 情況 | 建議填法 |
+| --- | --- |
+| 多台 BMC 的帳號和密碼都相同 | 使用同一個 Profile，密碼只需儲存一次 |
+| 帳號相同但密碼不同 | 使用不同的 Profile，例如 `RackA`、`RackB`，避免互相覆寫 |
+
+1. 第一次登入：自訂 Profile name，填入 BMC 的 Username 和 Password。需要保存密碼時開啟 Save password，按 Sign in & manage，再按 Verify and save。登入成功後才會儲存。
+2. 再次登入：已納管的裝置會帶入上次的 Profile 和 Username。顯示 Password saved: Yes 時，密碼留空即可登入。
+3. 在其他裝置沿用：按 Next profile 依序切換已納管裝置用過的 Profile 和 Username。切換時會清空密碼欄，不會自動登入。
+4. BMC 密碼變更後：輸入新密碼，按 Update password，確認後以新密碼登入，成功才取代原有的儲存值。這不會變更 BMC 上的密碼，共用同一組 Profile 和 Username 的裝置都會改用新值。
+5. 刪除已儲存的密碼：按 Forget password，核對共用裝置清單後按 Confirm forget。裝置紀錄和 BMC 帳號不受影響，共用的裝置下次登入都要重新輸入密碼。
+
+裝置紀錄只保存 Profile 和 Username，密碼存放在 Windows Credential Manager。模擬模式與實機的密碼分開儲存，相同的 Profile 名稱不會互相影響。儲存、更新、刪除或使用已存密碼需要認證管理權限，沒有權限的帳號只能每次手動輸入密碼。改用另一個 Profile 登入成功後，該裝置會改記新的 Profile，原有的已存密碼仍會保留。
+
+在 Windows Credential Manager 中，實機密碼的名稱為 `LvglBmcManager/Devices/<Profile>/<Username>`，模擬模式為 `LvglBmcManager/Lab/<Profile>/<Username>`。
+
+#### 刪除 Profile
+
+程式沒有單獨刪除 Profile 的按鈕。Profile 只是已存密碼與裝置紀錄中的名稱，依下列順序清除：
+
+1. 在裝置詳情填入要刪除的 Profile 和 Username，按 Forget password，核對共用裝置清單後按 Confirm forget，刪除已儲存的密碼。
+2. 將使用它的每台裝置改用其他 Profile 重新登入，或連按兩次 Remove from list 移除裝置。沒有裝置使用後，Next profile 就不再出現該名稱。
+
+移除裝置需要全域的裝置管理權限，並會一併刪除該裝置的自訂名稱、群組和機櫃位置。若已先改用其他 Profile，舊密碼仍留在本機，可在任一裝置詳情手動填回舊的 Profile 和 Username，再按 Forget password 刪除。
+
+Windows 預設資料夾為 %APPDATA%/LVGL/BMCManager，亦可將 BMC_DATA_DIR 指向既有且僅限本人存取的資料夾。lab.sqlite 與 devices.sqlite 分開保存模擬及實機清單。SQLite 含端點、UUID、MAC 位址、顯示名稱、設定檔、帳號、型號、韌體、BIOS 版本與健康狀態，不含密碼或 Token。設定檔名稱與帳號限英文、數字、空格和 _-.@，最多 48 字元。使用者介面目前以英文和 ASCII 輸入為主。
 
 ## 管理網段
 

@@ -4,6 +4,7 @@
 #include <iostream>
 #include <codecvt>
 #include <locale>
+#include <set>
 #include "build_info.h"
 #include <sstream>
 using namespace std;
@@ -13,8 +14,10 @@ extern "C" const char* OpenSSL_version(int);
 #include "discovery.h"
 #include "trust_ui.inc"
 #include "manage.h"
+int hue(string);
 #include "controller_ui.inc"
 #include "rename_ui.inc"
+#include "led_ui.inc"
 #include "scroll_ui.inc"
 #include "ime_ui.inc"
 #include "about.inc"
@@ -265,6 +268,28 @@ int main(int argc,char** argv){
                 check(renameDialog::poll()==renameDialog::Save&&renameDialog::text.size()==120);
             }
             {
+                for(string current:{"Lit","","VendorSpecific"}){
+                    ledDialog::open(u8"機房 A 伺服器","192.0.2.10",current);
+                    auto top=ledDialog::shade;lv_refr_now(display);bounds(bounds,top);
+                    auto card=lv_obj_get_child(top,0),hint=lv_obj_get_child(card,7);
+                    check(lv_obj_get_child_count(card)==10&&lv_obj_get_y(hint)+lv_obj_get_height(hint)<=lv_obj_get_y(lv_obj_get_child(card,8)));
+                    if(argc==2&&string(argv[1])=="--preview"&&width==1440&&current=="Lit"){
+                        auto image=SDL_CreateRGBSurfaceWithFormatFrom(&screen[287][410],620,326,32,1440*4,SDL_PIXELFORMAT_RGB888);
+                        check(image&&SDL_SaveBMP(image,("led-"+id+".bmp").c_str())==0);
+                        SDL_FreeSurface(image);
+                    }
+                    check(ledDialog::poll().empty()&&ledDialog::shade);
+                    if(current.empty())lv_obj_send_event(ledDialog::cancelButton,LV_EVENT_CLICKED,nullptr);
+                    else if(current=="Lit")lv_obj_send_event(ledDialog::choices.at("Off"),LV_EVENT_CLICKED,nullptr);
+                    else{SDL_Event e{};e.type=SDL_KEYDOWN;e.key.keysym.sym=SDLK_ESCAPE;ledDialog::key(e);}
+                    check(ledDialog::poll()==(current=="Lit"?"Off":"")&&!ledDialog::shade&&ledDialog::poll().empty());
+                }
+                set<string> messages;
+                for(auto result:{"Verified: Off > Lit","Skipped: already set","Skipped: unsupported","Skipped: sign in required","Skipped: not discovered",
+                    "Skipped: preflight failed","Rejected: access denied","Rejected: HTTP 405","Accepted: not verified","Unknown: check device"})messages.insert(ledMessage(result));
+                check(messages.size()==10&&ledMessage("Rejected: HTTP 405").find("HTTP 405")!=string::npos);
+            }
+            {
                 // 以模擬滑鼠拖曳捲軸。
                 static lv_point_t mouse;static bool down;
                 auto pointer=lv_indev_create();
@@ -292,35 +317,69 @@ int main(int argc,char** argv){
             {
                 // 與裝置詳情頁相同的位置與大小。
                 auto page=box(lv_screen_active(),0,0,1280,800,0x0a1525,0);
-                box(page,60,230,540,460,panel);
-                label(page,96,264,"Controller overview",teal,20);
-                auto area=box(page,96,310,492,276,panel,0);
+                auto area=box(page,60,230,540,460,panel);
+                auto removal=lv_obj_get_parent(button(page,88,632,215,"Remove from list",[](lv_event_t*){}));
                 Device d{{"00000000-0000-4000-8000-000000000001","AMI","192.0.2.30",false},"Lab","operator","Lab Controller","2.0.1","OK"};
-                auto fits=[&]{
-                    lv_refr_now(display);bounds(bounds,area);
-                    for(uint32_t n=0;n<lv_obj_get_child_count(area);n++){
-                        auto o=lv_obj_get_child(area,n);
-                        check(lv_obj_get_y(o)+lv_obj_get_height(o)<=lv_obj_get_height(area));
+                vector<string> texts;
+                // 文字不可超出面板或彼此重疊，也不可碰到下方按鈕。
+                auto view=[&](const Device* device,const char* power,bool live){
+                    controllerRows(area,device,power,live);
+                    lv_refr_now(display);bounds(bounds,page);
+                    lv_area_t limit;lv_obj_get_coords(removal,&limit);
+                    vector<lv_area_t> used;texts.clear();
+                    auto walk=[&](auto& self,lv_obj_t* parent)->void{
+                        for(uint32_t n=0;n<lv_obj_get_child_count(parent);n++){
+                            auto o=lv_obj_get_child(parent,n);self(self,o);
+                            if(!lv_obj_check_type(o,&lv_label_class))continue;
+                            lv_area_t c,outer;lv_obj_get_coords(o,&c);lv_obj_get_coords(parent,&outer);
+                            check(c.x1>=outer.x1&&c.x2<=outer.x2&&c.y1>=outer.y1&&c.y2<=outer.y2&&c.y2<limit.y1);
+                            for(auto& other:used)check(c.x2<other.x1||c.x1>other.x2||c.y2<other.y1+3||c.y1+3>other.y2);
+                            used.push_back(c);texts.push_back(lv_label_get_text(o));
+                        }
+                    };
+                    walk(walk,area);
+                    // 狀態卡的文字不可碰到右側圖示。
+                    if(device)for(int n=2;n<5;n++){
+                        auto tile=lv_obj_get_child(area,n);check(lv_obj_get_child_count(tile)==3);
+                        auto icon=lv_obj_get_child(tile,2);
+                        check(lv_obj_get_x(lv_obj_get_child(tile,1))+lv_obj_get_width(lv_obj_get_child(tile,1))+3<=lv_obj_get_x(icon));
                     }
                 };
-                controllerRows(area,nullptr,"");fits();
-                controllerRows(area,&d,"");fits();
-                check(string(lv_label_get_text(lv_obj_get_child(area,2)))=="-");
-                d.manager={"BMC","Manager","A0B0C0D0-A0B0-4C0D-8A0B-A0B0C0D0A0B0"};
-                d.host={"Lab Systems","Lab Server",d.manager.uuid};d.hostRead=true;
-                auto stale=tr("On")+"   /   "+tr("Last known");
-                controllerRows(area,&d,stale);fits();
-                check(lv_obj_get_child_count(area)==21&&string(lv_label_get_text(lv_obj_get_child(area,20)))==stale);
-                // 標題不可碰到數值，UUID 必須完整顯示。
-                for(int n=1;n<21;n+=2)check(lv_obj_get_width(lv_obj_get_child(area,n))<=128);
-                check(string(lv_label_get_text(lv_obj_get_child(area,6)))==d.manager.uuid);
-                lv_point_t need;
-                lv_text_get_size(&need,d.manager.uuid.c_str(),lang10::font(14),0,0,LV_COORD_MAX,LV_TEXT_FLAG_NONE);
-                check(need.x<=lv_obj_get_width(lv_obj_get_child(area,6)));
-                if(argc==2&&string(argv[1])=="--preview"&&width==1280){
+                auto shown=[&](const string& s){return count(texts.begin(),texts.end(),s);};
+                auto save=[&](const string& name){
+                    if(argc!=2||string(argv[1])!="--preview"||width!=1280)return;
+                    lv_refr_now(display);
                     auto image=SDL_CreateRGBSurfaceWithFormatFrom(&screen[230][60],540,460,32,1440*4,SDL_PIXELFORMAT_RGB888);
-                    check(image&&SDL_SaveBMP(image,("controller-"+id+".bmp").c_str())==0);
+                    check(image&&SDL_SaveBMP(image,(name+"-"+id+".bmp").c_str())==0);
                     SDL_FreeSurface(image);
+                };
+                view(nullptr,"",false);check(shown(tr("Not managed yet"))==1);save("controller-empty");
+                // 舊版納管的裝置：MAC 與四個主機欄位尚未讀取。
+                view(&d,"",false);check(shown(tr("Sign in again to read"))==5&&shown("-")==3&&!shown(tr("Unknown"))&&shown(tr("Sign in first"))==2);
+                save("controller-signin");
+                d.manager={"BMC","Manager","A0B0C0D0-A0B0-4C0D-8A0B-A0B0C0D0A0B0"};
+                d.host={"Lab Systems Co., Ltd.","Lab Server",d.manager.uuid,"1.6.0"};d.hostRead=true;
+                d.led="Blinking";
+                view(&d,"On",false);check(shown(tr("Sign in again to read"))==2&&shown(tr("Last successful read"))==1&&shown("-")==0);
+                save("controller-unread");
+                d.macRead=d.biosRead=true;
+                view(&d,"On",true);check(shown("-")==1&&shown(tr("Power and LED update live"))==1&&!shown(tr("Last successful read"))&&!shown(tr("Sign in again to read")));
+                d.manager.mac="02:00:00:00:00:0A / 02:00:00:00:00:0B";
+                for(string health:{"Warning","Critical","","OK"}){
+                    d.health=health;d.led=health=="Critical"?"Blinking":health=="OK"?"Lit":health.empty()?"":"Off";
+                    view(&d,health.empty()?"":health=="Critical"?"Off":"On",health!="Warning");
+                    check(shown(tr(health=="OK"?"Normal":health.empty()?"Unknown":health))==1&&!shown(tr("Sign in first"))&&shown("-")==(health.empty()?2:0));
+                    if(health=="Critical")save("controller-critical");
+                }
+                d.led="OEM";view(&d,"On",true);check(shown("OEM")==1);d.led="VendorSpecificIndicatorState";view(&d,"On",true);d.led="Unknown";view(&d,"On",true);check(shown(tr("Unknown"))==1);
+                d.led="Lit";view(&d,"On",true);
+                check(shown(tr("On"))+shown(tr("Lit"))==(tr("On")==tr("Lit")?4:2)&&shown(d.manager.uuid)==2&&shown(d.manager.mac)==1&&shown("1.6.0")==1); // 省略時文字會改變
+                save("controller");
+                {
+                    auto theme=prefs::saved[prefs::Theme];prefs::saved[prefs::Theme]=!theme;
+                    lv_obj_set_style_bg_color(area,lv_color_hex(prefs::color(panel)),0);
+                    view(&d,"On",true);save("controller-other");
+                    prefs::saved[prefs::Theme]=theme;
                 }
                 lv_obj_delete(page);
             }

@@ -28,7 +28,47 @@ void decodeStream(const string& bytes,EventBatch& out){
         cJSON_ArrayForEach(e,entries)decodeEvent(e,"SSE",out);
     }
 }
-EventBatch receiveEvents(Client& c,const string& manager,bool stream,bool poll){
+// 記住日誌讀到哪一頁。日誌會持續增加，每次都從頭讀會加重 BMC 負擔。
+struct LogMark {
+    double count=0;
+    string query;
+};
+// 每次讀第一頁與上次最後一頁之後的內容，兩種排序都能取得新紀錄。筆數較多時分次補齊。
+void readLog(Client& c,const string& path,LogMark& mark,EventBatch& out){
+    double count=0;
+    auto take=[&](const string& query,bool& valid){
+        auto page=c.get(path,query);
+        auto rows=cJSON_GetObjectItemCaseSensitive(page.get(),"Members");
+        valid=cJSON_IsArray(rows);
+        cJSON* row=nullptr;
+        cJSON_ArrayForEach(row,rows)decodeEvent(row,"Log",out);
+        auto total=cJSON_GetObjectItemCaseSensitive(page.get(),"Members@odata.count");
+        if(cJSON_IsNumber(total))count=total->valuedouble;
+        auto next=cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(page.get(),"Members@odata.nextLink"));
+        string link=next?next:"";
+        if(link.rfind(path+"?",0)!=0)return string();
+        link.erase(0,path.size()+1);
+        return Client::pageQuery(link)?link:string();
+    };
+    bool valid=false;
+    auto query=take("",valid);
+    if(!valid)return;
+    out.polled=true;
+    if(count<mark.count)mark={}; // 日誌已清除，重新讀取
+    if(!query.empty()&&!mark.query.empty())query=mark.query;
+    set<string> visited;
+    try{
+        while(!query.empty()&&visited.size()<32&&visited.insert(query).second){
+            auto next=take(query,valid);
+            if(!valid)break;
+            mark.query=query;
+            query=next;
+            if(out.entries.size()>=200){if(!next.empty())mark.query=next;break;}
+        }
+        mark.count=count;
+    }catch(const RequestError&){mark={};throw;}
+}
+EventBatch receiveEvents(Client& c,const string& manager,bool stream,bool poll,map<string,LogMark>& marks){
     EventBatch out;
     if(stream)try{
         auto svc=c.get("/redfish/v1/EventService");
@@ -52,12 +92,7 @@ EventBatch receiveEvents(Client& c,const string& manager,bool stream,bool poll){
             auto log=c.get(url);
             auto path=field(cJSON_GetObjectItem(log.get(),"Entries"),"@odata.id");
             if(path.find(url+"/")!=0)continue;
-            auto page=c.get(path);
-            auto rows=cJSON_GetObjectItem(page.get(),"Members");
-            if(!cJSON_IsArray(rows))continue;
-            cJSON* row=nullptr;
-            cJSON_ArrayForEach(row,rows)decodeEvent(row,"Log",out);
-            out.polled=true;
+            readLog(c,path,marks[path],out);
         }
     }catch(const exception&){}
     stable_sort(out.entries.begin(),out.entries.end(),[](auto& a,auto& b){return a.created<b.created;});

@@ -5,8 +5,9 @@ struct Stream {
     Uint32 due=0;
     int count=0;
     bool offline=false;
-    long long sampled=0;
-    string error;
+    long long sampled=0,started=0;
+    int skipped=0; // 連續略過的輪數
+    string error,reason; // reason 是停止原因的細節
 };
 map<string,Stream> streams;
 lv_obj_t *monitor=nullptr;
@@ -21,6 +22,14 @@ bool testing=false;
 #include "scroll_ui.inc"
 long long nowMs(){
     return chrono::duration_cast<chrono::milliseconds>(chrono::system_clock::now().time_since_epoch()).count();
+}
+// 停止或略過取樣時寫入稽核，供事後判斷原因。寫入失敗時顯示在畫面上。
+void logSampling(const string& id,const string& text){
+    auto& d=devices.at(id);
+    auto& st=streams[id];
+    auto seconds=st.started?(nowMs()-st.started)/1000:0;
+    try{logPower(0,{id,d.node.endpoint,d.user},"Sensor sampling",text+"; after "+to_string(st.count)+" rounds, "+to_string(seconds)+" s");}
+    catch(const exception& e){feedback=e.what();}
 }
 string fmt(double v){
     if(!isfinite(v)) return "--";
@@ -152,8 +161,10 @@ void renderSensors(){
         }
         if(!devices.count(selected.uuid)){dirty=true;return;}
         auto& d=devices.at(selected.uuid);
-        d.sample={};d.power={};d.events={};d.configure={};d.firmwareCall={};d.remote={};
-        dirty=true;feedback="Monitoring stopped. Sign in again to resume.";
+        feedback="Monitoring stopped. Sign in again to resume.";
+        if(d.sample)logSampling(selected.uuid,"Stopped: Live turned off");
+        d.sample={};d.power={};d.indicate={};d.events={};d.configure={};d.firmwareCall={};d.remote={};
+        dirty=true;
     });
     button(monitor,850,76,120,"Older",[](lv_event_t*){
         long long width=60000LL*minutes[windowIndex];
@@ -168,7 +179,10 @@ void renderSensors(){
     });
     button(monitor,1114,76,134,"Latest",[](lv_event_t*){frozenEnd=0;dirty=true;});
     if(stream.error.empty()&&values.partial)label(monitor,34,86,"Sensor list incomplete",0xf7bf65);
-    else label(monitor,34,86,stream.error.empty()?(live?"Redfish   /   "+selected.endpoint:"Saved readings  /  Sign in to resume polling"):stream.error,stream.error.empty()?muted:0xff747b);
+    else if(!stream.error.empty()){
+        auto text=label(monitor,34,86,tr(stream.error)+(stream.reason.empty()?"":"   /   "+stream.reason),0xff747b);
+        lv_obj_set_size(text,800,36);lv_label_set_long_mode(text,LV_LABEL_LONG_MODE_DOTS);
+    }else label(monitor,34,86,live?"Redfish   /   "+selected.endpoint:"Saved readings  /  Sign in to resume polling",muted);
     if(values.empty()){label(monitor,36,160,live?"Waiting for the first sample...":"No saved readings",ink,20);return;}
     focusIndex=min(focusIndex,values.size()-1);
     auto list=listedSensors(values,showInactive);
@@ -281,12 +295,20 @@ void openSensors(){
 
 // 停止輪詢後，電源只是最後一次讀到的狀態。
 string powerShown;
+bool powerLive(const string& id){
+    auto d=devices.find(id);
+    return d!=devices.end()&&d->second.sample&&streams[id].error.empty();
+}
 string powerText(const string& id){
     auto it=lastPower.find(id);
     if(it==lastPower.end()||it->second.empty())return "";
+    return tr(it->second)+(powerLive(id)?"":"   /   "+tr("Last known"));
+}
+// 電源、指示燈或連線狀況改變時才重畫總覽。
+string summaryShown;
+string summaryState(const string& id){
     auto d=devices.find(id);
-    bool live=d!=devices.end()&&d->second.sample&&streams[id].error.empty();
-    return tr(it->second)+(live?"":"   /   "+tr("Last known"));
+    return powerText(id)+"\n"+(d==devices.end()?"":d->second.led)+(powerLive(id)?"\n1":"\n0");
 }
 void showSummary();
 void pollStreams(){
@@ -302,26 +324,32 @@ void pollStreams(){
                 auto sampleTime=nowMs();
                 record(entry.first,batch,sampleTime);
                 sensorEvents05(entry.first,st.latest,batch,sampleTime);
-                lastPower[entry.first]=batch.power;
-                st.latest=move(batch);st.count++;st.error.clear();st.offline=false;st.sampled=sampleTime;
+                lastPower[entry.first]=batch.power;d.led=batch.led;
+                st.latest=move(batch);st.count++;st.skipped=0;st.error.clear();st.offline=false;st.sampled=sampleTime;
             }catch(const Unreachable11& e){
-                st.offline=true;st.error=e.what();
+                st.offline=true;st.error=e.what();st.reason=e.detail;
                 try{observe112(entry.first,nowMs(),false);}
                 catch(const exception& err){st.error+=" / "+string(err.what());}
-            }catch(const exception& e){st.error=e.what();}
+            }catch(const SampleError& e){
+                // 登入仍有效時略過這一輪。連續三輪被拒則停止，避免持續送出不被允許的請求。
+                if(e.retry&&++st.skipped<3)logSampling(entry.first,"Skipped: "+e.detail);
+                else{st.error=e.what();st.reason=e.detail;}
+            }catch(const exception& e){st.error=e.what();st.reason.clear();}
+            if(!st.error.empty()&&d.sample)logSampling(entry.first,"Stopped: "+(st.reason.empty()?st.error:st.reason));
             refresh=true;
             st.due=SDL_GetTicks()+(testing?35:period*1000);
             if(monitor&&selected.uuid==entry.first)dirty=true;
             busy--;
         }
-        if(!st.error.empty()){d.sample={};d.power={};d.events={};d.configure={};d.firmwareCall={};d.remote={};continue;}
+        if(!st.error.empty()){d.sample={};d.power={};d.indicate={};d.events={};d.configure={};d.firmwareCall={};d.remote={};continue;}
         if(!d.sample)continue;
         if(busy<4&&!st.job.valid()&&(!st.due||SDL_TICKS_PASSED(SDL_GetTicks(),st.due))&&(!testing||st.count<16)){
+            if(!st.started)st.started=nowMs();
             st.job=async(launch::async,d.sample);busy++;
         }
     }
     if(refresh && !detail)draw();
-    if(detail&&powerShown!=powerText(selected.uuid))showSummary();
+    if(detail&&summaryShown!=summaryState(selected.uuid))showSummary();
     // 拖曳捲軸時先不重建畫面，放開後再更新。
     if(monitor&&dirty&&!listBar::held){
         try{renderSensors();}

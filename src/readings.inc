@@ -32,6 +32,7 @@ static Samples collectSensors(Client& c,const string& path){
         auto link=field(item,"@odata.id");
         if(link.find("/redfish/v1/Chassis/")!=0){out.partial=true;return;}
         auto board=c.get(link);
+        if(out.led.empty())out.led=dashboardPower::indicator(board.get());
         auto uri=field(cJSON_GetObjectItem(board.get(),"Sensors"),"@odata.id");
         if(uri.empty()) return;
         bool all=readMembers(c,uri,[&](cJSON* entry){
@@ -54,10 +55,15 @@ static Samples collectSensors(Client& c,const string& path){
                 swap(s.warn,s.lowWarn);swap(s.critical,s.lowCritical);
                 s.low=isfinite(s.warn)||isfinite(s.critical);
             }
-            auto status=field(cJSON_GetObjectItem(obj,"Status"),"State");
+            auto condition=cJSON_GetObjectItem(obj,"Status");
+            auto status=field(condition,"State"),health=field(condition,"Health");
+            bool limited=isfinite(s.warn)||isfinite(s.critical)||isfinite(s.lowWarn)||isfinite(s.lowCritical);
             if(status=="Absent"||status=="Disabled")s.fixed=status;
             else if(isfinite(s.value)&&s.unit.empty()&&field(obj,"ReadingType").empty()&&!cJSON_IsObject(th))
                 s.fixed="Code"; // 沒有單位、類型及門檻的數字是狀態代碼。
+            else if(!isfinite(s.value)&&s.unit.empty()&&field(obj,"ReadingType").empty()&&!limited)
+                // 機殼入侵等狀態型感測器沒有讀值，只有 BMC 回報異常時才影響健康。
+                s.fixed=health=="Warning"||health=="Critical"?health:"Code";
             out.push_back(s);
         });
         if(!all)out.partial=true;

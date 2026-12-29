@@ -28,12 +28,13 @@ with tempfile.TemporaryDirectory() as tmp:
                 rows = db.execute("SELECT id,previous,current FROM alerts WHERE uuid=? ORDER BY ms,rowid", (device,))
                 return {(sensor.rsplit("/", 1)[1], before, after) for sensor, before, after in rows}
             faults = {("RailLow", "OK", "Warning"), ("RailDead", "OK", "Critical")}
-            fresh = faults|{("RailHigh", "OK", "Warning"), ("Silent", "OK", "Unknown"), ("CPU", "OK", "Absent")}
+            fresh = faults|{("RailHigh", "OK", "Warning"), ("Silent", "OK", "Unknown"), ("CPU", "OK", "Absent"), ("Alarm", "OK", "Critical")}
             if changes("fresh")!=fresh:
                 raise RuntimeError(f"Unexpected changes: {changes('fresh')}")
             upgraded = {("RailLow", "OK", "Warning"), ("RailDead", "OK", "Critical"),
                         ("RailHigh", "OK", "Warning"), ("Silent", "OK", "Unknown"),
-                        ("Slot", "OK", "Unknown"), ("Spare", "OK", "Unknown")}
+                        ("Slot", "OK", "Unknown"), ("Spare", "OK", "Unknown"),
+                        ("Alarm", "OK", "Unknown"), ("Alarm", "Unknown", "Critical")}
             if changes("upgraded")!=upgraded:
                 raise RuntimeError(f"Unexpected upgrade changes: {changes('upgraded')}")
         finally:

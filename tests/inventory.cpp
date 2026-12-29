@@ -1,5 +1,6 @@
 #include "manage.h"
 #include "host_power.h"
+#include "bmc_mac.h"
 #include "sensors.h"
 #include <memory>
 #include "access.h"
@@ -106,8 +107,42 @@ int dashboardCheck(){
         verify09(dashboardPower::read(root.get(),fetch)==(state=="PoweringOn"?"":state));
     }
     verify09(dashboardPower::locate(root.get(),fetch)=="/redfish/v1/Systems/Host"&&reads==3);
+    for(auto& c:{make_pair(R"({"IndicatorLED":"Lit"})","Lit"),make_pair(R"({"IndicatorLED":"Blinking","LocationIndicatorActive":false})","Blinking"),
+        make_pair(R"({"IndicatorLED":"Off"})","Off"),make_pair(R"({"LocationIndicatorActive":true})","Lit"),
+        make_pair(R"({"IndicatorLED":"Unknown","LocationIndicatorActive":false})","Off"),make_pair(R"({"IndicatorLED":"Unknown"})","Unknown"),make_pair(R"({"IndicatorLED":"On"})","On"),
+        make_pair(R"({"IndicatorLED":null,"LocationIndicatorActive":null})",""),make_pair("{}","")})
+        verify09(dashboardPower::indicator(parse(c.first).get())==c.second);
     collection=R"({"Members":[{},{}]})";
     verify09(dashboardPower::read(root.get(),fetch).empty()&&reads==3);
+    {
+        // BMC 的 MAC：固定取自 eth0。沒有 eth0 時才看連線位址所在的介面，無法判斷時列出全部。
+        const string base="/redfish/v1/Managers/Self",net=base+"/EthernetInterfaces";
+        auto manager=parse((R"({"EthernetInterfaces":{"@odata.id":")"+net+"\"}}").c_str());
+        map<string,string> ports{{"usb0",R"({"MACAddress":"02-00-00-00-00-0a","IPv4Addresses":[{"Address":"198.51.100.1"}]})"},
+            {"eth0",R"({"MACAddress":"02:00:00:00:00:0b","IPv4Addresses":[{"Address":"192.0.2.30"}]})"},
+            {"eth1",R"({"MACAddress":"02:00:00:00:00:0c","IPv4Addresses":[{"Address":"192.0.2.31"},{"Address":"192.0.2.3"}]})"}};
+        string list=R"({"Members":[{"@odata.id":")"+net+"/usb0\"},{\"@odata.id\":\""+net+"/eth1/\"},{\"@odata.id\":\"/redfish/v1/Systems/Self\"},{}]}";
+        vector<string> calls;
+        auto get=[&](const string& path){
+            calls.push_back(path);
+            if(path==net)return parse(list.c_str());
+            verify09(path.find(net+"/")==0||path.find("/redfish/v1/Managers/Other/")==0);
+            auto id=path.substr(path.rfind('/',path.size()-2)+1);if(id.back()=='/')id.pop_back();
+            auto it=ports.find(id);return parse(it==ports.end()||path.find(net)?"":it->second.c_str());
+        };
+        auto mac=[&](const char* ip){calls.clear();return bmcMac::read(manager.get(),base+"/",ip,get);};
+        verify09(mac("192.0.2.3")=="02:00:00:00:00:0B"&&calls==vector<string>{net+"/eth0"}); // 連線經由 eth1 時仍取 eth0，也不讀其他介面
+        ports["eth0"]=R"({"MACAddress":"00:00:00:00:00:00","PermanentMACAddress":"02:00:00:00:00:0d"})";
+        verify09(mac("192.0.2.3")=="02:00:00:00:00:0D");
+        ports.erase("eth0");
+        verify09(mac("192.0.2.3")=="02:00:00:00:00:0C");
+        verify09(mac("192.0.2.9")=="02:00:00:00:00:0A / 02:00:00:00:00:0C");
+        ports["usb0"]="";verify09(mac("192.0.2.9")=="02:00:00:00:00:0C");
+        ports["eth1"]=R"({"MACAddress":"unknown"})";verify09(mac("192.0.2.3").empty());
+        list="{}";verify09(mac("192.0.2.3").empty());
+        verify09(bmcMac::read(manager.get(),"/redfish/v1/Managers/Other","192.0.2.3",get).empty());
+        auto none=parse("{}");verify09(bmcMac::read(none.get(),base,"192.0.2.3",get).empty());
+    }
     cout<<"Dashboard: scoped alerts, deduplication, recovery, host power OK"<<endl;
     return 0;
 }
@@ -130,8 +165,8 @@ int main(int argc,char** argv){
         for(auto& n:r.nodes){
             auto t=Clock09::now();
             Device d{n,"Test09","operator","Lab","1","OK"};
-            d.manager={"BMC","Manager","m-"+n.uuid};
-            d.host={"Maker","Server","s-"+n.uuid};d.hostRead=true;
+            d.manager={"BMC","Manager","m-"+n.uuid,"02:00:00:00:00:01"};d.macRead=true;
+            d.host={"Maker","Server","s-"+n.uuid,"F1a"};d.hostRead=d.biosRead=true;
             storeDevice(d);
             times.push_back(ms09(t));
         }
@@ -174,7 +209,9 @@ int main(int argc,char** argv){
         try{restore09("backup.sqlite");return 5;}catch(const runtime_error&){}
         verify09(loadDevices().size()==count);
         auto same=[&](const Device& d){return d.manager.type=="BMC"&&d.manager.name=="Manager"&&d.manager.uuid=="m-"+first.uuid&&
-            d.hostRead&&d.host.manufacturer=="Maker"&&d.host.model=="Server"&&d.host.uuid=="s-"+first.uuid;};
+            d.macRead&&d.manager.mac=="02:00:00:00:00:01"&&
+            d.hostRead&&d.host.manufacturer=="Maker"&&d.host.model=="Server"&&d.host.uuid=="s-"+first.uuid&&
+            d.biosRead&&d.host.bios=="F1a";};
         verify09(same(loaded.at(first.uuid))&&same(restored.at(first.uuid)));
         verify09(displayName(loaded.at(first.uuid))==first.name&&displayName(restored.at(first.uuid))==u8"機房 A");
         // 重新登入會覆寫裝置紀錄，自訂名稱不受影響。清空後恢復回報的名稱。
@@ -183,14 +220,14 @@ int main(int argc,char** argv){
         renameDevice(first.uuid,"");
         verify09(displayName(loadDevices().at(first.uuid))==first.name);
         closeInventory();
-        // 舊版備份沒有 managers、names 與 hosts 資料表，還原後欄位為空。
+        // 舊版備份沒有 managers、names、hosts、macs 與 details 資料表，還原後欄位為空。
         sqlite3* old=nullptr;
-        verify09(!sqlite3_open("backup.sqlite",&old)&&!sqlite3_exec(old,"DROP TABLE managers;DROP TABLE names;DROP TABLE hosts",nullptr,nullptr,nullptr));
+        verify09(!sqlite3_open("backup.sqlite",&old)&&!sqlite3_exec(old,"DROP TABLE managers;DROP TABLE names;DROP TABLE hosts;DROP TABLE macs;DROP TABLE details",nullptr,nullptr,nullptr));
         sqlite3_close(old);
         openInventory("older.sqlite",true);
         restore09("backup.sqlite");
         auto older=loadDevices();
-        verify09(older.size()==count&&older.at(first.uuid).model=="Lab"&&older.at(first.uuid).manager.type.empty()&&!older.at(first.uuid).hostRead);
+        verify09(older.size()==count&&older.at(first.uuid).model=="Lab"&&older.at(first.uuid).manager.type.empty()&&!older.at(first.uuid).hostRead&&!older.at(first.uuid).macRead&&!older.at(first.uuid).biosRead);
         forgetDevice(first.uuid);verify09(loadDevices().size()==count-1);
         closeInventory();
     }catch(const exception& e){cerr<<e.what()<<endl;return 1;}

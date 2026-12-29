@@ -69,7 +69,11 @@ def sensor_case(node,path,base):
            item('RailDead',2.5,'V','Voltage',**volts),item('RailHigh',3.65,'V','Voltage',**volts),
            item('Slot',None,'RPM','Rotational','Absent',LowerCaution=300,LowerCritical=200)]
     second=[item('Spare',None,state='Disabled'),item('Intrusion',128),item('Load',12,'','Percent'),
-            item('Silent',None,'Cel','Temperature'),item('LastFan',1300,'RPM','Rotational',LowerCaution=300,LowerCritical=200)]
+            item('Silent',None,'Cel','Temperature'),item('LastFan',1300,'RPM','Rotational',LowerCaution=300,LowerCritical=200),
+            item('Door',None),item('Alarm',None)]
+    # 狀態型感測器沒有讀值，由 Health 表示狀況。
+    second[-2]['Status']['Health']='OK'
+    second[-1]['Status']['Health']='Critical'
     for entry in first+second:
         if path==entry['@odata.id']:return entry
     # 第一頁只提供連結，第二頁內嵌讀值。
@@ -135,11 +139,14 @@ class Service(http.server.BaseHTTPRequestHandler):
         a=self.server.config['accounts']['1']
         return self.remote08() and a['Enabled'] and not a['Locked'] and a['RoleId']=='Administrator'
 
-    def respond(self,obj):
+    def led(self):
+        return self.server.led or ('Lit' if self.server.power=='On' else 'Off')
+    def respond(self,obj,etag=None):
         data=json.dumps(obj).encode()
         self.send_response(200)
         self.send_header('Content-Type','application/json')
         self.send_header('Content-Length',str(len(data)))
+        if etag: self.send_header('ETag',etag)
         self.end_headers()
         self.wfile.write(data)
 
@@ -232,8 +239,35 @@ class Service(http.server.BaseHTTPRequestHandler):
         audit('logout')
         self.send_response(204)
         self.end_headers()
+    def denied(self,code,message):
+        data=json.dumps({'error':{'code':'Base.1.5.GeneralError','@Message.ExtendedInfo':[{'MessageId':'Base.1.5.'+message}]}}).encode()
+        self.send_response(code)
+        self.send_header('Content-Length',str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+    def deny_case(self):
+        """感測器回歸情境。由工作目錄的 deny.txt 決定如何拒絕下一次 CPU 讀取。"""
+        flag=Path('deny.txt')
+        if not self.path.endswith('/Sensors/CPU') or not flag.exists():return False
+        mode=flag.read_text()
+        if mode!='always':flag.unlink()
+        if mode=='session':del sessions[self.headers['X-Auth-Token']]
+        if mode=='busy':self.denied(503,'ServiceTemporarilyUnavailable')
+        elif mode=='always':self.denied(403,'InsufficientPrivilege')
+        else:self.denied(401,'NoValidSession')
+        return True
+    def paged_log(self,entries):
+        """每頁 50 筆，由舊到新。第一頁每讀一次就多一筆，第四次起日誌已清除。"""
+        skip=int(self.path.partition('$skip=')[2] or 0)
+        if not skip:self.server.log_reads=getattr(self.server,'log_reads',0)+1
+        total=319+self.server.log_reads if self.server.log_reads<4 else 60
+        rows=[{'Id':str(i),'Created':'2026-01-01T00:00:00Z','Severity':'OK','Message':f'Entry {i}'} for i in range(skip+1,min(skip+50,total)+1)]
+        page={'Members':rows,'Members@odata.count':total}
+        if skip+50<total:page['Members@odata.nextLink']=f'{entries}?$skip={skip+50}'
+        return self.respond(page)
     def event_feed(self):
         if not self.session(): return self.send_error(401)
+        if cfg.get('sensor_cases') and '/SEL/Entries' in self.path:return self.paged_log(self.path.partition('?')[0])
         svc='/redfish/v1/EventService'
         logs='/redfish/v1/Managers/BMC/LogServices'
         stream=svc+'/SSE'
@@ -296,7 +330,7 @@ class Service(http.server.BaseHTTPRequestHandler):
         if self.path==net: return members(['eth0'])
         if self.path==net+'/eth0':
             return {'HostName':state['hostname'],'MACAddress':'02:00:00:00:01:%02x'%(self.server.server_port%256),
-                    'DHCPv4':{'DHCPEnabled':False},'IPv4StaticAddresses':[{'Address':state['ip'],'SubnetMask':'255.0.0.0','Gateway':'0.0.0.0'}]}
+                    'DHCPv4':{'DHCPEnabled':False},'IPv4Addresses':[{'Address':state['ip']}],'IPv4StaticAddresses':[{'Address':state['ip'],'SubnetMask':'255.0.0.0','Gateway':'0.0.0.0'}]}
         if self.path==accounts: return members(state['accounts'])
         if self.path.startswith(accounts+'/'): return state['accounts'].get(self.path.split('/')[-1])
     def do_PATCH(self):
@@ -307,6 +341,39 @@ class Service(http.server.BaseHTTPRequestHandler):
         payload=json.loads(self.rfile.read(size))
         with state['lock']:
             if self.headers.get('If-Match')!='"%d"'%state['rev']: return self.send_error(412)
+            if cfg.get('sensor_cases') and self.path=='/redfish/v1/Chassis/Board':
+                # 只有第 3 台的機箱可以寫入閃爍，並反映到主機。
+                if self.server.server_port!=cfg['base']+3 or payload!={'IndicatorLED':'Blinking'}:return self.send_error(405)
+                self.server.led='Blinking'
+                state['rev']+=1
+                audit(f'chassis led {self.server.server_port} Blinking')
+                self.send_response(204)
+                return self.end_headers()
+            if self.path==system_uri and {'IndicatorLED','LocationIndicatorActive'}&set(payload):
+                index=self.server.server_port-cfg['base'] if cfg.get('sensor_cases') else 0
+                # 感測器回歸情境：第 2 台接受但不生效，第 5 台使用新版欄位。
+                # 第 3 台拒絕關閉，閃爍回傳伺服器錯誤，亮起已生效但中斷連線。
+                value=payload.get('IndicatorLED')
+                if index==3 and value=='Off':return self.send_error(405)
+                if index==3 and value=='Blinking':
+                    data=json.dumps({'error':{'code':'Base.1.5.GeneralError','@Message.ExtendedInfo':[{'MessageId':'Base.1.5.InternalError'}]}}).encode()
+                    self.send_response(500)
+                    self.send_header('Content-Length',str(len(data)))
+                    self.end_headers()
+                    return self.wfile.write(data)
+                if index==3:
+                    self.server.led=value
+                    self.close_connection=True
+                    return
+                if index==5:
+                    if set(payload)!={'LocationIndicatorActive'} or type(payload['LocationIndicatorActive']) is not bool:return self.send_error(400)
+                    value='Lit' if payload['LocationIndicatorActive'] else 'Off'
+                elif set(payload)!={'IndicatorLED'} or value not in ('Lit','Blinking','Off'):return self.send_error(400)
+                if index!=2:self.server.led=value
+                state['rev']+=1
+                audit(f'led {self.server.server_port} {value}')
+                self.send_response(204)
+                return self.end_headers()
             if self.path==system_uri:
                 if not self.allowed08():return self.send_error(403)
                 target=payload.get('Boot',{}).get('BootSourceOverrideTarget')
@@ -349,6 +416,9 @@ class Service(http.server.BaseHTTPRequestHandler):
         if resource is not None:
             if not self.session():return self.send_error(401)
             return self.respond(dict(resource,**{'@odata.etag':'"%d"'%self.server.config['rev']}))
+        if self.path.startswith(path+'/'):
+            found=self.session()
+            return self.respond({'Id':self.path.split('/')[-1]}) if found and found[1]==self.path else self.denied(401,'NoValidSession')
         if self.path.startswith(('/redfish/v1/EventService','/redfish/v1/Managers/BMC/LogServices')):
             return self.event_feed()
         if self.path in ('/redfish/v1/Systems',system_uri):
@@ -360,9 +430,11 @@ class Service(http.server.BaseHTTPRequestHandler):
                 with state['lock']:
                     extra={'Boot':{'BootSourceOverrideTarget':state['boot'],'BootSourceOverrideEnabled':'Once' if state['boot'] else 'Disabled',
                         'BootSourceOverrideTarget@Redfish.AllowableValues':['Cd','Usb','Pxe']},'@odata.etag':'"%d"'%state['rev']} if self.remote08() else {}
-                return self.respond({**extra,'Manufacturer':'Lab Systems','Model':'Lab Server','UUID':system_id(self.server.server_port-cfg['base']),'BiosVersion':self.server.config['BIOS'],'Bios':{'@odata.id':system_uri+'/Bios'},'PowerState':self.server.power,'LastResetTime':self.server.host_reset,
+                led={'IndicatorLED':self.led()}
+                if cfg.get('sensor_cases') and self.server.server_port==cfg['base']+5:led={'LocationIndicatorActive':self.led()=='Lit'}
+                return self.respond({**extra,**led,'Manufacturer':'Lab Systems','Model':'Lab Server','UUID':system_id(self.server.server_port-cfg['base']),'BiosVersion':self.server.config['BIOS'],'Bios':{'@odata.id':system_uri+'/Bios'},'PowerState':self.server.power,'LastResetTime':self.server.host_reset,
                     'Actions':{'#ComputerSystem.Reset':{'target':reset_uri,
-                    'ResetType@Redfish.AllowableValues':capabilities(self.server)}}})
+                    'ResetType@Redfish.AllowableValues':capabilities(self.server)}}},'"%d"'%state['rev'])
             return self.respond({'Members':[{'@odata.id':system_uri}]})
         if self.path.startswith('/redfish/v1/Chassis'):
             if not self.session():
@@ -373,8 +445,10 @@ class Service(http.server.BaseHTTPRequestHandler):
             if self.path==base:
                 data={'Members':[{'@odata.id':uri}]}
             elif self.path==uri:
-                data={'Sensors':{'@odata.id':sensors}}
+                third=cfg.get('sensor_cases') and self.server.server_port==cfg['base']+3
+                data={'IndicatorLED':self.led() if third else 'Blinking','Sensors':{'@odata.id':sensors},'@odata.etag':'"%d"'%self.server.config['rev']}
             elif cfg.get('sensor_cases') and self.path.startswith(sensors):
+                if self.deny_case():return
                 data=sensor_case(self.server.server_port-cfg['base'],self.path,sensors)
                 if data is None:
                     return self.send_error(404)
@@ -413,7 +487,7 @@ class Service(http.server.BaseHTTPRequestHandler):
             if self.path=='/redfish/v1/Managers':
                 data={'Members':[{'@odata.id':url}]}
             elif self.path==url:
-                data={'LastResetTime' :self.server.bmc_reset,'Actions':{'#Manager.Reset':{'target':bmc_uri,'ResetType@Redfish.AllowableValues':['GracefulRestart']}},'Model':'Lab Controller','ManagerType':'BMC','Name':'Lab Manager','UUID':manager_id(self.server.server_port-cfg['base']),'FirmwareVersion':self.server.config['BMC'],'Status':{'Health':'OK'}}
+                data={'LastResetTime' :self.server.bmc_reset,'Actions':{'#Manager.Reset':{'target':bmc_uri,'ResetType@Redfish.AllowableValues':['GracefulRestart']}},'Model':'Lab Controller','ManagerType':'BMC','Name':'Lab Manager','EthernetInterfaces':{'@odata.id':url+'/EthernetInterfaces'},'UUID':manager_id(self.server.server_port-cfg['base']),'FirmwareVersion':self.server.config['BMC'],'Status':{'Health':'OK'}}
                 if self.remote08():
                     data['Oem']={'Lab':{'ConsolePort':console08.server_port,'Media':media_uri}}
             else:
@@ -455,6 +529,7 @@ if __name__ == '__main__':
         server = Server((host,cfg['base']+i),Service)
         server.socket = ctx.wrap_socket(server.socket,server_side=True)
         server.power='On'
+        server.led=None
         server.bmc_reset=server.host_reset='2026-01-01T00:00:00Z'
         server.config={'image':'','boot':'','BMC':'2.0.1','BIOS':'1.6.0','pending':{},'ip':host,'hostname':'lab-%02d'%i,'rev':1,'lock':threading.Lock(),'accounts':{
             '1':{'UserName':'operator','Enabled':True,'Locked':False,'RoleId':'Administrator'},
@@ -464,6 +539,7 @@ if __name__ == '__main__':
         alias.socket=ctx.wrap_socket(alias.socket,server_side=True)
         alias.config=server.config
         alias.power=server.power
+        alias.led=None
         alias.bmc_reset=alias.host_reset=server.host_reset
         threading.Thread(target=alias.serve_forever,daemon=True).start()
         servers.append(server)

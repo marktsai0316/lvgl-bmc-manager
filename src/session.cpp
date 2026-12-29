@@ -1,6 +1,7 @@
 #include <mutex>
 #include "manage.h"
 #include "host_power.h"
+#include "bmc_mac.h"
 #include <thread>
 #include <algorithm>
 #include "transport.h"
@@ -16,7 +17,7 @@ string vault(string,string,const string&);
 namespace {
 struct Reply {
     int code=0;
-    string token,location,body;
+    string token,location,etag,body;
 };
 size_t header(char* p,size_t a,size_t b,void* data){
     string s(p,a*b);
@@ -35,6 +36,7 @@ size_t header(char* p,size_t a,size_t b,void* data){
             val.erase(val.find_last_not_of(" \r\n\t")+1);
             if(name=="x-auth-token") out.token=val;
             if(name=="location") out.location=val;
+            if(name=="etag") out.etag=val;
         }
     }
     return a*b;
@@ -48,6 +50,33 @@ using Json=unique_ptr<cJSON,decltype(&cJSON_Delete)>;
 string field(cJSON* obj,const char* key){
     auto p=cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(obj,key));
     return p?string(p).substr(0,128):"";
+}
+// what() 維持固定文字，detail 保留狀態碼、連線錯誤碼與 Redfish 訊息代碼，供稽核判斷原因。
+struct RequestError:runtime_error {
+    string detail,path;
+    RequestError(const string& text,string more,string where):runtime_error(text),detail(move(more)),path(move(where)){}
+};
+// 401 或 403。與其他錯誤分開，避免被當成一般失敗而改試其他資源。
+struct Denied:runtime_error {
+    string detail,path;
+    Denied(string more,string where):runtime_error("Authentication denied. No retry."),detail(move(more)),path(move(where)){}
+};
+// 只取訊息代碼的最後一段，不帶出 BMC 的自由文字。
+string messageId(const string& reply){
+    Json v(cJSON_Parse(reply.c_str()),cJSON_Delete);
+    auto error=cJSON_GetObjectItemCaseSensitive(v.get(),"error");
+    vector<string> found;
+    cJSON* item=nullptr;
+    cJSON_ArrayForEach(item,cJSON_GetObjectItemCaseSensitive(error,"@Message.ExtendedInfo"))found.push_back(field(item,"MessageId"));
+    found.push_back(field(error,"code"));
+    string general;
+    for(auto& id:found){
+        id.erase(0,id.rfind('.')+1);
+        if(!regex_match(id,regex("[A-Za-z0-9_-]{1,64}")))continue;
+        if(id!="GeneralError")return id;
+        general=id;
+    }
+    return general;
 }
 struct Client {
     string base;
@@ -97,10 +126,14 @@ struct Client {
         if(payload) set("POSTFIELDS",payload);
         set("CUSTOMREQUEST",method.c_str());
         auto rc=curl_easy_perform(c.get());
-        if(rc==7||(!stream&&rc==28))throw Unreachable11("Endpoint unreachable or timed out");
-        if(rc&&!(stream&&rc==28&&r.code==200)) throw runtime_error("Connection or certificate failed");
-        if(r.code==401 || r.code==403) throw runtime_error("Authentication denied. No retry.");
-        if(r.code<200 || r.code>299) throw runtime_error("Redfish HTTP "+to_string(r.code));
+        if(rc==7||(!stream&&rc==28))throw Unreachable11("Endpoint unreachable or timed out",(rc==28?"timeout at ":"unreachable at ")+path);
+        if(rc&&!(stream&&rc==28&&r.code==200)) throw RequestError("Connection or certificate failed","connection "+to_string(int(rc))+(r.code?" HTTP "+to_string(r.code):""),path);
+        if(r.code<200 || r.code>299) {
+            auto id=messageId(r.body),text="HTTP "+to_string(r.code);
+            auto detail=id.empty()?text:text+" "+id;
+            if(r.code==401||r.code==403)throw Denied(detail,path);
+            throw RequestError("Redfish "+text,detail,path);
+        }
         return r;
     }
     Json get(const string& path,const string& query=""){
@@ -114,11 +147,21 @@ struct Client {
         request(path,"DELETE");
         token.clear();
     }
+    // 只查詢目前的工作階段，不重送密碼，不會增加登入失敗次數。
+    bool alive(string& note){
+        try{request(location);note="session still valid";return true;}
+        catch(const Denied& e){note="session check "+e.detail;}
+        catch(const RequestError& e){note="session check "+e.detail;}
+        catch(const Unreachable11&){note="session check unreachable";}
+        catch(const runtime_error&){note="session check failed";}
+        return false;
+    }
     ~Client(){if(!location.empty()) try{logout();}catch(...){}}
 };
 }
 #include "readings.inc"
 #include "power_redfish.inc"
+#include "led_redfish.inc"
 #include "event_reader.inc"
 #include "config_reader.inc"
 #include "remote_reader.inc"
@@ -177,7 +220,8 @@ static Device verifyLogin(Node node,bool lab,string profile,string user,const st
         lock_guard<mutex> guard(*gate);
         return configure06(*session,node,user,area,row,value);
     };
-    d.events=[session,link](bool stream,bool poll){return receiveEvents(*session,link,stream,poll);};
+    auto marks=make_shared<map<string,LogMark>>();
+    d.events=[session,link,marks](bool stream,bool poll){return receiveEvents(*session,link,stream,poll,*marks);};
     d.power=[session,node,gate](const string& action){lock_guard<mutex> guard(*gate);return powerRequest(*session,node,action);};
     // 主機電源為選讀欄位，缺少資源時保留登入結果。
     auto fetch=[session](const string& path){return session->get(path);};
@@ -187,15 +231,41 @@ static Device verifyLogin(Node node,bool lab,string profile,string user,const st
         if(!host.empty()){
             auto system=fetch(host);
             d.hostPower=dashboardPower::power(system.get());
-            d.host={field(system.get(),"Manufacturer"),field(system.get(),"Model"),field(system.get(),"UUID")};
+            d.led=dashboardPower::indicator(system.get());
+            d.host={field(system.get(),"Manufacturer"),field(system.get(),"Model"),field(system.get(),"UUID"),
+                field(system.get(),"BiosVersion")};
         }
     }catch(const runtime_error&){}
-    d.hostRead=true;
+    d.hostRead=d.biosRead=true;
+    d.indicate=[session,node,gate,host](const string& state){lock_guard<mutex> guard(*gate);return ledRequest(*session,node,host,state);};
+    // MAC 位址同樣選讀。單一介面讀取失敗時略過，端點沒有回應時不再逐一嘗試。
+    try{
+        d.manager.mac=bmcMac::read(m.get(),link,node.endpoint.substr(0,node.endpoint.find(':')),[&](const string& path){
+            try{return c.get(path);}
+            catch(const Unreachable11&){throw;}
+            catch(const runtime_error&){return Json(nullptr,cJSON_Delete);}
+        });
+    }catch(const runtime_error&){}
+    d.macRead=true;
     if(!chassis.empty()) d.sample=[session,chassis,gate,host,fetch]{
         lock_guard<mutex> guard(*gate);
-        auto out=collectSensors(*session,chassis);
-        // 電源讀取失敗時視為未知，不影響這一輪的感測器讀值。
-        if(!host.empty())try{out.power=dashboardPower::state(host,fetch);}catch(const runtime_error&){}
+        Samples out;
+        try{out=collectSensors(*session,chassis);}
+        catch(const RequestError& e){throw SampleError(e.what(),e.detail+" at "+e.path,false);}
+        catch(const Denied& e){
+            // BMC 可能在忙碌時誤拒單一請求。稍候確認登入是否仍有效，再決定略過這一輪或停止。
+            this_thread::sleep_for(chrono::seconds(1));
+            string note;
+            bool valid=session->alive(note);
+            throw SampleError(e.what(),e.detail+" at "+e.path+"; "+note,valid);
+        }
+        // 主機資源讀取失敗時電源視為未知，不影響這一輪的感測器讀值。主機沒有指示燈時沿用機箱的。
+        if(!host.empty())try{
+            auto system=fetch(host);
+            out.power=dashboardPower::power(system.get());
+            auto led=dashboardPower::indicator(system.get());
+            if(!led.empty()&&(led!="Unknown"||out.led.empty()))out.led=led;
+        }catch(const runtime_error&){}
         return out;
     };
     return d;

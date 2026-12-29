@@ -2,8 +2,18 @@
 #include <stdexcept>
 #include <vector>
 #include <array>
-struct Unreachable11:std::runtime_error { using std::runtime_error::runtime_error; };
 #include <string>
+// what() 供畫面顯示，detail 記下錯誤碼與路徑，寫入稽核。
+struct Unreachable11:std::runtime_error {
+    std::string detail;
+    Unreachable11(const std::string& text,const std::string& more=""):std::runtime_error(text),detail(more){}
+};
+// retry 表示登入仍有效，可以略過這一輪後繼續取樣。
+struct SampleError:std::runtime_error {
+    std::string detail;
+    bool retry;
+    SampleError(const std::string& text,const std::string& more,bool again):std::runtime_error(text),detail(more),retry(again){}
+};
 #include <functional>
 #include <cmath>
 #include <limits>
@@ -34,6 +44,8 @@ struct Samples:std::vector<Sensor> {
     long long taken=0;
     // 同一輪讀到的主機電源，On 或 Off。讀不到或過渡中為空。
     std::string power;
+    // 同一輪讀到的識別指示燈，通常是 Lit、Blinking 或 Off。讀不到時為空。
+    std::string led;
 };
 // 清單預設略過未安裝與停用的感測器。沒有其他感測器時仍全部列出。
 inline std::vector<size_t> listedSensors(const Samples& all,bool showInactive){

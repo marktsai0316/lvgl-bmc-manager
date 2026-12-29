@@ -16,26 +16,27 @@ struct Remote08 {
 using RemoteCall=std::function<Remote08(std::string,std::string)>;
 // Manager 資源回報的識別資料，UUID 可能與服務根的不同。
 struct ManagerInfo {
-    std::string type,name,uuid;
+    std::string type,name,uuid,mac;
 };
 // 主機（ComputerSystem 資源）的識別資料。
 struct HostInfo {
-    std::string manufacturer,model,uuid;
+    std::string manufacturer,model,uuid,bios;
 };
 struct Device {
     Node node;
     std::string profile,user,model,firmware,health;
     Reader sample;
-    PowerCall power;
+    PowerCall power,indicate; // indicate 設定主機指示燈
     EventReader events;
     Configure configure;
     fw::Call firmwareCall;
     RemoteCall remote;
-    std::string hostPower;
+    std::string hostPower,led; // led 隨取樣更新，不寫入資料庫
     ManagerInfo manager;
     std::string alias;
     HostInfo host;
     bool hostRead=false; // 舊版納管的裝置要重新登入才會讀取
+    bool macRead=false,biosRead=false;
 };
 // 有自訂名稱時優先顯示，node.name 保留裝置回報的名稱。
 inline const std::string& displayName(const Device& d){return d.alias.empty()?d.node.name:d.alias;}

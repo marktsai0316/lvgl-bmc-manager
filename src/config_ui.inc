@@ -85,11 +85,11 @@ void poll06(){
         if(d.user!=target06.account||d.node.endpoint!=target06.endpoint)throw runtime_error("Device changed. Reload.");
         powerMessage=request?result.result:"Loaded. Select a row to edit.";
         if(request&&action06=="Network / Static IPv4"){
-            d.sample={};d.power={};d.events={};d.configure={};d.firmwareCall={};d.remote={};
+            d.sample={};d.power={};d.indicate={};d.events={};d.configure={};d.firmwareCall={};d.remote={};
         }
         if(!result.newEndpoint.empty()){
             auto replacement=d;replacement.node.endpoint=result.newEndpoint;
-            replacement.sample={};replacement.power={};replacement.events={};replacement.configure={};
+            replacement.sample={};replacement.power={};replacement.indicate={};replacement.events={};replacement.configure={};
             storeDevice(replacement);d=move(replacement);
             streams.erase(target06.uuid);feeds.erase(target06.uuid);
             logPower(request,target06,action06,powerMessage);

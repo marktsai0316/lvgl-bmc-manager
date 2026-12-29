@@ -396,10 +396,10 @@ int runGui(bool smoke){
             auto previous=detail;
             auto popup=monitor;
             auto review=credentialDialog;
-            auto naming=renameDialog::shade;
+            auto naming=renameDialog::shade,lighting=ledDialog::shade;
             auto panelBefore=powerPanel;
             lv_timer_handler();
-            if(previous!=detail||popup!=monitor||review!=credentialDialog||naming!=renameDialog::shade||panelBefore!=powerPanel)current.clear();
+            if(previous!=detail||popup!=monitor||review!=credentialDialog||naming!=renameDialog::shade||lighting!=ledDialog::shade||panelBefore!=powerPanel)current.clear();
         }
         if(detail&&!SDL_IsTextInputActive()&&SDL_GetKeyboardFocus()==window)SDL_StartTextInput();
         for(auto& ev:current){
@@ -408,6 +408,7 @@ int runGui(bool smoke){
             if(settings::overlay){settings::key(ev);continue;}
             if(trustDialog::shade){trustDialog::key(ev);continue;}
             if(renameDialog::shade){renameDialog::key(ev);continue;}
+            if(ledDialog::shade){ledDialog::key(ev);continue;}
             if(powerPanel){powerKey(ev);continue;}
             if(!detail){dash11::key112(ev);continue;}
             if(monitor || credentialDialog || pending.valid() || !access09::user.can('m')) continue;
@@ -446,7 +447,7 @@ int runGui(bool smoke){
             lv_obj_set_hidden(dash11::rail,detail||powerPanel);
             lv_obj_set_hidden(dash11::area,detail||powerPanel);
         }
-        pollTrust();pollLogin();pollRename();
+        pollTrust();pollLogin();pollRename();pollLed();
         int turns=wheelTurns.exchange(0);
         if(turns&&monitor&&rowBox&&!exitDialog::shade&&!listBar::held)listBar::move(listBar::top-turns*3);
         pollStreams();tickFeeds();tickPower();
@@ -556,6 +557,20 @@ int runGui(bool smoke){
                 if(st.count<16) {SDL_Delay(5);continue;}
                 if(st.latest.size()!=7)return 21;
                 if(st.latest.power!="On"||lastPower[selected.uuid]!="On"||powerShown!=tr("On"))return 21;
+                if(st.latest.led!="Lit"||devices.at(selected.uuid).led!="Lit"||summaryShown!=summaryState(selected.uuid))return 21;
+                {
+                    // 登入仍有效時略過兩輪，第三輪停止。每次都要留下紀錄，完成後還原。
+                    auto kept=devices.at(selected.uuid);
+                    st.count=0;
+                    devices.at(selected.uuid).sample=[]()->Samples{throw SampleError("Denied","HTTP 401 at /test",true);};
+                    for(int i=0;i<600&&st.error.empty();i++){pollStreams();SDL_Delay(5);}
+                    auto logs=powerLogs(0);
+                    if(st.error!="Denied"||devices.at(selected.uuid).sample||logs.size()<3)return 32;
+                    for(int i=0;i<3;i++)
+                        if(logs[i][4]!="Sensor sampling"||logs[i][5].rfind(string(i?"Skipped":"Stopped")+": HTTP 401 at /test; after 0 rounds, ",0)!=0)return 33;
+                    devices.at(selected.uuid)=kept;
+                    st.error.clear();st.reason.clear();st.skipped=0;st.count=16;
+                }
                 auto h=rangeFor(st.latest[0]);
                 if(h.size()<16||h.back().state!="OK")return 22;
                 Stats testStats;
@@ -573,6 +588,18 @@ int runGui(bool smoke){
                 feedback.clear();comparing=true;renderSensors();exportSensor();
                 if(feedback.find("Saved:")!=0)return 23;
                 cout<<"sensor samples="<<st.count<<endl;
+                // 由對話框設定指示燈，再恢復原狀供下一次執行使用。
+                for(string wanted:{"Blinking","Lit"}){
+                    lv_obj_send_event(ledBtn,LV_EVENT_CLICKED,nullptr);
+                    if(!ledDialog::shade)return 30;
+                    lv_obj_send_event(ledDialog::choices.at(wanted),LV_EVENT_CLICKED,nullptr);
+                    pollLed();
+                    if(ledDialog::shade||!ledWork.valid())return 30;
+                    ledWork.wait();pollLed();
+                    if(devices.at(selected.uuid).led!=wanted||lv_label_get_text(note)!=tr("Indicator LED updated.")){
+                        cerr<<lv_label_get_text(note)<<endl;return 31;
+                    }
+                }
                 phase++;
             }
             lv_refr_now(disp);
@@ -608,6 +635,7 @@ int runGui(bool smoke){
     if(update07.task.valid()){update07.task.wait();tick07();}
     if(remotePanel.work.valid()){remotePanel.work.wait();poll08(true);}
     if(work06.valid()){work06.wait();poll06();}
+    if(ledWork.valid()){ledWork.wait();pollLed();}
     stopQueue();feeds.clear();if(sending.valid())sending.wait();closeNotifications();streams.clear();devices.clear();
     closeInventory();
     SDL_SetEventFilter(nullptr,nullptr);

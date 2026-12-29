@@ -56,8 +56,10 @@ with tempfile.TemporaryDirectory() as d:
         assert len(set(row.split()[0] for row in a.splitlines()[1:]))==10
         assert run('--scan')==a
         first=run('--smoke')
+        port=sqlite3.connect('lab.sqlite').execute("select substr(endpoint,-5) from devices").fetchone()[0]
+        session=['login','login',f'led {port} Blinking',f'led {port} Lit','logout']
         assert 'GUI nodes=10' in first and 'restored=0' in first and 'managed=1' in first
-        assert Path('sim.audit').read_text().splitlines()==['login','login','logout']
+        assert Path('sim.audit').read_text().splitlines()==session
         db=sqlite3.connect('lab.sqlite')
         cpu=[53,55,59,63,68,73,81,85,94,91,83,76,66,61,58,54]
         assert db.execute('select count(*),count(distinct id) from samples').fetchone()==(112,7)
@@ -76,8 +78,12 @@ with tempfile.TemporaryDirectory() as d:
         assert db.execute('select profile,user,model,firmware,health from devices').fetchall()==[('Lab','operator','Lab Controller','2.0.1','OK')]
         assert db.execute('select m.type,m.name,m.manager_uuid<>m.uuid,length(m.manager_uuid) from managers m join devices d on d.uuid=m.uuid').fetchall()==[('BMC','Lab Manager',1,36)]
         assert db.execute('select h.manufacturer,h.model,h.system_uuid not in (d.uuid,m.manager_uuid),length(h.system_uuid) from hosts h join devices d on d.uuid=h.uuid join managers m on m.uuid=h.uuid').fetchall()==[('Lab Systems','Lab Server',1,36)]
+        assert db.execute('select b.name,b.value from details b join devices d on d.uuid=b.uuid').fetchall()==[('bios','1.6.0')]
+        assert db.execute("select a.mac=printf('02:00:00:00:01:%02X',substr(d.endpoint,instr(d.endpoint,':')+1)%256) from macs a join devices d on d.uuid=a.uuid").fetchall()==[(1,)]
         assert db.execute('select n.name,d.name<>n.name from names n join devices d on d.uuid=n.uuid').fetchall()==[('機房 A',1)]
         assert db.execute("select result like '%-> 機房 A / %' from power_log where action='Rename device'").fetchall()==[(1,)]
+        led=db.execute("select action,substr(result,1,instr(result,' / ')-1) from power_log where action like 'Indicator LED%' order by id").fetchall()
+        assert led==[('Indicator LED Blinking','Dispatching'),('Indicator LED Blinking','Verified: Lit > Blinking'),('Indicator LED Lit','Dispatching'),('Indicator LED Lit','Verified: Blinking > Lit')],led
         assert [r[1] for r in db.execute('pragma table_info(devices)')]==['uuid','name','endpoint','profile','user','model','firmware','health']
         db.close()
         assert os.environ['BMC_LAB_ONETIME'].encode() not in Path('lab.sqlite').read_bytes()
@@ -93,9 +99,11 @@ with tempfile.TemporaryDirectory() as d:
         assert db.execute('select count(*) from managers').fetchone()==(0,)
         assert db.execute('select count(*) from names').fetchone()==(0,)
         assert db.execute('select count(*) from hosts').fetchone()==(0,)
+        assert db.execute('select count(*) from macs').fetchone()==(0,)
+        assert db.execute('select count(*) from details').fetchone()==(0,)
         assert db.execute("select count(*) from power_log where action='Rename device'").fetchone()==(1,)
         db.close()
-        assert Path('sim.audit').read_text().splitlines()==['login','login','logout']*2
+        assert Path('sim.audit').read_text().splitlines()==session*2
         if os.getenv('BMC_CAPTURE'):
             (original/'dashboard.bmp').write_bytes(Path('dashboard.bmp').read_bytes())
         test_mailbox()

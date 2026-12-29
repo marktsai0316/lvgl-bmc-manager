@@ -42,9 +42,10 @@ void edit04(int x,int y,int w,string& v,string hint){
     string s=shown.empty()?tr(hint):lang10::tail(shown,max(1,w/(&v==&eventTerm?16:10)-3));
     act(x,y,w,s+(editing==&v?" |":""),[&v]{editing=&v;},editing==&v,false);
 }
-void line04(int x,int y,int width,string s,int color=ink){
+void line04(int x,int y,int width,string s,int color=ink,int height=0){
     auto l=label(powerPanel,x,y,s,color);
     lv_obj_set_width(l,width);lv_label_set_long_mode(l,LV_LABEL_LONG_MODE_DOTS);
+    if(height)lv_obj_set_height(l,height);
 }
 void pages04(int count){
     if(offset04>=count)offset04=count?((count-1)/9)*9:0;
@@ -212,9 +213,19 @@ void render04(){
         int y=209;
         for(auto& row:logs){
             row[0]=dateText(stoll(row[0]));
-            for(int i=0;i<6;i++)line04(cols[i],y,cols[i+1]-cols[i]-6,row.at(i),i==5?teal:ink);
+            for(int i=0;i<6;i++)line04(cols[i],y,cols[i+1]-cols[i]-6,row.at(i),i==5?teal:ink,36);
+            // 結果常比欄位長，點選後在下方顯示全文。
+            auto text=row[5].substr(0,row[5].rfind(" / "));
+            handlers.push_back([text]{powerMessage=text;});
+            auto hit=box(powerPanel,cols[5]-8,y-10,cols[6]-cols[5]+8,40,0,0);
+            lv_obj_set_style_bg_opa(hit,LV_OPA_TRANSP,0);
+            lv_obj_set_clickable(hit,true);
+            lv_obj_add_event_cb(hit,[](lv_event_t* e){
+                powerDirty=true;(*static_cast<function<void()>*>(lv_event_get_user_data(e)))();
+            },LV_EVENT_CLICKED,&handlers.back());
             y+=50;
         }
+        if(!logs.empty())label(p,52,702,"Click an outcome to show the full text below.",muted);
         act(998,690,110,"Newer",[]{offset04=max(0,offset04-9);});
         if(logs.size()==9)act(1120,690,120,"Older",[]{offset04+=9;});
     }

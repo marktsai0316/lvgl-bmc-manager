@@ -27,6 +27,21 @@ inline std::string power(cJSON* system){
     auto state=value(system,"PowerState");
     return state=="On"||state=="Off"?state:"";
 }
+// 識別指示燈：Lit、Blinking 或 Off。其他內容照原樣回傳以便辨識，未提供時為空。新版規格以 LocationIndicatorActive 取代 IndicatorLED。
+inline std::string indicator(cJSON* resource){
+    auto state=value(resource,"IndicatorLED");
+    if(state=="Lit"||state=="Blinking"||state=="Off")return state;
+    auto active=cJSON_GetObjectItemCaseSensitive(resource,"LocationIndicatorActive");
+    return cJSON_IsBool(active)?cJSON_IsTrue(active)?"Lit":"Off":state.substr(0,32);
+}
+// 可寫入的指示燈欄位，與 indicator() 讀取的欄位一致。沒有指示燈時為空。
+inline std::string indicatorKey(cJSON* resource){
+    auto state=value(resource,"IndicatorLED");
+    if(state=="Lit"||state=="Blinking"||state=="Off")return "IndicatorLED";
+    if(cJSON_IsBool(cJSON_GetObjectItemCaseSensitive(resource,"LocationIndicatorActive")))return "LocationIndicatorActive";
+    auto led=cJSON_GetObjectItemCaseSensitive(resource,"IndicatorLED");
+    return cJSON_IsString(led)||cJSON_IsNull(led)?"IndicatorLED":"";
+}
 template<class Fetch>
 std::string state(const std::string& path,Fetch fetch){
     auto system=fetch(path);

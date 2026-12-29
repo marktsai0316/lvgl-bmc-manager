@@ -44,8 +44,11 @@ void tick07(){
             auto status=j.task.get();
             logPower(j.id,t,action,status);
             powerMessage=t.endpoint+"   "+status;
-            if(!j.checking&&j.image.component=="BMC"){
-                auto& d=devices.at(t.uuid);d.firmware=j.image.version;storeDevice(d);
+            if(!j.checking){
+                auto& d=devices.at(t.uuid);
+                if(j.image.component=="BMC")d.firmware=j.image.version;
+                else{d.host.bios=j.image.version;d.biosRead=true;}
+                storeDevice(d);
             }
             powerDirty=true;
             if(++j.next==j.targets.size()){
