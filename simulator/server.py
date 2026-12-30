@@ -129,6 +129,10 @@ def hardware(n):
         out[board+'/PowerSubsystem']={'PowerSupplies':{'@odata.id':board+'/PowerSubsystem/PowerSupplies'}}
     else:out[board+'/Power']={'PowerSupplies':[dict(s,**{'@odata.id':f'{board}/Power#/PowerSupplies/{i}','Status':{'State':'Enabled','Health':'OK'}}) for i,s in enumerate(supplies)]}
     return out
+def console_links(n,parent):
+    """遠端功能：第 1 台在 Manager，第 2 台在 System 且沒有標準插入動作，第 3 台停用主控台並拒絕讀取媒體，第 4 台起不提供。"""
+    if n>3 or parent!=(system_uri if n==2 else manager_uri):return {}
+    return {'GraphicalConsole':{'ServiceEnabled':n!=3,'MaxConcurrentSessions':2,'ConnectTypesSupported':['KVMIP']},'VirtualMedia':{'@odata.id':parent+'/VirtualMedia'}}
 def hardware_links(n,parent):
     """資源底下第一層的連結。"""
     found={}
@@ -611,6 +615,14 @@ class Service(http.server.BaseHTTPRequestHandler):
         self.send_response(204)
         self.end_headers()
     def do_GET(self):
+        slots=(system_uri if self.server.server_port-cfg['base']==2 else manager_uri)+'/VirtualMedia'
+        if self.path in (slots,slots+'/CD1') and self.server.server_port-cfg['base']<4 and not cfg.get('sensor_cases'):
+            if not self.session():return self.send_error(401)
+            n=self.server.server_port-cfg['base']
+            if n==3:return self.denied(403,'InsufficientPrivilege')
+            if self.path==slots:return self.respond({'Members':[{'@odata.id':slots+'/CD1'}],'Members@odata.count':1})
+            insert={'#VirtualMedia.InsertMedia':{'target':slots+'/CD1/Actions/VirtualMedia.InsertMedia','TransferProtocolType@Redfish.AllowableValues':['HTTPS','NFS']}}
+            return self.respond({'Id':'CD1','Name':'Virtual CD','MediaTypes':['CD','DVD'],'Inserted':False,'Actions':insert if n==1 else {}})
         if self.path==media_uri:
             if not self.session() or not self.allowed08():return self.send_error(403)
             state=self.server.config
@@ -680,7 +692,7 @@ class Service(http.server.BaseHTTPRequestHandler):
                         'BootSourceOverrideTarget@Redfish.AllowableValues':['Cd','Usb','Pxe']},'@odata.etag':'"%d"'%state['rev']} if self.remote08() else {}
                 led={'IndicatorLED':self.led()}
                 if cfg.get('sensor_cases') and self.server.server_port==cfg['base']+5:led={'LocationIndicatorActive':self.led()=='Lit'}
-                parts={} if cfg.get('sensor_cases') else hardware_links(n,system_uri)
+                parts={} if cfg.get('sensor_cases') else {**hardware_links(n,system_uri),**console_links(n,system_uri)}
                 return self.respond({**extra,**led,**parts,'Manufacturer':'Lab Systems','Model':'Lab Server','UUID':system_id(self.server.server_port-cfg['base']),'BiosVersion':self.server.config['BIOS'],'Bios':{'@odata.id':system_uri+'/Bios'},'PowerState':self.server.power,'LastResetTime':self.server.host_reset,
                     'Actions':{'#ComputerSystem.Reset':{'target':reset_uri,
                     'ResetType@Redfish.AllowableValues':capabilities(self.server)}}},'"%d"'%state['rev'])
@@ -742,6 +754,7 @@ class Service(http.server.BaseHTTPRequestHandler):
                 zone=datetime.timezone(sign*datetime.timedelta(hours=int(state['offset'][1:3]),minutes=int(state['offset'][4:])))
                 now=datetime.datetime.now(zone)+datetime.timedelta(seconds=state['ahead'])
                 data.update({'DateTime':now.isoformat(timespec='seconds'),'DateTimeLocalOffset':state['offset'],'NetworkProtocol':{'@odata.id':url+'/NetworkProtocol'}})
+                if not cfg.get('sensor_cases'):data.update(console_links(n,manager_uri))
                 if self.remote08():
                     data['Oem']={'Lab':{'ConsolePort':console08.server_port,'Media':media_uri}}
             else:

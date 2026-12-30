@@ -138,7 +138,7 @@ void navigate11(int j){
     if(j==3)navigate04(1);
     if(j==6)navigate04(6);
     if(j==7){
-        remotePanel=RemotePanel{};navigate04(7);
+        remotePanel=RemotePanel{};leaveSupport08();navigate04(7);
         powerMessage=scope.lab?"Choose a signed-in device.":"Choose a device.";
     }
     if(j==8)navigate04(4);
@@ -270,7 +270,7 @@ void clearName(const Node& node,const string& account){
 void removeTrust(const string& endpoint){
     if(active||checkingTrust())throw runtime_error(tr("Wait for discovery to finish"));
     if(pending.valid()||ledWork.valid()||powerWork.valid()||work06.valid()||remotePanel.work.valid()||
-       install07.task.valid()||support07.task.valid()||hardware15.task.valid()||update07.id)throw runtime_error(tr("Wait for other work to finish"));
+       install07.task.valid()||support07.task.valid()||hardware15.task.valid()||support08.task.valid()||update07.id)throw runtime_error(tr("Wait for other work to finish"));
     auto old=trust::find(endpoint);
     if(old.pin.empty())return;
     for(auto& [id,d]:devices)if(d.node.endpoint==endpoint)clearName(d.node,d.user);
@@ -906,6 +906,7 @@ int runGui(bool smoke){
     if(work06.valid()){work06.wait();poll06();}
     stop07=true;if(support07.task.valid())support07.task.wait();
     stop15=true;if(hardware15.task.valid())hardware15.task.wait();
+    stop08=true;if(support08.task.valid())support08.task.wait();
     stopInstall07();
     if(ledWork.valid()){ledWork.wait();pollLed();}
     stopQueue();feeds.clear();if(sending.valid())sending.wait();closeNotifications();streams.clear();devices.clear();

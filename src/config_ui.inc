@@ -36,6 +36,8 @@ string say06(const string& raw){
     auto cut=raw.find("   ");
     auto text=raw.substr(0,cut),rest=cut==string::npos?"":raw.substr(cut);
     if(text.rfind("Rejected: ",0)==0&&tr(text)==text)return tr("The BMC rejected the change.")+"   /   "+text.substr(10)+rest;
+    const string denied="The BMC denied access: ";
+    if(text.rfind(denied,0)==0)return tr(denied)+text.substr(denied.size())+rest;
     return tr(text)+rest;
 }
 // BIOS 項目、角色與數值由 BMC 提供，保留原文。

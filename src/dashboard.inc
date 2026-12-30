@@ -6,6 +6,7 @@ struct Summary {
     string link="Unknown",health="Unknown",cpu="-",fan="-",power="-",fw="-";
     long long sampled=0;
     string group,tags;
+    string session="Not signed in"; // 登入狀態，與感測器是否讀得到無關
 };
 Summary summarize(const Node& n,const string& firmware,const string& power,
                   bool live,bool offline,const string& health,const Samples& samples,long long stamp){
@@ -13,6 +14,8 @@ Summary summarize(const Node& n,const string& firmware,const string& power,
     if(!firmware.empty())r.fw=firmware;
     if(!power.empty())r.power=power;
     r.sampled=stamp;
+    if(offline)r.session="Offline";
+    else if(live)r.session="Signed in";
     if(offline)r.link="Offline";
     if(!live||offline||!stamp)return r;
     r.link="Online";
@@ -120,8 +123,12 @@ void selection(){
 #include "rack.inc"
 // 清單以捲軸瀏覽，page 是第一列的索引。
 lv_obj_t* listTrack=nullptr;
-vector<string> linked; // 已納管且目前讀得到健康狀態
-const int columnX[]={56,240,426,556,689,800,895,994};
+vector<string> signedIn; // 已納管且目前登入中
+// 裝置清單的欄位，由左到右。id 供排序辨識，7 是登入狀態。
+struct Column11 {int id,x;const char* title;};
+const Column11 columns11[]={{0,56,"NAME"},{1,240,"IP address"},{7,374,"Status"},{2,484,"Host power"},{3,590,"Health"},{4,688,"CPU temp"},{5,780,"Fan RPM"},{6,900,"BMC FW"}};
+const int columnCount11=8,columnEnd11=994;
+int columnWidth11(int i){return (i+1<columnCount11?columns11[i+1].x:columnEnd11)-columns11[i].x;}
 // 監控清單的裝置欄與 Groups 頁相同：名稱在上、端點在下，旁邊是群組與標籤。
 const int monitorX[]={56,256,440,556,689,800,895,994};
 struct ScanColumns {bool maker;int endpoint,endpointWidth,source,sourceWidth;};
@@ -144,8 +151,8 @@ void drawList(){
                 bool changed=any_of(report.issues.begin(),report.issues.end(),[&](auto& c){return c.endpoint==n.endpoint&&!c.previous.empty();});
                 cell(row,833,156,tr(changed?"Certificate changed":"Confirm certificate"),changed?0xff818a:0xffc467);
             }else{
-                bool managed=saved11(n.uuid),live=managed&&find(linked.begin(),linked.end(),n.uuid)!=linked.end();
-                auto state=tr(live?"Linked":managed?"Managed":"Discovered");
+                bool managed=saved11(n.uuid),live=managed&&find(signedIn.begin(),signedIn.end(),n.uuid)!=signedIn.end();
+                auto state=tr(live?"Signed in":managed?"Managed":"Discovered");
                 int shade=live?0x00d15a:managed?0x5aa9ff:0xb7c5dc;
                 cell(row,833,156,state,shade);
                 // 字型沒有粗體，已納管的裝置錯開 1 像素再畫一次讓筆畫加粗。
@@ -174,7 +181,7 @@ void drawList(){
                     selection();
                 },LV_EVENT_CLICKED,data);
             }else label(row,18,view==Monitoring?17:12,r.link=="Online"?LV_SYMBOL_OK:r.link=="Offline"?LV_SYMBOL_CLOSE:"?",r.link=="Online"?teal:muted);
-            string fields[]={n.name,n.endpoint,tr(r.power),tr(r.health),r.cpu,r.fan,r.fw};
+            string fields[]={n.name,n.endpoint,tr(r.power),tr(r.health),r.cpu,r.fan,r.fw,tr(r.session)};
             // 沒有持續讀取的裝置以灰色顯示電源，表示是最後已知狀態。
             bool wide=view==Monitoring;
             if(wide){
@@ -183,9 +190,12 @@ void drawList(){
                 cellAt(row,monitorX[1],6,group,r.group.empty()?"-":r.group,ink);
                 if(!r.tags.empty())cellAt(row,monitorX[1],25,group,r.tags,muted);
             }
-            auto at=wide?monitorX:columnX;
-            for(int j=wide?2:0;j<7;j++)cellAt(row,at[j],wide?17:12,at[j+1]-at[j]-6,fields[j],j==3?hue(r.health=="Normal"?"OK":r.health):
-                j==2&&r.link!="Online"?muted:ink);
+            auto shade=[&](int j){
+                if(j==7)return r.session=="Signed in"?0x00d15a:r.session=="Offline"?0xffc467:muted;
+                return j==3?hue(r.health=="Normal"?"OK":r.health):j==2&&r.link!="Online"?muted:ink;
+            };
+            if(wide)for(int j=2;j<7;j++)cellAt(row,monitorX[j],17,monitorX[j+1]-monitorX[j]-6,fields[j],shade(j));
+            else for(int i=0;i<columnCount11;i++)cell(row,columns11[i].x,columnWidth11(i)-6,fields[columns11[i].id],shade(columns11[i].id));
         }
         lv_obj_set_clickable(row,true);
         lv_obj_add_event_cb(row,[](lv_event_t* e){
@@ -220,10 +230,10 @@ void render(){
     rows.clear();visible.clear();
     int values[6]={};
     long long last=0;
-    linked.clear();
+    signedIn.clear();
     if(listTrack){lv_obj_delete(listTrack);listTrack=listBar::track=listBar::thumb=nullptr;}
     if(view==Scan){
-        for(auto& r:snapshot11())if(r.health!="Unknown")linked.push_back(r.node.uuid);
+        for(auto& r:snapshot11())if(r.session=="Signed in")signedIn.push_back(r.node.uuid);
         for(auto& n:report.nodes){
             values[0]++;values[n.announced?1:2]++;
             if(!filterMode||(filterMode==1)==n.announced)rows.push_back(n);
@@ -279,18 +289,17 @@ void render(){
         view==InventoryView?titles[filter]:"Managed devices")+"   /   "+to_string(rows.size());
     lv_label_set_text(mode,title.c_str());
     if(view==InventoryView)lv_label_set_text(caption,(title+"    /    "+scopeName11()).c_str());
-    const char* cols[]={"NAME","IP address","Host power","Health","CPU temp","Fan RPM","BMC FW"};
+    const char* cols[]={"Device","Group / tags","Host power","Health","CPU temp","Fan RPM","BMC FW"};
     if(view==Scan){
         auto at=scanColumns();
         label(head,28,12,"NAME",muted);label(head,at.endpoint,12,"ENDPOINT",muted);
         if(at.maker)label(head,450,12,"MANUFACTURER / MODEL",muted);
         label(head,at.source,12,"SOURCE",muted);label(head,833,12,"STATE",muted);
-    }else for(int j=0;j<7;j++){
-        if(view==InventoryView)sortable112(j,columnX[j],columnX[j+1]-columnX[j],cols[j]);
-        else{
-            bool wide=view==Monitoring;auto at=wide?monitorX:columnX;
-            cell(head,at[j],at[j+1]-at[j]-6,tr(wide&&!j?"Device":wide&&j==1?"Group / tags":cols[j]),muted);
-        }
+    }else if(view==Monitoring)for(int j=0;j<7;j++)cell(head,monitorX[j],monitorX[j+1]-monitorX[j]-6,tr(cols[j]),muted);
+    else for(int i=0;i<columnCount11;i++){
+        auto& c=columns11[i];
+        if(view==InventoryView)sortable112(c.id,c.x,columnWidth11(i),c.title);
+        else cell(head,c.x,columnWidth11(i)-6,tr(c.title),muted);
     }
     overview111();
     listBar::top=page;

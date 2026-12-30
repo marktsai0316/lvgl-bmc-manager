@@ -190,6 +190,16 @@ capture06("accounts.bmp");
             remotePanel=RemotePanel{};navigate04(7);powerMessage="Choose a signed-in device.";
             scope.lab=false;powerMessage="Opened in the browser. Sign in there, then start its remote console.";
             inspect(id+" remote live");capture06(("remote-"+id+"-live.bmp").c_str());
+            support08.target=home;support08.ready=false;powerMessage.clear();inspect(id+" remote checking");
+            support08.ready=true;support08.at=1798549200;
+            for(auto state:{"Supported","Disabled on the BMC","Options not listed","No standard insert action","No permission or license","Read failed","Not reported"}){
+                support08.found={{state,"KVMIP"},{state,"CD, DVD, USBStick / HTTPS, NFS"},{state,""}};inspect(id+" remote support "+state);
+            }
+            powerMessage="The BMC denied access: HTTP 401";inspect(id+" remote denied");
+            if(id!="en-US"&&say06(powerMessage)==powerMessage)return 306;
+            powerMessage.clear();
+            support08.found={{"Supported","KVMIP"},{"No permission or license",""},{"Supported","Pxe, Cd, Usb, Hdd, BiosSetup"}};
+            inspect(id+" remote support");capture06(("remote-"+id+"-support.bmp").c_str());leaveSupport08();
             scope.lab=true;powerMessage="Choose a signed-in device.";
             inspect(id+" remote devices");
             remotePanel.configurationTarget=home;inspect(id+" remote unread");
@@ -415,6 +425,31 @@ if(powerMessage!="Verified by readback."||clockGap06(snapshot06.rows.at(0).info)
             try{openWeb08(wrong);return 299;}catch(const runtime_error&){}
             if(!opened.empty()||webUrl08("192.0.2.9")!="https://192.0.2.9"||!webUrl08("192.0.2.9/x").empty()||!webUrl08("a@192.0.2.9").empty()||!webUrl08("host & calc").empty())return 299;
             browser08=kept;
+            // 唯讀偵測：各台回報方式不同，沒有權限或沒有提供時分開顯示。
+            size_t logs=powerLogs(0).size();auto last=powerLogs(0)[0];
+            auto probe=[](const Target& t){
+                check08(t);while(support08.task.valid()){pollSupport08();SDL_Delay(5);}
+                if(!support08.ready)throw runtime_error(powerMessage);
+                return support08.found;
+            };
+            scope.lab=false;
+            auto a=probe(targets.front()),b=probe(targets.back());
+            render04();
+            bool drawn=!support08.target.uuid.empty();
+            check08(targets.front());leaveSupport08();while(support08.task.valid()){pollSupport08();SDL_Delay(5);}
+            scope.lab=true;
+            if(!drawn||support08.ready||!support08.target.uuid.empty())return 300;
+            if(a.console.state!="Supported"||a.console.detail!="KVMIP"||a.media.state!="Supported"||a.media.detail!="CD, DVD / HTTPS, NFS"||a.boot.state!="Supported"||a.boot.detail!="Cd, Usb, Pxe")return 301;
+            if(b.console.state!="Supported"||b.media.state!="No standard insert action"||b.media.detail!="CD, DVD"||b.boot.state!="Supported")return 302;
+            if(powerLogs(0).size()!=logs||powerLogs(0)[0]!=last)return 303; // 只讀取，不留下操作紀錄
+            for(auto n:report.nodes){
+                auto port=n.endpoint.substr(n.endpoint.size()-5);
+                if(port!="18443"&&port!="18444")continue;
+                atomic_bool halt{false};
+                auto r=authenticate(n,true,"Lab","operator",labCode(),false).remoteSupport(halt);
+                if(port=="18443"&&(r.console.state!="Disabled on the BMC"||r.media.state!="No permission or license"||r.boot.state!="Not reported"))return 304;
+                if(port=="18444"&&(r.console.state!="Not reported"||r.media.state!="Not reported"||r.boot.state!="Not reported"))return 305;
+            }
         }
         press(14);
         if(page11()!=14||section!=2||dash11::painted!=14||lv_obj_is_hidden(dash11::rail))return 283;

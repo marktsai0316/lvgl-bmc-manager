@@ -197,8 +197,8 @@ void listGroups04(){
 bool installOpen07(){return install07.open;}
 string* pasteField07(){return &install07.hash;}
 vector<Target> managed04();
-// 選擇一台裝置，供需要單一裝置的頁面使用。always 表示未登入也能選。
-void chooseDevice04(const char* verb,function<void(const Target&)> pick,bool always=false){
+// 選擇一台裝置，供需要單一裝置的頁面使用。always 表示未登入也能選，second 是登入後才有的第二個按鈕。
+void chooseDevice04(const char* verb,function<void(const Target&)> pick,bool always=false,const char* second=nullptr,function<void(const Target&)> other={}){
     auto p=host04;
     label(p,22,112,"Choose a device",ink,20);
     label(p,22,165,"DEVICE",muted);label(p,340,165,"ACCOUNT",muted);label(p,540,165,"SESSION",muted);
@@ -210,7 +210,8 @@ void chooseDevice04(const char* verb,function<void(const Target&)> pick,bool alw
         const Target t=items[i];int y=192+51*(i-offset04);
         deviceCell04(p,22,y+2,300,t.uuid,t.endpoint);line04(340,y+11,184,t.account);
         auto status=checkTarget(t);
-        line04(540,y+11,236,tr(status.empty()?"Ready":always?"Not signed in":status),status.empty()?teal:muted);
+        line04(540,y+11,second?100:236,tr(status.empty()?"Ready":always?"Not signed in":status),status.empty()?teal:muted);
+        if(second&&status.empty())act(648,y,136,second,[t,other]{other(t);});
         if(always||status.empty())act(792,y,186,verb,[t,pick]{pick(t);},true);
     }
 }
@@ -464,7 +465,7 @@ void tickPower(){
         // 收合或展開側欄後重新對齊。
         static int side=0;
         if(side!=railWidth11()){side=railWidth11();powerDirty=true;}
-        poll06();tick07();pollSupport07();poll15();tickInstall07();poll08();if(!update07.id&&!work06.valid()&&!remotePanel.work.valid())pumpPower();
+        poll06();tick07();pollSupport07();poll15();tickInstall07();poll08();pollSupport08();if(!update07.id&&!work06.valid()&&!remotePanel.work.valid())pumpPower();
         if(powerPanel&&powerDirty&&!(listBar::events&&listBar::held)&&!menuOpen05())render04();
     }catch(const exception& e){
         for(auto& r:runs)r.cancel=true;

@@ -49,9 +49,9 @@ def check_texts():
     root=Path(__file__).resolve().parents[1]
     words=json.loads((root/'resources/languages/en-US.json').read_text(encoding='utf-8'))
     internal={'Rejected: ','Dispatching: ','Accounts / Delete ','Accounts / Add ','Network / Static IPv4','Disabled, not deleted: ','Accepted, but','Unknown result',
-        'Accepted, but the role or state differs. Reload and check.','BIOS   /   ','DHCP   ','Remote ','HTTP 4','Rejected: HTTP 400','HTTP 405','HTTP 501','HTTP 412'}
+        'Accepted, but the role or state differs. Reload and check.','BIOS   /   ','DHCP   ','Remote ','HTTP 4','HTTP 401','HTTP 404','Rejected: HTTP 400','HTTP 405','HTTP 501','HTTP 412'}
     missing=[]
-    for name in ('config_ui.inc','config_json.inc','config_entry.inc','account_ui.inc','account_rules.h','account_redfish.inc','config_reader.inc','time_redfish.inc','time_values.h','remote_ui.inc','remote_reader.inc','hardware_ui.inc'):
+    for name in ('config_ui.inc','config_json.inc','config_entry.inc','account_ui.inc','account_rules.h','account_redfish.inc','config_reader.inc','time_redfish.inc','time_values.h','remote_ui.inc','remote_reader.inc','remote_support.inc','hardware_ui.inc'):
         for text in re.findall(r'"((?:[^"\\]|\\.)*)"',(root/'src'/name).read_text(encoding='utf-8')):
             if re.match(r'[A-Z][A-Za-z]*[ ,.:]',text) and text not in words and text not in internal:missing.append(name+': '+text)
     assert not missing,missing

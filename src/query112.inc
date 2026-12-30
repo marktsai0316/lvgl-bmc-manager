@@ -52,6 +52,7 @@ const string& keyFor112(const Summary& r){
         case 3:return r.health;
         case 4:return r.cpu;
         case 5:return r.fan;
+        case 7:return r.session;
         default:return r.fw;
     }
 }
@@ -65,6 +66,9 @@ bool less112(const Summary& a,const Summary& b){
         cmp=(v>w)-(v<w);
     }else if(query112.column==3){
         auto rank=[](const string& s){return s=="Critical"?0:s=="Warning"?1:2;};
+        cmp=rank(x)-rank(y);
+    }else if(query112.column==7){
+        auto rank=[](const string& s){return s=="Signed in"?0:s=="Offline"?1:2;};
         cmp=rank(x)-rank(y);
     }else cmp=natural112(x,y);
     if(!cmp)return a.node.uuid<b.node.uuid;

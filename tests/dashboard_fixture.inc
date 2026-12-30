@@ -220,12 +220,15 @@ void testDashboard11(){
     report.nodes={{"A","Lab A","192.0.2.30",true},{"B","Lab B","192.0.2.31",false}};
     click(nav[1]);expect(rows.size()==2);
     {
-        // 已納管且健康狀態已知（正常、警告、嚴重）才顯示 Linked，離線或沒有讀值維持 Managed。
+        // 登入有效時顯示 Signed in，離線或登入結束維持 Managed。還沒有讀值也算已登入。
         auto before=report.nodes;
         report.nodes={{"5","S5","192.0.2.5",true,"Lab Systems","Lab-BMC"},{"2","S2","192.0.2.2",true,"Lab Systems"},{"1","S1","192.0.2.1",true,"","Lab-BMC"},
             {"3","S3","192.0.2.3",true},{"4","S4","192.0.2.4",true},{"A","Lab A","192.0.2.30",true}};
         render();
-        const char* states[]={"Linked","Linked","Linked","Managed","Managed","Discovered"};
+        const char* states[]={"Signed in","Signed in","Signed in","Managed","Managed","Discovered"};
+        auto unread=summarize(before[0],"","",true,false,"",{},0);
+        expect(unread.session=="Signed in"&&unread.health=="Unknown");
+        expect(summarize(before[0],"","",true,true,"OK",{},3).session=="Offline"&&summarize(before[0],"","",false,false,"OK",{},3).session=="Not signed in");
         for(int i=0;i<6;i++)expect(tr(states[i])==lv_label_get_text(lv_obj_get_child(lv_obj_get_child(tableBox,i),3)));
         // 製造商與型號預設不顯示。開啟後有提供才顯示，沒有時畫短線。
         auto headings=[&]{
@@ -349,6 +352,18 @@ void testDashboard11(){
     click(lv_obj_get_parent(reset112));render();expect(rows.size()==12);
     click(lv_obj_get_child(head,1));render();expect(rows[1].uuid=="2"&&rows[9].uuid=="10");
     click(lv_obj_get_child(head,1));render();expect(rows.front().uuid=="12");
+    {
+        // 狀態欄排序：已登入、離線、未登入，再按一次反向。欄位依序相接且不重疊。
+        auto state=[](int i){return string(lv_label_get_text(lv_obj_get_child(lv_obj_get_child(tableBox,i),3)));};
+        click(lv_obj_get_child(head,2));render();
+        expect(rows[10].uuid=="3"&&rows[11].uuid=="4"&&state(0)==tr("Signed in"));
+        click(lv_obj_get_child(head,2));render();
+        expect(rows[0].uuid=="4"&&rows[1].uuid=="3"&&state(0)==tr("Not signed in")&&state(1)==tr("Offline")&&state(2)==tr("Signed in"));
+        lv_obj_update_layout(head);expect(lv_obj_get_child_count(head)==8);
+        for(int i=1;i<8;i++)expect(lv_obj_get_x(lv_obj_get_child(head,i-1))+lv_obj_get_width(lv_obj_get_child(head,i-1))<=lv_obj_get_x(lv_obj_get_child(head,i)));
+        // 恢復依位址反向排序，供後續檢查使用。
+        click(lv_obj_get_child(head,1));render();click(lv_obj_get_child(head,1));render();expect(rows.front().uuid=="12");
+    }
     page=1;render();expect(listTrack&&page==1&&lv_obj_get_child_count(tableBox)==10);
     {
         // 排序後捲到底，列的內容、勾選與點選都對應同一台，捲回來勾選仍保留。

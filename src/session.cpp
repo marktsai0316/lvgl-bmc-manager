@@ -200,6 +200,7 @@ struct Client {
 #include "account_redfish.inc"
 #include "firmware_reader.inc"
 #include "hardware_reader.inc"
+#include "remote_support.inc"
 #include "firmware_upload.inc"
 #include "remote_reader.inc"
 #include "login_password.h"
@@ -256,6 +257,7 @@ static Device verifyLogin(Node node,bool lab,string profile,string user,const st
     }
     d.detect=[session,node](const atomic_bool& stop){return readSupport(*session,node,stop);};
     d.hardware=[session,node](const atomic_bool& stop){return readHardware(*session,node,stop);};
+    d.remoteSupport=[session,node](const atomic_bool& stop){return readRemoteSupport(*session,node,stop);};
     d.partVersion=[session](const string& path){return partVersion(*session,path);};
     d.configure=[session,gate,node,user](int area,Option06 row,string value){
         lock_guard<mutex> guard(*gate);
