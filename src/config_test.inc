@@ -188,6 +188,9 @@ capture06("accounts.bmp");
         area06=1;
         {
             remotePanel=RemotePanel{};navigate04(7);powerMessage="Choose a signed-in device.";
+            scope.lab=false;powerMessage="Opened in the browser. Sign in there, then start its remote console.";
+            inspect(id+" remote live");capture06(("remote-"+id+"-live.bmp").c_str());
+            scope.lab=true;powerMessage="Choose a signed-in device.";
             inspect(id+" remote devices");
             remotePanel.configurationTarget=home;inspect(id+" remote unread");
             remotePanel.state={"x","","Cd","1"};remotePanel.review="ISO";powerMessage="Review the target and change before confirming.";
@@ -387,6 +390,32 @@ if(powerMessage!="Verified by readback."||clockGap06(snapshot06.rows.at(0).info)
         while(remotePanel.work.valid()){poll08();SDL_Delay(5);}
         render04();
         if(remotePanel.state.revision.empty()||powerMessage!="Lab capabilities loaded.")return 282;
+        // 實機改用瀏覽器開啟 BMC 網頁，未登入也能開啟。網址只含位址，結果寫入稽核。
+        {
+            static string opened;static bool works;
+            auto kept=browser08;opened.clear();works=true;
+            browser08=[](const string& url){opened=url;return works;};
+            auto tap=[]{
+                for(uint32_t i=0;i<lv_obj_get_child_count(host04);i++){
+                    auto o=lv_obj_get_child(host04,int(i));
+                    if(lv_obj_check_type(o,&lv_label_class)||!lv_obj_get_child_count(o))continue;
+                    auto l=lv_obj_get_child(o,0);
+                    if(lv_obj_check_type(l,&lv_label_class)&&string(lv_label_get_text(l))==tr("Open web page")){lv_obj_send_event(o,LV_EVENT_CLICKED,nullptr);return true;}
+                }
+                return false;
+            };
+            auto& d=devices.at(targets.front().uuid);auto power=d.power;d.power={};
+            scope.lab=false;remotePanel=RemotePanel{};render04();
+            bool shown=tap();
+            d.power=power;scope.lab=true;
+            if(!shown||opened!="https://"+targets.front().endpoint||powerLogs(0)[0][4]!="Open web page"||powerLogs(0)[0][5].rfind("Sent to browser",0)!=0)return 298;
+            works=false;
+            try{openWeb08(targets.front());return 299;}catch(const runtime_error&){}
+            auto wrong=targets.front();wrong.endpoint="192.0.2.9";opened.clear();
+            try{openWeb08(wrong);return 299;}catch(const runtime_error&){}
+            if(!opened.empty()||webUrl08("192.0.2.9")!="https://192.0.2.9"||!webUrl08("192.0.2.9/x").empty()||!webUrl08("a@192.0.2.9").empty()||!webUrl08("host & calc").empty())return 299;
+            browser08=kept;
+        }
         press(14);
         if(page11()!=14||section!=2||dash11::painted!=14||lv_obj_is_hidden(dash11::rail))return 283;
         // 編輯暫停的排程會切換到電源控制，側欄仍在。

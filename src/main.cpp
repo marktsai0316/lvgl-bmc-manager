@@ -139,7 +139,7 @@ void navigate11(int j){
     if(j==6)navigate04(6);
     if(j==7){
         remotePanel=RemotePanel{};navigate04(7);
-        powerMessage=scope.lab?"Choose a signed-in device.":"";
+        powerMessage=scope.lab?"Choose a signed-in device.":"Choose a device.";
     }
     if(j==8)navigate04(4);
     if(j==14)navigate04(2);

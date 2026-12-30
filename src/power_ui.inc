@@ -197,8 +197,8 @@ void listGroups04(){
 bool installOpen07(){return install07.open;}
 string* pasteField07(){return &install07.hash;}
 vector<Target> managed04();
-// 選擇一台已登入的裝置，供需要單一裝置的頁面使用。
-void chooseDevice04(const char* verb,function<void(const Target&)> pick){
+// 選擇一台裝置，供需要單一裝置的頁面使用。always 表示未登入也能選。
+void chooseDevice04(const char* verb,function<void(const Target&)> pick,bool always=false){
     auto p=host04;
     label(p,22,112,"Choose a device",ink,20);
     label(p,22,165,"DEVICE",muted);label(p,340,165,"ACCOUNT",muted);label(p,540,165,"SESSION",muted);
@@ -210,8 +210,8 @@ void chooseDevice04(const char* verb,function<void(const Target&)> pick){
         const Target t=items[i];int y=192+51*(i-offset04);
         deviceCell04(p,22,y+2,300,t.uuid,t.endpoint);line04(340,y+11,184,t.account);
         auto status=checkTarget(t);
-        line04(540,y+11,236,tr(status.empty()?"Ready":status),status.empty()?teal:muted);
-        if(status.empty())act(792,y,186,verb,[t,pick]{pick(t);},true);
+        line04(540,y+11,236,tr(status.empty()?"Ready":always?"Not signed in":status),status.empty()?teal:muted);
+        if(always||status.empty())act(792,y,186,verb,[t,pick]{pick(t);},true);
     }
 }
 #include "remote_ui.inc"
@@ -419,7 +419,7 @@ void renderPage04(){
     label(host04,0,24,power?"Power control":inventory?"Inventory":planning?"Schedules":remote?"Remote console":grouping?"Groups":events?"Events":config?"Configuration":firmware?"Firmware":"Audit",ink,28);
     if(power)label(host04,0,64,tr(scope.lab?"Simulator":"Management")+"   /   "+tr("Commands run in the selected order after confirmation."),muted);
     else if(config)label(host04,0,64,tr(scope.lab?"Simulator":"Management")+"   /   "+tr("One change at a time, reviewed before it is sent."),muted);
-    else if(!firmware)label(host04,0,64,inventory?"Read-only. Read from the BMC and not saved.":planning?"Schedules run only while this application stays open.":remote?"HTML5 console, virtual media and one-time boot source.":grouping?"For batch actions, filters and limiting account access.":events?"Click a row to show the full text.":"Click an outcome to show the full text below.",muted);
+    else if(!firmware)label(host04,0,64,inventory?"Read-only. Read from the BMC and not saved.":planning?"Schedules run only while this application stays open.":remote?scope.lab?"HTML5 console, virtual media and one-time boot source.":"Open the BMC web page in your browser to use its remote console.":grouping?"For batch actions, filters and limiting account access.":events?"Click a row to show the full text.":"Click an outcome to show the full text below.",muted);
     else if(allowed)label(host04,0,64,note07(),muted);
     box(host04,0,88,1000,578,panel);
     if(!allowed)label(host04,22,125,"Access denied for this role or group.",muted,20);

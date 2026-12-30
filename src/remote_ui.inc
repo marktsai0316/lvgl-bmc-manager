@@ -40,11 +40,31 @@ void poll08(bool closing=false){
     }catch(const exception& e){r.state={};powerMessage=e.what();}
     logPower(r.id,r.target,"Remote "+r.operation,powerMessage);
 }
+// 實機沒有共通的 KVM 介面，改用瀏覽器開啟 BMC 網頁，由使用者在網頁登入。網址只含位址，不帶帳號或登入資料。
+bool (*browser08)(const string&)=[](const string& url){return SDL_OpenURL(url.c_str())==0;};
+string webUrl08(const string& endpoint){
+    return regex_match(endpoint,regex(R"([0-9]{1,3}(\.[0-9]{1,3}){3}(:[0-9]{1,5})?)"))?"https://"+endpoint:"";
+}
+void openWeb08(const Target& t){
+    auto it=devices.find(t.uuid);
+    if(!permitted09('k',t.uuid))throw runtime_error("Remote access denied");
+    if(it==devices.end()||it->second.node.endpoint!=t.endpoint)throw runtime_error("Skipped: target changed");
+    auto url=webUrl08(t.endpoint);
+    if(url.empty())throw runtime_error("Invalid BMC address");
+    bool opened=browser08(url);
+    logPower(jobId(),t,"Open web page",opened?"Sent to browser":"Cannot start external browser");
+    if(!opened)throw runtime_error("Cannot start external browser");
+    powerMessage="Opened in the browser. Sign in there, then start its remote console.";
+}
 const map<string,string> operations08={{"ISO","Mount rescue.iso"},{"IMG","Mount boot.img"},{"Eject","Eject"},{"Cd","CD / DVD"},{"Usb","USB"},{"Pxe","PXE"}};
 void render08(){
     auto& r=remotePanel;
     auto p=host04;
-    if(!scope.lab){label(p,22,125,"Unsupported: no verified adapter for live hardware.",muted);return;}
+    if(!scope.lab){
+        chooseDevice04("Open web page",openWeb08,true);
+        line04(0,702,740,tr("The browser may warn about the certificate. Trust confirmed here applies only to this app."),muted);
+        return;
+    }
     auto& t=r.configurationTarget;
     if(t.uuid.empty()){chooseDevice04("Open",[](const Target& d){remotePanel.configurationTarget=d;execute08("Reload");});return;}
     line04(22,112,570,deviceName04(t.uuid)+" / "+t.endpoint+" / "+t.account,teal);

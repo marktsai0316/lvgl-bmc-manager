@@ -103,7 +103,8 @@ access_admin 不帶參數只顯示系統身分。全域 OS 管理員可新增 lo
 ## v0.8 Remote 本機展示
 
 1. 解壓完整 Windows 套件，執行 Demo.exe。以 operator 與畫面當次密碼登入 Lab BMC 01 或 02，返回清單。
-2. 從側欄開啟 Remote console，在裝置旁按 Open，程式會讀取支援功能與目前狀態。Change device 可換另一台。03 至 10 不支援，實機模式也會說明限制。
+2. 從側欄開啟 Remote console，在裝置旁按 Open，程式會讀取支援功能與目前狀態。Change device 可換另一台。03 至 10 不支援。
+   實機模式會列出已納管裝置，按 Open web page 以瀏覽器開啟該台的 BMC 網頁，登入後使用網頁內建的遠端主控台。不必先在本程式登入，但需要主控台權限，每次開啟都記入稽核。網址只含 BMC 位址，不帶帳號或登入資料。在本程式確認過的憑證，瀏覽器仍可能顯示警告。
 3. Open in browser 開啟外部 HTML5 展示頁。模擬器只在回送介面提供此頁，鍵盤與滑鼠事件只在分頁內顯示，沒有遠端影像串流或主機控制。關閉 Demo 後請一併關閉分頁。
 4. Mount rescue.iso 或 Mount boot.img → Confirm change。模擬器只記錄唯讀範例映像的掛載狀態，不下載檔案。切換前先 Eject 並確認。Cancel 取消尚未送出的操作。
 5. 在 Boot once 選 CD / DVD、USB 或 PXE，確認後回讀。此步驟不重啟主機。在模擬器的 Power 頁另行執行 GracefulRestart，再回 Remote 按 Reload，應顯示 Disabled。Audit 可查操作紀錄。
