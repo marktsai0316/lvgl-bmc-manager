@@ -30,7 +30,7 @@ void tickDelivery(){
     outbound.pop_front();
 }
 string eventPayload(const string& endpoint,const Notice& e){
-    return "{\"device\":"+quote05(endpoint,true)+",\"severity\":"+quote05(e.level,true)+",\"message\":"+quote05(e.message,true)+"}";
+    return "{\"device\":"+quote05(endpoint,true)+",\"severity\":"+quote05(e.level,true)+",\"message\":"+quote05(lang10::clip(e.message,800),true)+"}";
 }
 int accept05(const string& id,const EventBatch& batch){
     int count=0;

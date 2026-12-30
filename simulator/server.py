@@ -94,12 +94,48 @@ import secrets,math,datetime,re
 sessions={}
 lab_code=os.environ.get("BMC_LAB_ONETIME") or secrets.token_hex(6)
 path='/redfish/v1/SessionService/Sessions'
+account_uri='/redfish/v1/AccountService/Accounts'
+roles=('Administrator','Operator','ReadOnly')
 def audit(event):
     if os.getenv('BMC_SIM_AUDIT'):
         with open('sim.audit','a') as f:
             print(event,file=f)
 
 system_uri='/redfish/v1/Systems/Host'
+def hardware(n):
+    """第 1 台內嵌電源供應器，第 2 台用 PowerSubsystem，第 3 台沒有讀取記憶體的權限，第 4 台起不提供。"""
+    if n>3:return {}
+    board='/redfish/v1/Chassis/Board'
+    out={}
+    def group(path,items,embed=False):
+        for i in items:i['@odata.id']=path+'/'+i['Id'];i.setdefault('Status',{'State':'Enabled','Health':'OK'})
+        out.update({i['@odata.id']:i for i in items})
+        out[path]={'Members':[i if embed else {'@odata.id':i['@odata.id']} for i in items]}
+    serial=lambda kind,i:f'LAB-{kind}-{n}{i:02d}'
+    group(system_uri+'/Processors',[{'Id':f'CPU{i}','Name':f'Processor {i}','Socket':f'CPU{i}','Manufacturer':'Lab Silicon','Model':'Lab CPU 32C','SerialNumber':serial('CPU',i),'TotalCores':32,'TotalThreads':64,'MaxSpeedMHz':3800} for i in (1,2)])
+    dimms=[{'Id':f'DIMM{i}','Name':f'Memory {i}','DeviceLocator':f'DIMM_A{i}','Manufacturer':'Lab Memory','PartNumber':'LM-64G ','SerialNumber':serial('MEM',i),'CapacityMiB':65536,'MemoryDeviceType':'DDR5','OperatingSpeedMhz':4800} for i in range(1,5)]
+    dimms.append({'Id':'DIMM5','Name':'Memory 5','DeviceLocator':'DIMM_A5','Status':{'State':'Absent'}})
+    group(system_uri+'/Memory',dimms,embed=n==2)
+    drives=[{'Id':f'NVMe{i}','Name':f'NVMe {i}','Manufacturer':'Lab Storage','Model':'LS-3840','SerialNumber':serial('SSD',i),'CapacityBytes':3840755982336,'MediaType':'SSD','Protocol':'NVMe'} for i in (1,2)]
+    drives[1]['Status']={'State':'Enabled','Health':'Warning'}
+    group(system_uri+'/Storage/1/Drives',drives)
+    group(system_uri+'/Storage',[{'Id':'1','Name':'Storage 1','Drives':[{'@odata.id':d['@odata.id']} for d in drives]}])
+    group(system_uri+'/EthernetInterfaces',[{'Id':'NIC1','Name':'Host NIC 1','MACAddress':'02:00:00:00:02:%02X'%n,'SpeedMbps':10000,'LinkStatus':'LinkUp'}])
+    group('/redfish/v1/Chassis/Board/NetworkAdapters',[{'Id':'OCP','Name':'OCP adapter','Manufacturer':'Lab Networks','Model':'LN-25G','SerialNumber':serial('NIC',1)}])
+    group('/redfish/v1/Chassis/Board/PCIeDevices',[{'Id':'GPU1','Name':'Accelerator 1','Manufacturer':'Lab Silicon','Model':'Lab GPU','SerialNumber':serial('GPU',1),'DeviceType':'SingleFunction'}])
+    supplies=[{'Id':f'PSU{i}','Name':f'Power supply {i}','Manufacturer':'Lab Power','Model':'LP-1600','SerialNumber':serial('PSU',i),'PowerCapacityWatts':1600} for i in (1,2)]
+    if n==2:
+        group(board+'/PowerSubsystem/PowerSupplies',supplies)
+        out[board+'/PowerSubsystem']={'PowerSupplies':{'@odata.id':board+'/PowerSubsystem/PowerSupplies'}}
+    else:out[board+'/Power']={'PowerSupplies':[dict(s,**{'@odata.id':f'{board}/Power#/PowerSupplies/{i}','Status':{'State':'Enabled','Health':'OK'}}) for i,s in enumerate(supplies)]}
+    return out
+def hardware_links(n,parent):
+    """資源底下第一層的連結。"""
+    found={}
+    for path in hardware(n):
+        rest=path[len(parent)+1:] if path.startswith(parent+'/') else ''
+        if rest and '/' not in rest:found[rest]={'@odata.id':path}
+    return found
 manager_uri='/redfish/v1/Managers/BMC'
 reset_uri=system_uri+'/Actions/ComputerSystem.Reset'
 bmc_uri=manager_uri+'/Actions/Manager.Reset'
@@ -220,7 +256,42 @@ class Service(http.server.BaseHTTPRequestHandler):
             out.update(TaskState='Exception',TaskStatus='Critical',Messages=[{'MessageId':'Update.1.0.VerificationFailed'}])
         elif state=='Completed' and not task['reboot']:task['reboot']=time.monotonic()+0.2
         return out
+    def fixed_slots(self):
+        return self.server.server_port-cfg['base'] in cfg.get('fixed_slots',[])
+    def account_problem(self,payload,used):
+        if set(payload)!={'UserName','Password','RoleId','Enabled'} or payload['Enabled'] is not True:return 'PropertyUnknown'
+        if not payload['UserName'] or payload['UserName'] in used:return 'ResourceAlreadyExists'
+        if payload['RoleId'] not in roles:return 'PropertyValueNotInList'
+        # 部分 BMC 另有複雜度要求，未公布在 AccountService。
+        if not 8<=len(payload['Password'])<=20 or not re.search(r'\d',payload['Password']):return 'PropertyValueFormatError'
+        return ''
+    def create_account(self):
+        if not self.session():return self.send_error(401)
+        size=int(self.headers.get('Content-Length',0))
+        if not 0<size<1024:return self.send_error(400)
+        payload=json.loads(self.rfile.read(size))
+        if self.fixed_slots():return self.denied(405,'OperationNotAllowed')
+        state=self.server.config
+        with state['lock']:
+            items=state['accounts']
+            problem=self.account_problem(payload,[a['UserName'] for a in items.values()])
+            # 部分 BMC 會在訊息中附上原值，用戶端不可記錄。
+            if problem:return self.denied(400,problem,[payload['Password'],'Password'] if problem=='PropertyValueFormatError' else None)
+            key=str(max(map(int,items))+1)
+            items[key]={'UserName':payload['UserName'],'Enabled':True,'Locked':False,'RoleId':payload['RoleId']}
+            if payload['UserName']=='adjusted':items[key]['RoleId']='ReadOnly'
+            state['rev']+=1
+            audit(f'account {self.server.server_port} add '+payload['UserName'])
+        if payload['UserName']=='lostreply':
+            # 已生效但沒有收到回應。
+            self.close_connection=True
+            return
+        self.send_response(201)
+        self.send_header('Location',self.path+'/'+key)
+        self.send_header('Content-Length','0')
+        self.end_headers()
     def do_POST(self):
+        if self.path==account_uri:return self.create_account()
         if self.path=='/redfish/v1/UpdateService/upload':return self.upload_firmware()
         if self.path.startswith(media_uri+'/Actions/VirtualMedia.'):
             if not self.session() or not self.allowed08():return self.send_error(403)
@@ -304,14 +375,34 @@ class Service(http.server.BaseHTTPRequestHandler):
         return None
     def do_DELETE(self):
         s=self.session()
+        if s and self.path.startswith(account_uri+'/'):
+            if self.fixed_slots():return self.denied(405,'OperationNotAllowed')
+            state=self.server.config
+            with state['lock']:
+                key=self.path.split('/')[-1]
+                record=state['accounts'].get(key)
+                if not record:return self.send_error(404)
+                if record['UserName'] in ('operator','keeper'):return self.denied(403,'InsufficientPrivilege')
+                # 模擬 ETag 隨時間變動的 BMC，第一次刪除時已過期。
+                if not state.get('aged'):
+                    state['aged']=True
+                    state['rev']+=1
+                if self.headers.get('If-Match')!='"%d"'%state['rev']:return self.send_error(412)
+                del state['accounts'][key]
+                state['rev']+=1
+                audit(f'account {self.server.server_port} delete '+record['UserName'])
+            self.send_response(204)
+            return self.end_headers()
         if not s or self.path!=s[1]:
             return self.send_error(403)
         del sessions[self.headers['X-Auth-Token']]
         audit('logout')
         self.send_response(204)
         self.end_headers()
-    def denied(self,code,message):
-        data=json.dumps({'error':{'code':'Base.1.5.GeneralError','@Message.ExtendedInfo':[{'MessageId':'Base.1.5.'+message}]}}).encode()
+    def denied(self,code,message,args=None):
+        info={'MessageId':'Base.1.5.'+message}
+        if args:info['MessageArgs']=args
+        data=json.dumps({'error':{'code':'Base.1.5.GeneralError','@Message.ExtendedInfo':[info]}}).encode()
         self.send_response(code)
         self.send_header('Content-Length',str(len(data)))
         self.end_headers()
@@ -332,7 +423,7 @@ class Service(http.server.BaseHTTPRequestHandler):
         skip=int(self.path.partition('$skip=')[2] or 0)
         if not skip:self.server.log_reads=getattr(self.server,'log_reads',0)+1
         total=319+self.server.log_reads if self.server.log_reads<4 else 60
-        rows=[{'Id':str(i),'Created':'2026-01-01T00:00:00Z','Severity':'OK','Message':f'Entry {i}'} for i in range(skip+1,min(skip+50,total)+1)]
+        rows=[{'Id':str(i),'Created':'2026-01-01T00:00:00Z','Severity':'OK','Message':f'Entry {i}'+(' '+'long '*60+'end' if i==1 else '')} for i in range(skip+1,min(skip+50,total)+1)]
         page={'Members':rows,'Members@odata.count':total}
         if skip+50<total:page['Members@odata.nextLink']=f'{entries}?$skip={skip+50}'
         return self.respond(page)
@@ -406,6 +497,9 @@ class Service(http.server.BaseHTTPRequestHandler):
         if self.path==net+'/eth0':
             return {'HostName':state['hostname'],'MACAddress':'02:00:00:00:01:%02x'%(self.server.server_port%256),
                     'DHCPv4':{'DHCPEnabled':False},'IPv4Addresses':[{'Address':state['ip']}],'IPv4StaticAddresses':[{'Address':state['ip'],'SubnetMask':'255.0.0.0','Gateway':'0.0.0.0'}]}
+        if self.path=='/redfish/v1/AccountService': return {'Id':'AccountService','MinPasswordLength':8,'MaxPasswordLength':20,
+            'Accounts':{'@odata.id':accounts},'Roles':{'@odata.id':self.path+'/Roles'}}
+        if self.path=='/redfish/v1/AccountService/Roles': return members(roles)
         if self.path==accounts: return members(state['accounts'])
         if self.path.startswith(accounts+'/'): return state['accounts'].get(self.path.split('/')[-1])
     def do_PATCH(self):
@@ -469,8 +563,13 @@ class Service(http.server.BaseHTTPRequestHandler):
                     if addr not in (host,'127.0.0.2'):return self.send_error(400)
                     state['ip']=addr
             elif self.path==manager_uri:
-                offset=payload.get('DateTimeLocalOffset','')
-                if set(payload)!={'DateTimeLocalOffset'} or not re.fullmatch(r'[+-]\d\d:\d\d',offset):return self.send_error(400)
+                if set(payload)=={'DateTime'}:
+                    if state['ntp']:return self.denied(400,'PropertyValueConflict')
+                    try:wanted=datetime.datetime.fromisoformat(payload['DateTime'])
+                    except ValueError:return self.denied(400,'PropertyValueFormatError')
+                    state['ahead']=(wanted-datetime.datetime.now(datetime.timezone.utc)).total_seconds()
+                offset=payload.get('DateTimeLocalOffset',state['offset'])
+                if set(payload) not in ({'DateTime'},{'DateTimeLocalOffset'}) or not re.fullmatch(r'[+-]\d\d:\d\d',offset):return self.send_error(400)
                 if offset=='+05:45':
                     data=json.dumps({'error':{'code':'Base.1.5.GeneralError','@Message.ExtendedInfo':[{'MessageId':'Base.1.5.PropertyValueNotInList'}]}}).encode()
                     self.send_response(400)
@@ -490,6 +589,20 @@ class Service(http.server.BaseHTTPRequestHandler):
                 else:return self.send_error(400)
             elif self.path.startswith('/redfish/v1/AccountService/Accounts/'):
                 record=self.config_resource()
+                if record and self.fixed_slots():
+                    # 欄位數量固定：第 4 個保留給 BMC，且一次不能同時停用並清除名稱。
+                    if record['UserName']=='operator' or self.path.endswith('/4'):return self.denied(403,'InsufficientPrivilege')
+                    if set(payload)=={'UserName'} and payload['UserName']=='' and not record['Enabled']:record['UserName']=''
+                    elif set(payload)=={'Enabled'} and type(payload['Enabled']) is bool and record['UserName']:record.update(payload)
+                    elif not record['UserName']:
+                        problem=self.account_problem(payload,[a['UserName'] for a in state['accounts'].values()])
+                        if problem:return self.denied(400,problem)
+                        record.update({k:v for k,v in payload.items() if k!='Password'})
+                    else:return self.denied(400,'PropertyValueConflict')
+                    state['rev']+=1
+                    audit(f'account {self.server.server_port} slot '+self.path.split('/')[-1]+' '+','.join(payload))
+                    self.send_response(204)
+                    return self.end_headers()
                 if not record or record['UserName']=='operator' or set(payload)!={'Enabled'} or type(payload['Enabled']) is not bool:return self.send_error(403)
                 record.update(payload)
             else:return self.send_error(404)
@@ -550,6 +663,12 @@ class Service(http.server.BaseHTTPRequestHandler):
             return self.respond({'Id':self.path.split('/')[-1]}) if found and found[1]==self.path else self.denied(401,'NoValidSession')
         if self.path.startswith(('/redfish/v1/EventService','/redfish/v1/Managers/BMC/LogServices')):
             return self.event_feed()
+        n=self.server.server_port-cfg['base']
+        found={} if cfg.get('sensor_cases') else hardware(n)
+        if self.path in found:
+            if not self.session():return self.send_error(401)
+            if n==3 and self.path.startswith(system_uri+'/Memory'):return self.denied(403,'InsufficientPrivilege')
+            return self.respond(found[self.path])
         if self.path in ('/redfish/v1/Systems',system_uri):
             if not self.session(): return self.send_error(401)
             if self.path==system_uri:
@@ -561,7 +680,8 @@ class Service(http.server.BaseHTTPRequestHandler):
                         'BootSourceOverrideTarget@Redfish.AllowableValues':['Cd','Usb','Pxe']},'@odata.etag':'"%d"'%state['rev']} if self.remote08() else {}
                 led={'IndicatorLED':self.led()}
                 if cfg.get('sensor_cases') and self.server.server_port==cfg['base']+5:led={'LocationIndicatorActive':self.led()=='Lit'}
-                return self.respond({**extra,**led,'Manufacturer':'Lab Systems','Model':'Lab Server','UUID':system_id(self.server.server_port-cfg['base']),'BiosVersion':self.server.config['BIOS'],'Bios':{'@odata.id':system_uri+'/Bios'},'PowerState':self.server.power,'LastResetTime':self.server.host_reset,
+                parts={} if cfg.get('sensor_cases') else hardware_links(n,system_uri)
+                return self.respond({**extra,**led,**parts,'Manufacturer':'Lab Systems','Model':'Lab Server','UUID':system_id(self.server.server_port-cfg['base']),'BiosVersion':self.server.config['BIOS'],'Bios':{'@odata.id':system_uri+'/Bios'},'PowerState':self.server.power,'LastResetTime':self.server.host_reset,
                     'Actions':{'#ComputerSystem.Reset':{'target':reset_uri,
                     'ResetType@Redfish.AllowableValues':capabilities(self.server)}}},'"%d"'%state['rev'])
             return self.respond({'Members':[{'@odata.id':system_uri}]})
@@ -575,7 +695,7 @@ class Service(http.server.BaseHTTPRequestHandler):
                 data={'Members':[{'@odata.id':uri}]}
             elif self.path==uri:
                 third=cfg.get('sensor_cases') and self.server.server_port==cfg['base']+3
-                data={'IndicatorLED':self.led() if third else 'Blinking','Sensors':{'@odata.id':sensors},'@odata.etag':'"%d"'%self.server.config['rev']}
+                data={'IndicatorLED':self.led() if third else 'Blinking','Sensors':{'@odata.id':sensors},'@odata.etag':'"%d"'%self.server.config['rev'],**({} if cfg.get('sensor_cases') else hardware_links(n,uri))}
             elif cfg.get('sensor_cases') and self.path.startswith(sensors):
                 if self.deny_case():return
                 data=sensor_case(self.server.server_port-cfg['base'],self.path,sensors)
@@ -673,6 +793,8 @@ if __name__ == '__main__':
             '1':{'UserName':'operator','Enabled':True,'Locked':False,'RoleId':'Administrator'},
             '2':{'UserName':'standby','Enabled':True,'Locked':False,'RoleId':'Administrator'},
             '3':{'UserName':'viewer','Enabled':False,'Locked':False,'RoleId':'ReadOnly'}}}
+        if i in cfg.get('fixed_slots',[]):
+            for key in ('4','5','6'):server.config['accounts'][key]={'UserName':'','Enabled':False,'Locked':False,'RoleId':'ReadOnly'}
         alias=Server(('127.0.0.2',cfg['base']+i),Service)
         alias.socket=ctx.wrap_socket(alias.socket,server_side=True)
         alias.config=server.config

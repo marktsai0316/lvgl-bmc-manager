@@ -16,9 +16,9 @@ string clockNote06(const string& info){
     auto seconds=stoll(info),minutes=clockGap06(info);
     if(!minutes)return tr("Matches this computer");
     string span;
-    if(minutes>=1440)span=to_string(minutes/1440)+" d ";
-    if(minutes>=60)span+=to_string(minutes/60%24)+" h ";
-    return tr(seconds>0?"Ahead of this computer by":"Behind this computer by")+" "+span+to_string(minutes%60)+" min";
+    if(minutes>=1440)span=to_string(minutes/1440)+" "+tr("d")+" ";
+    if(minutes>=60)span+=to_string(minutes/60%24)+" "+tr("h")+" ";
+    return tr(seconds>0?"Ahead of this computer by":"Behind this computer by")+" "+span+to_string(minutes%60)+" "+tr("min");
 }
 string clockNote06(const Config06& all){
     for(auto& r:all.rows)if(r.property=="DateTime"&&clockGap06(r.info))return tr("BMC time")+"   "+clockNote06(r.info);
@@ -29,6 +29,19 @@ void reset06(){
     proposed06.clear();confirm06.clear();powerDirty=true;
 }
 #include "config_json.inc"
+#include "account_rules.h"
+#include "account_ui.inc"
+// 訊息原文寫入稽核並用來判斷結果，顯示時才翻譯。三個空白之後是已翻譯的補充說明。
+string say06(const string& raw){
+    auto cut=raw.find("   ");
+    auto text=raw.substr(0,cut),rest=cut==string::npos?"":raw.substr(cut);
+    if(text.rfind("Rejected: ",0)==0&&tr(text)==text)return tr("The BMC rejected the change.")+"   /   "+text.substr(10)+rest;
+    return tr(text)+rest;
+}
+// BIOS 項目、角色與數值由 BMC 提供，保留原文。
+string name06(const Option06& r){return area06==1||area06==3?tr(r.name):r.name;}
+string value06(const Option06& r,const string& v){return area06==2||r.property=="ProtocolEnabled"||v==hostClock06?tr(v):v;}
+string info06(const Option06& r){return r.property=="DateTime"?clockNote06(r.info):area06==2?roleText06(r.info):area06==0?tr(r.info):r.info;}
 void open06(){
     if(!powerPanel)openPower();
     navigate04(5);target06={};reset06();area06=0;
@@ -52,15 +65,23 @@ void choose06(int i){
     auto effective=r.pending.empty()?r.current:r.pending;
     if(imported06.count(r.name))proposed06=imported06.at(r.name);
     else if(r.property=="DateTimeLocalOffset"&&!sameTime06(r.property,localOffset06(),effective))proposed06=localOffset06();
+    else if(r.property=="DateTime")proposed06=isoTime06(time(nullptr),zoneSuffix06(r.current));
     else if(typed06(r))proposed06=effective;
     else for(auto& value:r.choices)if(value!=effective){proposed06=value;break;}
     powerMessage="Only the selected field will change.";
+}
+// NTP 啟用時會覆蓋手動設定的時間。
+bool byNtp06(){
+    return any_of(snapshot06.rows.begin(),snapshot06.rows.end(),[](auto& r){return r.property=="ProtocolEnabled"&&r.current=="Enabled";});
 }
 void validate06(){
     check06();
     auto& r=snapshot06.rows.at(index06);
     if(r.etag.empty())throw runtime_error("Read only: resource has no ETag");
-    if(area06==3&&!proposed06.empty()){
+    if(r.property=="DateTime"){
+        if(byNtp06())throw runtime_error("Disable NTP before setting the BMC time.");
+        if(proposed06!=hostClock06)proposed06=clockValue06(proposed06,r.current);
+    }else if(area06==3&&!proposed06.empty()){
         proposed06=timeValue06(r.property,proposed06);
         if(sameTime06(r.property,proposed06,r.current))throw runtime_error("Choose a different value");
         if(r.property=="ProtocolEnabled"&&proposed06=="Enabled")for(auto& other:snapshot06.rows)
@@ -98,6 +119,51 @@ void apply06(){
     audit06=id;reviewMode06=false;editing=nullptr;confirm06.clear();
     powerMessage="Saved snapshot. Validating and applying...";
 }
+// 視窗開啟時記下目標，送出時必須仍是同一台裝置。
+Target accountTarget06;
+void openAccount06(int row){
+    check06();
+    if(area06!=2||snapshot06.rows.empty()||(row<0&&!snapshot06.accounts.add))throw runtime_error(tr("Reload the account list first."));
+    accountTarget06=target06;
+    auto device=displayName(devices.at(target06.uuid))+"   /   "+target06.endpoint;
+    if(row<0)accountDialog::openAdd(device,snapshot06.accounts);
+    else accountDialog::openRemove(device,snapshot06.rows.at(row));
+}
+void sendAccount06(const Option06& order,const string& value){
+    check06();
+    if(target06.uuid!=accountTarget06.uuid||target06.endpoint!=accountTarget06.endpoint||target06.account!=accountTarget06.account||
+       area06!=2||snapshot06.rows.empty())throw runtime_error("Device changed. Reload.");
+    if(!runs.empty()||active)throw runtime_error("Wait for discovery or power jobs to finish");
+    auto id=jobId();
+    bool removing=order.property=="Delete";
+    action06=(removing?"Accounts / Delete ":"Accounts / Add ")+order.name;
+    backup06(target06,area06,snapshot06,id);
+    logPower(id,target06,action06,"Dispatching: "+order.info);
+    work06=async(launch::async,devices.at(target06.uuid).configure,area06,order,value);
+    audit06=id;index06=-1;editing=nullptr;
+    powerMessage=tr(removing?"Deleting the account...":"Adding the account...");
+}
+void pollAccount06(){
+    auto choice=accountDialog::poll();
+    if(choice==accountDialog::Waiting||!powerPanel)return;
+    powerDirty=true;
+    if(choice==accountDialog::Cancel)return;
+    Option06 order=accountDialog::chosen;
+    string value=accountDialog::name(),problem;
+    if(accountDialog::removing){
+        order.property="Delete";
+        if(value!=order.name)problem="The account name does not match.";
+    }else{
+        order.name=value;order.info=accountDialog::role();order.property="Create";
+        value=accountDialog::password();
+        problem=accountProblem06(snapshot06,order.name,value,order.info);
+        if(problem.empty()&&!accountDialog::matches())problem="The passwords do not match.";
+    }
+    if(!problem.empty()){accountDialog::fail(problem);return;}
+    accountDialog::close();
+    try{sensitive09('c',[order,value]{sendAccount06(order,value);});}
+    catch(const exception& e){powerMessage=failure04=e.what();}
+}
 void poll06(){
     if(!work06.valid()||work06.wait_for(chrono::seconds(0))!=future_status::ready)return;
     auto request=audit06;audit06=0;
@@ -121,6 +187,12 @@ void poll06(){
         if(!request||result.result.find("Verified")==0)snapshot06=move(result);
     }catch(const exception& e){powerMessage=e.what();}
     if(request)logPower(request,target06,action06,powerMessage);
+    bool added=action06.rfind("Accounts / Add ",0)==0,removed=action06.rfind("Accounts / Delete ",0)==0;
+    if(request&&(added||removed)){
+        bool good=powerMessage.rfind("Verified",0)==0;
+        powerMessage=accountMessage06(powerMessage,removed);
+        if(!good)failure04=powerMessage;
+    }
     // 改時區不會修正走錯的時鐘，寫入後仍有落差時提醒。
     if(request&&area06==3&&powerMessage.rfind("Verified",0)==0){
         auto left=clockNote06(snapshot06);
@@ -131,7 +203,7 @@ void poll06(){
 void boot113();
 void renderConfig(){
     auto p=host04;
-    if(work06.valid()){label(p,22,130,powerMessage,teal,20);return;}
+    if(work06.valid()){label(p,22,130,say06(powerMessage),teal,20);return;}
     if(target06.uuid.empty()){
         label(p,22,112,"Device configuration",ink,20);
         label(p,22,165,"DEVICE",muted);label(p,340,165,"ACCOUNT",muted);label(p,540,165,"SESSION",muted);
@@ -143,7 +215,7 @@ void renderConfig(){
             Target t{id,d.node.endpoint,d.user};
             deviceCell04(p,22,y+2,300,id,t.endpoint);line04(340,y+11,184,t.account);
             auto status=checkTarget(t);
-            line04(540,y+11,236,status.empty()?"Ready":status,status.empty()?teal:muted);
+            line04(540,y+11,236,status.empty()?tr("Ready"):say06(status),status.empty()?teal:muted);
             if(status.empty())act(792,y,186,"Configure",[t]{target06=t;load06(0);},true);
         }
         if(devices.empty())label(p,22,211,"Sign in from Discovery first.",teal);
@@ -154,43 +226,55 @@ void renderConfig(){
     if(reviewMode06){
         line04(628,112,350,target06.uuid,muted);
         auto& r=snapshot06.rows.at(index06);
-        label(p,22,166,"Review   /   "+areas06[area06],ink,28);
+        label(p,22,166,tr("Review change")+"   /   "+tr(areas06[area06]),ink,28);
         line04(22,221,956,r.path,muted);
-        line04(22,259,956,r.name+"     "+r.info);
+        line04(22,259,956,name06(r)+"     "+info06(r));
         label(p,22,320,"CURRENT",muted);label(p,346,320,"PENDING",muted);label(p,670,320,"PROPOSED",teal);
-        line04(22,360,308,r.current);line04(346,360,308,r.pending.empty()?"-":r.pending);line04(670,360,308,proposed06,teal);
-        label(p,22,426,area06==0?"Writes pending BIOS settings only. No restart will be sent.":area06==1?
-            "Connection may be lost. Verify address availability and ensure local recovery access.":area06==3?
+        line04(22,360,308,value06(r,r.current));line04(346,360,308,r.pending.empty()?"-":r.pending);line04(670,360,308,value06(r,proposed06),teal);
+        auto effect=label(p,22,426,area06==0?"Writes pending BIOS settings only. No restart will be sent.":area06==1?
+            "Connection may be lost. Verify address availability and ensure local recovery access.":r.property=="DateTime"?
+            "The BMC clock will jump. Sessions may end, and existing log times will not change.":area06==3?
             "BMC services may restart briefly. A new offset does not correct a wrong clock, NTP does.":"Changing account access may interrupt management sessions.",0xffbb76);
+        lv_obj_set_width(effect,956);
         label(p,22,487,"A local snapshot and an audit entry will be saved. Type APPLY to confirm.",muted);
-        act(22,548,160,"Edit",[]{reviewMode06=false;confirm06.clear();});
+        act(22,548,160,"Edit",[]{
+            reviewMode06=false;confirm06.clear();
+            if(proposed06==hostClock06)choose06(index06);
+        });
         edit04(212,548,218,confirm06,"Type here");
         act(462,548,246,"Apply one change",[]{sensitive09('c',apply06);},true);
         return;
     }
-    for(int i=0;i<4;i++)act(22+112*i,126,106,areas06[i],[i]{load06(i);},area06==i);
-    act(470,126,132,"Boot once",boot113);
-    label(p,22,175,snapshot06.title.empty()?areas06[area06]:snapshot06.title,ink,20);
+    for(int i=0;i<4;i++)act(22+120*i,126,116,areas06[i],[i]{load06(i);},area06==i);
+    act(506,126,132,"Boot once",boot113);
+    label(p,22,175,tr(snapshot06.title.empty()?areas06[area06]:snapshot06.title),ink,20);
     if(area06==0&&!snapshot06.rows.empty()&&imported06.empty()){
         act(660,126,154,"Export JSON",[]{exportBios06();});
         act(820,126,158,"Compare JSON",compareBios06);
     }
+    if(area06==2&&snapshot06.accounts.add)act(792,126,186,"Add account",[]{openAccount06(-1);},true);
     label(p,22,208,"SETTING",muted);label(p,270,208,"CURRENT",muted);label(p,512,208,area06==0?(imported06.empty()?"PENDING":"IMPORTED"):"DETAILS",muted);
     pages04(int(snapshot06.rows.size()));
     for(int i=offset04;i<min(offset04+9,int(snapshot06.rows.size()));i++){
         auto& r=snapshot06.rows[i];int y=231+47*(i-offset04);
         if(i==index06)box(p,14,y,972,40,0x1e4250,6);
-        line04(22,y+11,238,area06==3?tr(r.name):r.name);line04(270,y+11,area06==3&&r.property!="DateTime"&&r.info.empty()?560:230,r.current.empty()?"-":r.current,ink,22);
-        line04(512,y+11,318,area06==0?(imported06.empty()?(r.pending.empty()?"-":r.pending):imported06.at(r.name)):r.property=="DateTime"?clockNote06(r.info):r.info,r.property=="DateTime"&&clockGap06(r.info)?0xffbb76:muted);
-        if(r.property=="DateTime")label(p,850,y+11,"Read only",muted);
-        else if(r.etag.empty()||(!typed06(r)&&r.choices.empty()))label(p,850,y+11,"Protected",muted);
-        else act(846,y,132,"Edit",[i]{choose06(i);},i==index06);
+        line04(22,y+11,238,name06(r));line04(270,y+11,area06==3&&r.property!="DateTime"&&r.info.empty()?560:230,r.current.empty()?"-":value06(r,r.current),ink,22);
+        line04(512,y+11,310,area06==0?(imported06.empty()?(r.pending.empty()?"-":r.pending):imported06.at(r.name)):info06(r),r.property=="DateTime"&&clockGap06(r.info)?0xffbb76:muted);
+        if(r.property=="DateTime"&&(r.etag.empty()||byNtp06()))label(p,850,y+11,r.etag.empty()?"Read only":"Set by NTP",muted);
+        else if(r.property=="DateTime"){
+            act(830,y,70,"Sync",[i]{choose06(i);proposed06=hostClock06;review06();});
+            act(906,y,72,"Edit",[i]{choose06(i);},i==index06);
+        }else if(r.etag.empty()||(!typed06(r)&&r.choices.empty()))label(p,850,y+11,"Protected",muted);
+        else if(area06==2){
+            act(830,y,70,"Edit",[i]{choose06(i);},i==index06);
+            act(906,y,72,"Delete",[i]{openAccount06(i);});
+        }else act(846,y,132,"Edit",[i]{choose06(i);},i==index06);
     }
     act(0,690,120,"Devices",[]{open06();});
     act(130,690,110,"Reload",[]{load06(area06);});
     if(index06>=0){
         if(typed06(snapshot06.rows.at(index06)))edit04(250,690,284,proposed06,"Enter new value");
-        else act(250,690,284,proposed06+"   "+LV_SYMBOL_RIGHT,[]{
+        else act(250,690,284,value06(snapshot06.rows.at(index06),proposed06)+"   "+LV_SYMBOL_RIGHT,[]{
             auto& options=snapshot06.rows.at(index06).choices;
             auto i=find(options.begin(),options.end(),proposed06);
             proposed06=i==options.end()||++i==options.end()?options.front():*i;

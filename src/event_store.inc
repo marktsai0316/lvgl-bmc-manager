@@ -6,10 +6,17 @@ void eventTables(){
     query("CREATE INDEX IF NOT EXISTS event_created ON events(uuid,created)");
 }
 bool saveNotice(const string& uuid,const Notice& n,long long ms){
-    if(!query("SELECT seq FROM events WHERE uuid=? AND k=?",{uuid,n.key},1).empty())return false;
+    // 舊版只保存訊息的前 128 個位元組。BMC 仍保留該筆日誌時，再次讀取即可補回全文。
+    const size_t cut=128;
+    const string start=n.message.substr(0,cut);
+    auto known=query("SELECT seq,message FROM events WHERE uuid=? AND k=?",{uuid,n.key},2);
     // 部分 BMC 會重新編號舊日誌，改以時間、來源與內容辨識。時鐘未設定時的時間不可靠，不適用。
-    if(n.source=="Log"&&n.created>="2000"&&
-       !query("SELECT seq FROM events WHERE uuid=? AND created=? AND origin=? AND message=? LIMIT 1",{uuid,n.created,n.origin,n.message},1).empty())return false;
+    if(known.empty()&&n.source=="Log"&&n.created>="2000")
+        known=query("SELECT seq,message FROM events WHERE uuid=? AND created=? AND origin=? AND message IN (?,?) ORDER BY message=? DESC LIMIT 1",{uuid,n.created,n.origin,n.message,start,n.message},2);
+    if(!known.empty()){
+        if(n.message.size()>cut&&known[0][1]==start)query("UPDATE events SET message=? WHERE seq=?",{n.message,known[0][0]});
+        return false;
+    }
     auto prev=query("SELECT level,ms,created FROM events WHERE uuid=? AND origin=? AND notify=1 ORDER BY seq DESC LIMIT 1",{uuid,n.origin},3);
     bool notify=n.level=="Warning"||n.level=="Critical";
     if(!prev.empty()){

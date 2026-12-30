@@ -66,6 +66,36 @@ inline bool sameTime06(const std::string& property,const std::string& wanted,con
     try{return timeValue06(property,wanted)==timeValue06(property,current);}
     catch(const std::exception&){return wanted==current;}
 }
+// 送出時才換算成這台電腦的時間，避免確認期間產生落差。
+inline const char hostClock06[]="This computer's time";
+// 沿用 BMC 回報的時區寫法。
+inline std::string zoneSuffix06(const std::string& current){
+    if(!current.empty()&&current.back()=='Z')return "Z";
+    long long seconds=0;
+    return parseTime06(current,seconds)?current.substr(current.size()-6):"+00:00";
+}
+inline std::string isoTime06(long long seconds,const std::string& zone){
+    if(zone!="Z")seconds+=(zone[0]=='-'?-1:1)*(std::stoi(zone.substr(1,2))*3600+std::stoi(zone.substr(4,2))*60);
+    time_t shifted=time_t(seconds);
+    tm parts=*gmtime(&shifted);
+    char out[32];
+    std::snprintf(out,sizeof out,"%04d-%02d-%02dT%02d:%02d:%02d",(parts.tm_year+1900)%10000,parts.tm_mon+1,parts.tm_mday,parts.tm_hour,parts.tm_min,parts.tm_sec);
+    return out+zone;
+}
+// 省略時區時使用 BMC 的時區。以換算後的結果核對，排除 2 月 30 日或 25 時。
+inline std::string clockValue06(const std::string& text,const std::string& current){
+    static const std::regex form(R"((20\d\d-\d\d-\d\d)[T ](\d\d:\d\d)(:\d\d)?(Z|[+-]\d\d:\d\d)?)");
+    std::smatch m;
+    long long seconds=0;
+    auto zone=zoneSuffix06(current);
+    if(text==hostClock06)return isoTime06(time(nullptr),zone);
+    if(std::regex_match(text,m,form)){
+        auto typed=m[4].matched?m[4].str():zone;
+        auto full=m[1].str()+"T"+m[2].str()+(m[3].matched?m[3].str():":00")+typed;
+        if(parseTime06(full,seconds)&&isoTime06(seconds,typed)==full)return isoTime06(seconds,zone);
+    }
+    throw std::runtime_error("Enter the time as YYYY-MM-DD HH:MM:SS");
+}
 // 這台電腦目前的時區。
 inline std::string localOffset06(){
     time_t now=time(nullptr);

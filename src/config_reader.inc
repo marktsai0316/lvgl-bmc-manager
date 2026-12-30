@@ -22,6 +22,17 @@ bool available06(cJSON* a){
         cJSON_IsFalse(prop06(a,"Locked"))&&!cJSON_IsTrue(prop06(a,"PasswordChangeRequired"))&&
         !cJSON_IsTrue(prop06(a,"PasswordExpired"));
 }
+// ETag 優先取自回應標頭，沒有時才用內容中的欄位。
+Json tagged06(Client& c,const string& path,string& tag){
+    auto reply=c.request(path);
+    Json doc(cJSON_Parse(reply.body.c_str()),cJSON_Delete);
+    if(!doc)throw runtime_error("Invalid Redfish response");
+    tag=reply.etag.empty()?field(doc.get(),"@odata.etag"):reply.etag;
+    return doc;
+}
+void readRules06(Client&,Accounts06&);
+Config06 addAccount06(Client&,const string&,const Option06&,const string&);
+Config06 deleteAccount06(Client&,const string&,const Option06&,const string&);
 Config06 readTime06(Client&);
 Config06 writeTime06(Client&,const Option06&,const string&);
 Config06 readConfig06(Client& c,const string& user,int area){
@@ -79,17 +90,19 @@ Config06 readConfig06(Client& c,const string& user,int area){
         out.title="Local BMC accounts";
         bool admin=false;
         for(auto path:members06(c,"/redfish/v1/AccountService/Accounts",32)){
-            auto account=c.get(path);auto a=account.get();
+            string tag;
+            auto account=tagged06(c,path,tag);auto a=account.get();
             string name=field(a,"UserName"),role=field(a,"RoleId");
             if(name.empty()||!cJSON_IsBool(prop06(a,"Enabled")))continue;
             if(name==user&&available06(a))admin=true;
             string state=cJSON_IsTrue(prop06(a,"Enabled"))?"Enabled":"Disabled";
             string info=role+(cJSON_IsTrue(prop06(a,"Locked"))?" / Locked":"");
-            Option06 row{name,state,"",path,field(a,"@odata.etag"),"Enabled",info};
-            if(name!=user)row.choices={state=="Enabled"?"Disabled":"Enabled"};
+            Option06 row{name,state,"",path,tag,"Enabled",info};
+            if(!sameAccount06(name,user))row.choices={state=="Enabled"?"Disabled":"Enabled"};
             out.rows.push_back(row);
         }
         if(!admin)for(auto& r:out.rows)r.choices.clear();
+        else{out.accounts.add=true;readRules06(c,out.accounts);}
     }else throw runtime_error("Invalid configuration area");
     if(out.rows.empty())throw runtime_error("No supported settings");
     return out;
@@ -97,6 +110,8 @@ Config06 readConfig06(Client& c,const string& user,int area){
 Config06 configure06(Client& c,Node node,string user,int area,const Option06& selectedRow,const string& value){
     if(!verifyRoot(node,c.lab))throw runtime_error("Device identity or TLS changed");
     if(area==3&&!value.empty())return writeTime06(c,selectedRow,value);
+    if(area==2&&selectedRow.property=="Create")return addAccount06(c,user,selectedRow,value);
+    if(area==2&&selectedRow.property=="Delete")return deleteAccount06(c,user,selectedRow,value);
     auto out=readConfig06(c,user,area);
     if(value.empty())return out;
     auto it=find_if(out.rows.begin(),out.rows.end(),[&](auto& r){

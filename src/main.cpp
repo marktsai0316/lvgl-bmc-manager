@@ -103,15 +103,22 @@ void batch11(const vector<string>& ids){
     openPower();
 }
 // 沒有對應權限時，側欄不列出該項目。
-bool canOpen11(int j){return j==12?access09::user.can('a'):j==13?access09::user.can('c'):true;}
+bool canOpen11(int j){return j==14?canSchedule04():j==12?access09::user.can('a'):j==13?access09::user.can('c'):true;}
 // 側欄頁面目前開啟的項目，沒有時為 -1。
-int page11(){return !paged04()?-1:section==1?3:section==4?8:section==5?13:section==6?6:12;}
+int page11(){
+    const int items[]={5,3,14,12,8,13,6,7,15}; // 依 section 排列
+    return paged04()?items[section]:-1;
+}
 // 設定與關於視窗關閉後回到原頁，其他項目先關閉目前的頁面。
 // 讀寫裝置設定或模擬器依序更新韌體時不能離開，回傳 false。
 bool leavePage11(int j){
     if(!powerPanel)return true;
     if(work06.valid()){
         powerMessage="Wait for the settings request to finish before leaving this page.";powerDirty=true;
+        return false;
+    }
+    if(remotePanel.work.valid()){
+        powerMessage="Wait for the remote request to finish before leaving this page.";powerDirty=true;
         return false;
     }
     if(update07.id){
@@ -127,10 +134,16 @@ void navigate11(int j){
     if(j==10){openAbout10();return;}
     if(j==9){openSettings113();return;}
     openPower();
+    if((j==5||j==14)&&runs.empty())powerMessage.clear(); // 不沿用其他頁面的訊息
     if(j==3)navigate04(1);
     if(j==6)navigate04(6);
-    if(j==7){remotePanel=RemotePanel{};navigate04(7);}
+    if(j==7){
+        remotePanel=RemotePanel{};navigate04(7);
+        powerMessage=scope.lab?"Choose a signed-in device.":"";
+    }
     if(j==8)navigate04(4);
+    if(j==14)navigate04(2);
+    if(j==15){navigate04(8);if(runs.empty())powerMessage.clear();}
     if(j==12)navigate04(3);
     if(j==13)open06();
 }
@@ -203,7 +216,7 @@ void tickClock(){
 // 依目前開啟的畫面顯示或隱藏側欄與主畫面。
 void arrange11(){
     if(!powerPanel)listBar::events=false;
-    bool cover=detail||powerPanel,full=detail||(powerPanel&&!paged04());
+    bool cover=detail||powerPanel,full=detail||(powerPanel&&raised04);
     if(!cover&&lv_obj_is_hidden(dash11::area))draw();
     if(full!=lv_obj_is_hidden(dash11::rail))lv_obj_set_hidden(dash11::rail,full);
     if(cover!=lv_obj_is_hidden(dash11::area))lv_obj_set_hidden(dash11::area,cover);
@@ -257,7 +270,7 @@ void clearName(const Node& node,const string& account){
 void removeTrust(const string& endpoint){
     if(active||checkingTrust())throw runtime_error(tr("Wait for discovery to finish"));
     if(pending.valid()||ledWork.valid()||powerWork.valid()||work06.valid()||remotePanel.work.valid()||
-       install07.task.valid()||support07.task.valid()||update07.id)throw runtime_error(tr("Wait for other work to finish"));
+       install07.task.valid()||support07.task.valid()||hardware15.task.valid()||update07.id)throw runtime_error(tr("Wait for other work to finish"));
     auto old=trust::find(endpoint);
     if(old.pin.empty())return;
     for(auto& [id,d]:devices)if(d.node.endpoint==endpoint)clearName(d.node,d.user);
@@ -513,6 +526,12 @@ int runGui(bool smoke){
             current.swap(keystrokes);
         }
         // Process pointer focus before routing credentials. Discard input if the destination changed.
+        // 帳號視窗的欄位同樣先處理滑鼠，密碼才會進入正確的欄位。
+        if(!current.empty()&&accountDialog::shade&&!exitDialog::shade){
+            auto before=accountDialog::shade,focused=lv_group_get_focused(accountDialog::fields);
+            lv_timer_handler();
+            if(before!=accountDialog::shade||focused!=lv_group_get_focused(accountDialog::fields))current.clear();
+        }
         if(!current.empty()&&detail&&!exitDialog::shade){
             auto previous=detail;
             auto popup=monitor;
@@ -530,6 +549,7 @@ int runGui(bool smoke){
             if(trustDialog::shade){trustDialog::key(ev);continue;}
             if(renameDialog::shade){renameDialog::key(ev);continue;}
             if(ledDialog::shade){ledDialog::key(ev);continue;}
+            if(accountDialog::shade){accountDialog::key(ev);continue;}
             if(powerPanel){powerKey(ev);continue;}
             if(!detail){dash11::key112(ev);continue;}
             if(monitor || credentialDialog || pending.valid() || !access09::user.can('m')) continue;
@@ -564,7 +584,7 @@ int runGui(bool smoke){
             powerDirty=true;
         }
         arrange11();
-        pollTrust();pollLogin();pollRename();pollLed();pollIp();tickClock();
+        pollTrust();pollLogin();pollRename();pollLed();pollAccount06();pollIp();tickClock();
         int turns=wheelTurns.exchange(0);
         bool deviceList=dash11::listTrack&&!dash11::menuOpen()&&!detail&&!powerPanel&&!settings::overlay&&!about10&&!trustDialog::shade;
         bool eventList=listBar::events&&powerPanel&&!menuOpen05()&&openedEvent.empty()&&!clearOpen05()&&!about10&&!trustDialog::shade&&!settings::overlay;
@@ -885,6 +905,7 @@ int runGui(bool smoke){
     if(remotePanel.work.valid()){remotePanel.work.wait();poll08(true);}
     if(work06.valid()){work06.wait();poll06();}
     stop07=true;if(support07.task.valid())support07.task.wait();
+    stop15=true;if(hardware15.task.valid())hardware15.task.wait();
     stopInstall07();
     if(ledWork.valid()){ledWork.wait();pollLed();}
     stopQueue();feeds.clear();if(sending.valid())sending.wait();closeNotifications();streams.clear();devices.clear();

@@ -2,10 +2,10 @@ void configure113(){
     if(pending.valid()||!devices.count(selected.uuid)||!permitted09('c',selected.uuid))return;
     auto& d=devices.at(selected.uuid);
     if(d.node.endpoint!=selected.endpoint||!d.configure){
-        lv_label_set_text(note,"Sign in to this device first.");return;
+        lv_label_set_text(note,tr("Sign in to this device first.").c_str());return;
     }
     Target t{selected.uuid,selected.endpoint,d.user};
-    if(!checkTarget(t).empty()){lv_label_set_text(note,"Sign in again.");return;}
+    if(!checkTarget(t).empty()){lv_label_set_text(note,tr("Sign in again.").c_str());return;}
     closeDetail();open06();target06=t;
     try{load06(0);}catch(const exception& e){powerMessage=e.what();}
 }

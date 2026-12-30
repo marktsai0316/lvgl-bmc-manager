@@ -23,6 +23,21 @@ if(SDL_getenv("BMC_CAPTURE")){
     SDL_FreeSurface(surface);
 }
 {
+    // 舊版截斷的訊息在再次讀取時補回全文，不重複新增，也不改變其他紀錄。
+    const string whole="T_LONG "+string(200,'x')+" end",stamp="2026-01-02T00:00:00Z";
+    auto rows=[]{return eventRows("T_LONG","","All",0,10,0);};
+    Notice cut{"T1|"+stamp,"T_CODE","Info",whole.substr(0,128),"Log",stamp},full=cut;full.message=whole;
+    saveNotice(id05,cut,1);
+    if(rows().size()!=1||rows()[0][5].size()!=128||saveNotice(id05,full,2)||rows().size()!=1||rows()[0][5]!=whole)return 294;
+    // 重新編號的舊日誌同樣補回，開頭相同的另一筆仍視為不同事件。
+    cut.key="T2|2026-01-03T00:00:00Z";cut.created="2026-01-03T00:00:00Z";saveNotice(id05,cut,3);
+    full.key="T9|"+cut.created;full.created=cut.created;saveNotice(id05,full,4);
+    if(rows().size()!=2||rows()[0][5]!=whole)return 295;
+    auto other=full;other.key="T10|"+cut.created;other.message=whole+" 2";saveNotice(id05,other,5);
+    if(rows().size()!=3)return 296;
+    clearEvents("T_LONG","","All",0,newestEvent());
+}
+{
     // 風扇從有讀值變成 Absent 時警告，恢復時記錄 OK。空插槽、關機、其他感測器與單獨的恢復不記錄。
     auto fan=[](const char* name,const char* unit,const char* fixed){Sensor s{string("/t/")+name,name,unit,fixed[0]?NAN:900.0};s.fixed=fixed;return s;};
     auto step=[&](Sensor a,Sensor b,const char* power="On"){

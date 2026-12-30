@@ -82,7 +82,7 @@ for(auto& item:plans)if(item.second.enabled)return 49;
     navigate04(2);render04();if(listBar::events)return 164;
 }
 {
-    // 群組頁顯示裝置名稱，優先使用自訂名稱。電源頁的欄位不變。
+    // 群組頁顯示裝置名稱，優先使用自訂名稱。電源頁使用相同的清單。
     navigate04(1);
     auto& first=devices.at(targets.front().uuid);
     auto kept=first.alias;
@@ -100,7 +100,7 @@ for(auto& item:plans)if(item.second.enabled)return 49;
     first.alias=u8"機房 A";render04();
     if(!shows(first.alias)||shows(first.node.name))return 183;
     navigate04(0);render04();capture06("power-list.bmp");
-    if(shows("DEVICE")||shows(first.alias)||!shows(targets.back().endpoint))return 184;
+    if(!shows("DEVICE")||!shows(first.alias)||!shows(displayName(devices.at(targets.back().uuid))))return 184;
     first.alias=kept;
 }
 {
@@ -120,7 +120,7 @@ for(auto& item:plans)if(item.second.enabled)return 49;
     render04();lv_obj_update_layout(powerPanel);capture06("audit-folded.bmp");
     if(lv_obj_get_x(host04)!=(1280-1000)/2+38)return 195;
     lv_obj_send_event(lv_obj_get_parent(dash11::foldBtn),LV_EVENT_CLICKED,nullptr);
-    press(5);if(page11()!=-1||visible(dash11::rail)||visible(dash11::area))return 195;
+    press(5);if(page11()!=5||section!=0||dash11::painted!=5||!visible(dash11::rail)||visible(dash11::area))return 195;
     closePower04();arrange11();press(12);press(4);
     if(powerPanel||page11()!=-1||dash11::painted!=4||!visible(dash11::rail)||!visible(dash11::area)||listBar::events)return 196;
     {
@@ -183,7 +183,7 @@ for(auto& item:plans)if(item.second.enabled)return 49;
     draft.targets.clear();press(3);
     if(page11()!=3||section!=1||dash11::painted!=3||!visible(dash11::rail)||visible(dash11::area))return 203;
     draft.targets={targets.back()};press(5);
-    if(section!=0||page11()!=-1||draft.targets.size()!=1||draft.targets[0].uuid!=targets.back().uuid)return 203;
+    if(section!=0||page11()!=5||draft.targets.size()!=1||draft.targets[0].uuid!=targets.back().uuid)return 203;
     draft.targets=kept;closePower04();
     openPower();
 }

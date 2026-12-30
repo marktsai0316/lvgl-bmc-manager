@@ -129,9 +129,9 @@ void testDashboard11(){
     using namespace dash11;
     auto expect=[](bool v,int line=__builtin_LINE()){if(!v)throw runtime_error("Dashboard check failed "+to_string(line));};
     // 側欄由上到下的順序：韌體在遠端主控台之後，稽核與機櫃檢視在事件與設定之間，間距一致，不碰到下方文字。
-    const int order[]={0,1,2,3,4,5,13,7,6,8,12,11,9,10};
+    const int order[]={0,1,2,15,3,4,5,14,13,7,6,8,12,11,9,10};
     lv_obj_update_layout(rail);
-    for(int k=1;k<14;k++)expect(lv_obj_get_y(nav[order[k]])-lv_obj_get_y(nav[order[k-1]])==40);
+    for(int k=1;k<navCount;k++)expect(lv_obj_get_y(nav[order[k]])-lv_obj_get_y(nav[order[k-1]])==navStep);
     expect(lv_obj_get_y(nav[0])>=lv_obj_get_y(mark)+lv_obj_get_height(mark));
     expect(lv_obj_get_y(nav[10])+lv_obj_get_height(nav[10])<=lv_obj_get_y(scopeText));
     // 時間與本機 IP 分成兩列，在事件提示下方，不重疊，也不超出側欄。
@@ -158,12 +158,12 @@ void testDashboard11(){
     ipFixture="";showIp();expect(shown(ipText)=="-");
     ipFixture="198.51.100.200";showIp();lv_label_set_text(eventBadge,"");
     // 沒有權限的項目不顯示，後面的項目往上補。
-    for(int denied:{12,13,-1}){
+    for(int denied:{12,13,14,-1}){
         deniedFixture=denied;lv_obj_delete(rail);lv_obj_delete(area);create();lv_obj_update_layout(rail);
         int y=lv_obj_get_y(nav[0]);
         for(int i:order){
             expect(lv_obj_is_hidden(nav[i])==(i==denied));
-            if(i!=denied){expect(lv_obj_get_y(nav[i])==y);y+=40;}
+            if(i!=denied){expect(lv_obj_get_y(nav[i])==y);y+=navStep;}
         }
     }
     auto click=[](lv_obj_t* o){lv_obj_send_event(o,LV_EVENT_CLICKED,nullptr);};

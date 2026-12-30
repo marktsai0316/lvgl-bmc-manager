@@ -1,1 +1,1 @@
-{"count":10,"base":18440,"ssdp_off":[3,8],"delay_ms":0,"clock_ahead":{"1":28800},"update_cases":{"3":"disabled","4":"locked","5":"missing","6":"vendor","7":"denied","8":"simple","9":"partial"}}
+{"count":10,"base":18440,"ssdp_off":[3,8],"delay_ms":0,"clock_ahead":{"1":28800},"fixed_slots":[2],"update_cases":{"3":"disabled","4":"locked","5":"missing","6":"vendor","7":"denied","8":"simple","9":"partial"}}

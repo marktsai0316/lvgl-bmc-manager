@@ -36,6 +36,7 @@
 - 使用者管理顯示身分、角色及群組。全域管理帳號可檢視規則，新增帳號仍使用 access_admin。資料庫頁提供每日備份開關、手動備份及啟動還原指引。過期資料沿用自動清理流程。
 - 進階頁可啟用簡要除錯紀錄，或將版本、平台及語言匯出到資料目錄的 diagnostics.txt。ui_check.exe --preview 可離線產生 settings-zh-TW.bmp。
 - 遠端裝置設定從側欄 Configuration 或 Devices → 裝置詳細資訊 → Configuration 進入。Boot once 只支援既有的回送模擬裝置，須重新讀取及確認。
+- 側欄 Inventory 以唯讀方式列出單一裝置的硬體，包含型號、規格、序號與狀態。需先登入該裝置，按 Open 讀取，按 Read again 更新，點選一列可在下方查看完整內容。內容只留在記憶體，不寫入資料庫。
 
 ## 應用程式圖示
 
@@ -102,7 +103,7 @@ access_admin 不帶參數只顯示系統身分。全域 OS 管理員可新增 lo
 ## v0.8 Remote 本機展示
 
 1. 解壓完整 Windows 套件，執行 Demo.exe。以 operator 與畫面當次密碼登入 Lab BMC 01 或 02，返回清單。
-2. 打開 Power & groups，按 Clear，再按一台裝置旁的 +。進入 Remote，按 Reload。03 至 10 不支援，實機模式也會說明限制。
+2. 從側欄開啟 Remote console，在裝置旁按 Open，程式會讀取支援功能與目前狀態。Change device 可換另一台。03 至 10 不支援，實機模式也會說明限制。
 3. Open in browser 開啟外部 HTML5 展示頁。模擬器只在回送介面提供此頁，鍵盤與滑鼠事件只在分頁內顯示，沒有遠端影像串流或主機控制。關閉 Demo 後請一併關閉分頁。
 4. Mount rescue.iso 或 Mount boot.img → Confirm change。模擬器只記錄唯讀範例映像的掛載狀態，不下載檔案。切換前先 Eject 並確認。Cancel 取消尚未送出的操作。
 5. 在 Boot once 選 CD / DVD、USB 或 PXE，確認後回讀。此步驟不重啟主機。在模擬器的 Power 頁另行執行 GracefulRestart，再回 Remote 按 Reload，應顯示 Disabled。Audit 可查操作紀錄。
@@ -157,16 +158,22 @@ Windows x64 開發測試版。提供 Redfish 探索、工作階段驗證、裝�
 2. BIOS 顯示版本、目前值與待生效值。按 Edit，在下方切換 Registry 允許的列舉值，按 Review change。核對帳號、UUID、端點、資源、原值與新值後輸入大寫 APPLY，按 Apply one change。程式讀回 Pending，不會重啟主機。模擬器不模擬 BIOS 實際開機套用。
 3. Export JSON 在資料目錄產生 bios-時間戳.json。以同台裝置匯出的檔案為範本，編輯 Attributes 並另存成 UTF-8 bios-import.json。Compare JSON 核對 UUID、欄位及列舉值，只列出與目前有效設定不同的項目。Pending 僅供參考。每次確認只套用一項，再次比較可核對剩餘差異。Reload 離開比較。
 4. Network 顯示 MAC、主機名稱及受支援的靜態 IPv4，Ctrl+A 清空選取欄位。Demo 可在 127.0.0.1 和 127.0.0.2 間切換，兩個回送位址均使用 TCP 18441–18450。改 IP 後按 Discover，重新登入。實機限原網段及已指定的管理範圍，保留遮罩和閘道。程式僅能排除已知衝突，請預先確認新 IP 可用、憑證涵蓋新位址，並備妥現場救援管道。
-5. Accounts 顯示本機帳號、角色、啟用與鎖定狀態。只有可確認目前操作者是已啟用且未鎖定的 Administrator，才允許啟停其他帳號。目前操作者一律受保護。模擬器的 standby 與 viewer 僅示範管理狀態，實際登入仍使用 operator。
+5. Accounts 顯示本機帳號、角色、啟用與鎖定狀態。只有可確認目前操作者是已啟用且未鎖定的 Administrator，才允許啟停、新增或刪除其他帳號。目前操作者一律受保護，因此至少會保留一個可用的管理員。模擬器的帳號僅示範管理狀態，實際登入仍使用 operator。
+   - 新增：按「新增帳號」，輸入使用者名稱、角色與兩次密碼。名稱限 1 至 16 個英文字母、數字、點、連字號或底線。密碼長度依 BMC 的 `AccountService`，未提供時為 8 至 20 字元。BMC 可能另有複雜度要求，例如混用大小寫字母、數字與符號。不符時顯示 BMC 回傳的代碼與被拒絕的欄位名稱，不顯示輸入的值。
+   - 刪除：在該列按「刪除」，輸入帳號名稱確認。刪除後無法復原，使用該帳號的人員或工具會無法登入。
+   - 送出後讀回帳號清單，確認後才顯示完成。沒有收到回應時不自動重送，請重新讀取再決定是否重試。
+   - 帳號欄位數量固定、不接受 `POST` 或 `DELETE` 的 BMC，改用未使用的欄位新增，刪除時先停用再清除名稱。
+   - 密碼只送往該台 BMC，不寫入備份、稽核或認證庫。
 6. 寫入前將該頁支援的設定備份到 SQLite config_backup，Audit 記錄操作與結果。儲存的帳號及網路資料應限制存取，備份不包含密碼及工作階段權杖。未驗證不代表變更未生效，請先由管理介面確認，避免重送。
    Time 分頁顯示 BMC 時間及與這台電腦的落差，可設定下列項目，每次一項：
+   - BMC time：按「同步」設成這台電腦的時間，送出時才取得目前時間。按「編輯」可自行輸入 `YYYY-MM-DD HH:MM:SS`，省略時區時使用 BMC 目前的時區。NTP 啟用時須先停用。讀回容許 5 秒誤差。
    - Time zone offset：UTC 偏移，例如 `+08:00`，輸入 `8` 會自動補齊。與這台電腦不同時，編輯欄預先填入這台電腦的時區。
    - Time zone name：時區名稱，例如 `Asia/Taipei`。BMC 有提供 `TimeZoneName` 才會列出。
    - NTP servers：1 至 8 個名稱或 IP，以逗號或空白分隔，送出後取代原有清單。編輯欄最多 120 字元。
    - NTP：啟用或停用。請先設定伺服器再啟用。
 
-   改時區不會修正走錯的時鐘，時間不準請設定 NTP。校時需等 BMC 連上伺服器，按 Reload 查看落差。已保存的事件不會改變。BMC 時間不提供手動設定。欄位取自 Manager 的 `DateTime`、`DateTimeLocalOffset`、`TimeZoneName` 與 NetworkProtocol 的 `NTP`，BMC 未提供的項目不會列出。
-7. 本版採標準資源路徑及 JSON @odata.etag。未提供可用 ETag 的資源不允許修改。僅驗證 Windows 回送模擬器。尚未實作批次套用、完整 BIOS 相依規則、開機順序、恢復預設、DHCP、IPv6、DNS、VLAN、手動設定 BMC 時間、帳號增刪、解鎖、角色與密碼管理。
+   改時區不會修正走錯的時鐘，時間不準請設定 NTP，沒有 NTP 伺服器時再手動設定。校時需等 BMC 連上伺服器，按 Reload 查看落差。已保存的事件不會改變。改動時鐘後 BMC 可能結束目前登入。部分 BMC 不接受寫入時間，會顯示 BMC 回傳的代碼。欄位取自 Manager 的 `DateTime`、`DateTimeLocalOffset`、`TimeZoneName` 與 NetworkProtocol 的 `NTP`，BMC 未提供的項目不會列出。
+7. 本版採標準資源路徑及 JSON @odata.etag，帳號與時間另支援 ETag 回應標頭。未提供可用 ETag 的資源不允許修改。僅驗證 Windows 回送模擬器。尚未實作批次套用、完整 BIOS 相依規則、開機順序、恢復預設、DHCP、IPv6、DNS、VLAN、帳號解鎖、變更既有帳號的角色或密碼。
 
 ## v0.5 事件與通知
 
@@ -180,10 +187,10 @@ Windows x64 開發測試版。提供 Redfish 探索、工作階段驗證、裝�
 
 ## v0.4 群組、電源與排程
 
-1. 在 Demo.exe 內分別登入 Lab BMC 01 與 02。帳號為 operator，當次密碼顯示於詳情頁下方。回到清單，按 Power & groups。
+1. 在 Demo.exe 內分別登入 Lab BMC 01 與 02。帳號為 operator，當次密碼顯示於詳情頁下方。回到清單，從側欄開啟 Power control。
 2. 依序按裝置旁的 +，數字代表執行順序。新增群組時開啟側欄 Groups，用 + 選取裝置，輸入路徑（例如 Lab/Rack1）及選填的標籤（例如 west,test），按 Add to group。群組隨第一台裝置建立，標籤留空會清除裝置原有的標籤。Remove from group 將選取的裝置移出群組並保留標籤。Existing groups 列出既有群組與裝置數（含子群組），點選後填入路徑。Select matching 會依端點排序，空白群組代表全部，父路徑包含子群組。可用單一標籤縮小範圍。Rename 改名整個子樹，Detach group 只解除群組關係。
 3. 在本機模擬器選 ForceOff、Now，設定間隔 0 至 3600 秒。按 Review targets，逐頁確認帳號、目標與順序後輸入大寫 YES，再按 Confirm and run。Audit 預期 01 顯示 Verified，02 顯示 Skipped: unsupported。Stop pending 取消尚未派送的操作，已送出的指令無法撤銷。實機操作可能中斷服務或遺失資料。
-4. Once、Daily、Weekly 使用本機時間 YYYY-MM-DD HH:MM:SS，週期從首次日期起算。點欄位後用 Ctrl+A 清空重填。排程固定當次清單，後續群組變更不影響目標。Schedules 可暫停，再編輯並重新確認，或刪除。單次執行完保留停用紀錄。
+4. Once、Daily、Weekly 使用本機時間 YYYY-MM-DD HH:MM:SS，週期從首次日期起算。點欄位後用 Ctrl+A 清空重填。排程固定當次清單，後續群組變更不影響目標。側欄 Schedules 列出排程，可暫停，再編輯並重新確認，或刪除。單次執行完保留停用紀錄。
 5. 關閉程式停止排程，重開需登入並重新確認。逾時超過 30 秒不補跑。無有效工作階段、身分不符、未發現、不支援或無法確認唯一資源時略過。重啟依 LastResetTime 核對，NMI 只記錄接受。未驗證或結果不明時請先獨立檢查設備，不要直接重送。
 6. Windows 套件內的 power.png 是操作畫面。群組採路徑輸入，尚未支援拖放、群組匯入匯出及上層認證繼承。僅在本機模擬器驗證。
 

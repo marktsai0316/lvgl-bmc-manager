@@ -82,6 +82,24 @@ string messageId(const string& reply){
     }
     return general;
 }
+// BMC 指出的欄位。只回傳這次送出的欄位名稱，不帶出值，因為部分 BMC 會附上原值（包含密碼）。
+string rejectedField(const string& reply,const char* payload){
+    if(!payload)return "";
+    Json v(cJSON_Parse(reply.c_str()),cJSON_Delete),sent(cJSON_Parse(payload),cJSON_Delete);
+    cJSON *item=nullptr,*key=nullptr;
+    cJSON_ArrayForEach(item,cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(v.get(),"error"),"@Message.ExtendedInfo"))
+        for(const char* list:{"RelatedProperties","MessageArgs"}){
+            auto all=cJSON_GetObjectItemCaseSensitive(item,list);
+            for(int i=cJSON_GetArraySize(all)-1;i>=0;i--){
+                auto text=cJSON_GetStringValue(cJSON_GetArrayItem(all,i));
+                if(!text)continue;
+                string name=text;
+                if(*list=='R')name.erase(0,name.rfind('/')+1);
+                cJSON_ArrayForEach(key,sent.get())if(key->string&&name==key->string)return name;
+            }
+        }
+    return "";
+}
 struct UploadBody;
 struct Client {
     Reply upload(const string& path,const string& type,UploadBody& body,unsigned long long length);
@@ -130,7 +148,7 @@ struct Client {
         auto rc=curl_easy_perform(c.get());
         if(rc==7||(!stream&&rc==28))throw Unreachable11("Endpoint unreachable or timed out",(rc==28?"timeout at ":"unreachable at ")+path);
         if(rc&&!(stream&&rc==28&&r.code==200)) throw RequestError("Connection or certificate failed","connection "+to_string(int(rc))+(r.code?" HTTP "+to_string(r.code):""),path);
-        return accepted(move(r),path);
+        return accepted(move(r),path,payload);
     }
     // 所有要求共用相同的憑證檢查。
     template<class Set> void secure(Set& set){
@@ -139,10 +157,11 @@ struct Client {
             set("SSL_VERIFYPEER",0L);set("SSL_VERIFYHOST",0L);
         }else if(lab) set("CAINFO","test.pem");
     }
-    static Reply accepted(Reply r,const string& path){
+    static Reply accepted(Reply r,const string& path,const char* payload=nullptr){
         if(r.code<200 || r.code>299) {
             auto id=messageId(r.body),text="HTTP "+to_string(r.code);
-            auto detail=id.empty()?text:text+" "+id;
+            auto detail=id.empty()?text:text+" "+id,where=rejectedField(r.body,payload);
+            if(!where.empty())detail+=" "+where;
             if(r.code==401||r.code==403)throw Denied(detail,path);
             throw RequestError("Redfish "+text,detail,path);
         }
@@ -175,9 +194,12 @@ struct Client {
 #include "power_redfish.inc"
 #include "led_redfish.inc"
 #include "event_reader.inc"
+#include "account_rules.h"
 #include "config_reader.inc"
 #include "time_redfish.inc"
+#include "account_redfish.inc"
 #include "firmware_reader.inc"
+#include "hardware_reader.inc"
 #include "firmware_upload.inc"
 #include "remote_reader.inc"
 #include "login_password.h"
@@ -233,6 +255,7 @@ static Device verifyLogin(Node node,bool lab,string profile,string user,const st
         d.install=[session,node](const fw::Order& order,fw::Progress& p){return installFirmware(*session,node,order,p);};
     }
     d.detect=[session,node](const atomic_bool& stop){return readSupport(*session,node,stop);};
+    d.hardware=[session,node](const atomic_bool& stop){return readHardware(*session,node,stop);};
     d.partVersion=[session](const string& path){return partVersion(*session,path);};
     d.configure=[session,gate,node,user](int area,Option06 row,string value){
         lock_guard<mutex> guard(*gate);

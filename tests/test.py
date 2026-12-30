@@ -1,13 +1,14 @@
 """隔離測試所用的暫存金鑰與憑證。"""
 from pathlib import Path
-import csv, secrets, sqlite3, json, os, subprocess as sp, sys, tempfile
+import csv, re, secrets, sqlite3, json, os, subprocess as sp, sys, tempfile
 manager = Path(sys.argv[1]).resolve()
 server = Path(__file__).resolve().parents[1]/'simulator'/'server.py'
 
 def run(*args,code=0):
-    proc=sp.run([manager,'--lab',*args],capture_output=True,text=True,timeout=35)
+    proc=sp.run([manager,'--lab',*args],capture_output=True,encoding='utf-8',errors='replace',timeout=35)
     print(args,proc.returncode,proc.stdout[:1600],proc.stderr[:350],flush=True)
-    assert proc.returncode==code
+    if proc.returncode!=code:print(proc.stdout[-6000:],flush=True)
+    assert proc.returncode==code,proc.returncode
     return proc.stdout
 
 def test_mailbox():
@@ -43,6 +44,18 @@ def test_mailbox():
         assert b'Fan speed below threshold' in Path('test-mail').read_bytes()
         assert Path('sim.audit').read_text().splitlines().count("test-webhook")==1
 
+def check_texts():
+    """裝置設定頁與其錯誤訊息都要有翻譯。清單列出只寫入稽核或只用於比對的文字。"""
+    root=Path(__file__).resolve().parents[1]
+    words=json.loads((root/'resources/languages/en-US.json').read_text(encoding='utf-8'))
+    internal={'Rejected: ','Dispatching: ','Accounts / Delete ','Accounts / Add ','Network / Static IPv4','Disabled, not deleted: ','Accepted, but','Unknown result',
+        'Accepted, but the role or state differs. Reload and check.','BIOS   /   ','DHCP   ','Remote ','HTTP 4','Rejected: HTTP 400','HTTP 405','HTTP 501','HTTP 412'}
+    missing=[]
+    for name in ('config_ui.inc','config_json.inc','config_entry.inc','account_ui.inc','account_rules.h','account_redfish.inc','config_reader.inc','time_redfish.inc','time_values.h','remote_ui.inc','remote_reader.inc','hardware_ui.inc'):
+        for text in re.findall(r'"((?:[^"\\]|\\.)*)"',(root/'src'/name).read_text(encoding='utf-8')):
+            if re.match(r'[A-Z][A-Za-z]*[ ,.:]',text) and text not in words and text not in internal:missing.append(name+': '+text)
+    assert not missing,missing
+check_texts()
 original=Path.cwd()
 with tempfile.TemporaryDirectory() as d:
     os.chdir(d)
@@ -115,11 +128,19 @@ with tempfile.TemporaryDirectory() as d:
             (original/"power.bmp").write_bytes(Path("power.bmp").read_bytes())
             for name in ("events","events-long","events-detail","events-scroll","events-clear","events-top","events-menu","events-device","events-quiet"):
                 (original/(name+".bmp")).write_bytes(Path(name+".bmp").read_bytes())
-            for name in ("settings","review","accounts","network","time","time-review","time-done","firmware-devices","firmware-support","install-review","install-progress","install-signin","install-done","audit","audit-folded","firmware-library","config-devices","groups-list","groups-empty","groups-hint","monitoring-groups","groups-added","groups","power-list"):
+            for kind in ("config","power","remote","schedules","inventory"):
+                for item in Path(".").glob(kind+"-*.bmp"):(original/item.name).write_bytes(item.read_bytes())
+            for name in ("settings","review","accounts","accounts-list","account-add","account-problem","account-delete","network","time","time-review","time-done","firmware-devices","firmware-support","install-review","install-progress","install-signin","install-done","audit","audit-folded","firmware-library","config-devices","groups-list","groups-empty","groups-hint","monitoring-groups","groups-added","groups","power-list","inventory"):
                 (original/(name+".bmp")).write_bytes(Path(name+".bmp").read_bytes())
         assert "127.0.0.2:18441" in run("--scan")
         writes=[line for line in Path("sim.audit").read_text().splitlines() if line.startswith("config ")]
-        assert writes==["config /redfish/v1/"+p for p in ["Systems/Host/Bios/Settings","AccountService/Accounts/2","Managers/BMC","Managers/BMC/NetworkProtocol","Managers/BMC/NetworkProtocol","Managers/BMC/NetworkProtocol","Managers/BMC/EthernetInterfaces/eth0","Managers/BMC/EthernetInterfaces/eth0","Managers/BMC/EthernetInterfaces/eth0"]],writes
+        assert writes==["config /redfish/v1/"+p for p in ["Systems/Host/Bios/Settings","AccountService/Accounts/2","Managers/BMC","Managers/BMC/NetworkProtocol","Managers/BMC/NetworkProtocol","Managers/BMC/NetworkProtocol","Managers/BMC/NetworkProtocol","Managers/BMC","Managers/BMC","Managers/BMC/EthernetInterfaces/eth0","Managers/BMC/EthernetInterfaces/eth0","Managers/BMC/EthernetInterfaces/eth0"]],writes
+        changes=[line for line in Path("sim.audit").read_text().splitlines() if line.startswith("account ")]
+        assert changes==["account 18441 add backup-tool","account 18441 add lostreply","account 18441 add adjusted","account 18441 add keeper","account 18441 delete backup-tool",
+            "account 18442 slot 5 UserName,Password,RoleId,Enabled","account 18442 slot 6 UserName,Password,RoleId,Enabled","account 18442 slot 5 Enabled","account 18442 slot 5 UserName"],changes
+        # 測試密碼不可留在資料庫、稽核或資料目錄的任何檔案。
+        for item in Path(".").rglob("*"):
+            if item.is_file():assert b"Lab-only-12345" not in item.read_bytes() and b"no-digits-here" not in item.read_bytes(),item
         rows=json.loads(next(Path(".").glob("events-*.json")).read_text(encoding="utf-8"))
         with next(Path(".").glob("events-*.csv")).open(encoding="utf-8",newline="") as f:
             assert rows==list(csv.DictReader(f))
@@ -130,7 +151,8 @@ with tempfile.TemporaryDirectory() as d:
         db=sqlite3.connect("power.sqlite")
         assert db.execute("select count(*) from events where k='old'").fetchone()==(0,)
         assert db.execute("select count(*) from events where ack=1").fetchone()==(2,)
-        assert db.execute("select count(distinct job) from config_backup").fetchone()==(10,)
+        assert db.execute("select count(distinct job) from config_backup").fetchone()==(25,)
+        assert db.execute("select count(*) from power_log where action like 'Accounts / Add %' or action like 'Accounts / Delete %'").fetchone()==(24,)
         assert db.execute("select count(*) from devices where endpoint='127.0.0.2:18441'").fetchone()==(1,)
         assert db.execute("select count(*) from power_log where action like 'Network%' and result like 'Verified%'").fetchone()==(2,)
         assert db.execute("select count(*) from devices where endpoint='127.0.0.1:18442'").fetchone()==(1,)

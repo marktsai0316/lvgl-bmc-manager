@@ -1,16 +1,25 @@
 namespace {
+// 事件訊息可能很長，不套用一般欄位的長度限制。截斷時不切開多位元組字元。
+string eventText(cJSON* e){
+    auto p=cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(e,"Message"));
+    string s=p?p:"";
+    if(s.size()<=4096)return s;
+    size_t n=4096;
+    while(n&&(static_cast<unsigned char>(s[n])&192)==128)n--;
+    return s.substr(0,n);
+}
 void decodeEvent(cJSON* e,string source,EventBatch& out){
     auto id=field(e,"EventId");
     if(id.empty())id=field(e,"Id");
     auto origin=field(cJSON_GetObjectItem(e,"OriginOfCondition"),"@odata.id");
     if(origin.empty())origin=field(e,"SensorNumber");
-    string level=field(e,"Severity"),message=field(e,"Message");
+    string level=field(e,"Severity"),message=eventText(e);
     if(level.empty())level=field(e,"MessageSeverity");
     auto when=field(e,"EventTimestamp");
     if(when.empty())when=field(e,"Created");
     auto code=field(e,"MessageId");
     if(message.empty())message=code;
-    if(origin.empty())origin=code.empty()?message:code;
+    if(origin.empty())origin=code.empty()?field(e,"Message"):code;
     if(level!="Warning"&&level!="Critical"&&level!="OK")level="Info";
     if(id.empty()||message.empty()||out.entries.size()>=512)return;
     out.entries.push_back({id+"|"+when,origin,level,message,source,when});

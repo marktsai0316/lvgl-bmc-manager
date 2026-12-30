@@ -18,6 +18,8 @@ int hue(string);
 #include "controller_ui.inc"
 #include "rename_ui.inc"
 #include "led_ui.inc"
+#include "account_rules.h"
+#include "account_ui.inc"
 #include "scroll_ui.inc"
 #include "ime_ui.inc"
 #include "about.inc"
@@ -280,6 +282,48 @@ int main(int argc,char** argv){
                 for(int n=0;n<50;n++)renameDialog::key(e);
                 lv_obj_send_event(renameDialog::saveButton,LV_EVENT_CLICKED,nullptr);
                 check(renameDialog::poll()==renameDialog::Save&&renameDialog::text.size()==120);
+            }
+            {
+                Accounts06 rules{true,8,20,{"Administrator","Operator","ReadOnly"}};
+                Option06 row{"backup-tool","Enabled","","/redfish/v1/AccountService/Accounts/4","1","Enabled","Operator"};
+                auto below=[](lv_obj_t* o){return lv_obj_get_y(o)+lv_obj_get_height(o);};
+                auto right=[](lv_obj_t* o){return lv_obj_get_x(o)+lv_obj_get_width(o);};
+                for(bool removing:{false,true}){
+                    if(removing)accountDialog::openRemove(u8"機房 A 伺服器   /   192.0.2.10",row);
+                    else accountDialog::openAdd(u8"機房 A 伺服器   /   192.0.2.10",rules);
+                    auto top=accountDialog::shade;
+                    // 最長的錯誤訊息也不能蓋到按鈕。
+                    accountDialog::fail("Use 1 to 16 letters, digits, dots, hyphens or underscores. Start with a letter or underscore.");
+                    lv_refr_now(display);bounds(bounds,top);
+                    auto card=lv_obj_get_child(top,0);
+                    check(below(accountDialog::problem)<=lv_obj_get_y(accountDialog::saveButton)-18);
+                    check(right(accountDialog::cancelButton)<=lv_obj_get_x(accountDialog::saveButton));
+                    for(uint32_t i=0;i<lv_obj_get_child_count(card);i++)for(uint32_t j=i+1;j<lv_obj_get_child_count(card);j++){
+                        auto a=lv_obj_get_child(card,int(i)),b=lv_obj_get_child(card,int(j));
+                        if(a==accountDialog::roleList||b==accountDialog::roleList)continue;
+                        check(below(a)<=lv_obj_get_y(b)||below(b)<=lv_obj_get_y(a)||right(a)<=lv_obj_get_x(b)||right(b)<=lv_obj_get_x(a));
+                    }
+                    if(argc==2&&string(argv[1])=="--preview"&&width==1440){
+                        int h=lv_obj_get_height(card);
+                        auto image=SDL_CreateRGBSurfaceWithFormatFrom(&screen[(900-h)/2][410],620,h,32,1440*4,SDL_PIXELFORMAT_RGB888);
+                        check(image&&SDL_SaveBMP(image,(string(removing?"account-delete-":"account-add-")+id+".bmp").c_str())==0);
+                        SDL_FreeSurface(image);
+                    }
+                    SDL_Event e{};e.type=SDL_TEXTINPUT;SDL_strlcpy(e.text.text,"a",sizeof e.text.text);
+                    accountDialog::key(e);
+                    check(accountDialog::name()=="a"&&accountDialog::poll()==accountDialog::Waiting);
+                    if(!removing){
+                        check(accountDialog::role()=="ReadOnly");
+                        lv_textarea_set_text(accountDialog::passwordField,"secret");check(!accountDialog::matches());
+                        lv_textarea_set_text(accountDialog::repeatField,"secret");check(accountDialog::matches());
+                    }
+                    lv_obj_send_event(accountDialog::saveButton,LV_EVENT_CLICKED,nullptr);
+                    check(accountDialog::poll()==accountDialog::Save&&accountDialog::shade);
+                    e={};e.type=SDL_KEYDOWN;e.key.keysym.sym=SDLK_ESCAPE;accountDialog::key(e);
+                    check(accountDialog::poll()==accountDialog::Cancel&&!accountDialog::shade&&!accountDialog::passwordField);
+                }
+                check(accountProblem06({},"root","Abcdefg1","Operator")=="Choose a role from the list.");
+                check(accountMessage06("Rejected: HTTP 400 X",true).find("HTTP 400 X")!=string::npos);
             }
             {
                 for(string current:{"Lit","","VendorSpecific"}){

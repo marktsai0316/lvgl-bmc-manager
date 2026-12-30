@@ -17,7 +17,7 @@ string exportBios06(){
         first=false;
     }
     out<<"\n  }\n}\n";out.close();
-    powerMessage="Saved "+name+" in the data directory.";
+    powerMessage=tr("Saved in the data directory.")+"   /   "+name;
     return name;
 }
 void compareBios06(){

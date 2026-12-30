@@ -37,10 +37,10 @@ Summary summarize(const Node& n,const string& firmware,const string& power,
 }
 const char* titles[]={"Total devices","Online","Offline","Warning","Critical","Unknown"};
 const int colors[]={ink,0x65e3ac,muted,0xffc467,0xff818a,0xb7c5dc};
-const char* navText[]={"Dashboard","Discovery","Devices","Groups","Monitoring","Power control","Firmware","Remote console","Events","Settings","About","Rack View","Audit","Configuration"};
-const char* symbols[]={LV_SYMBOL_HOME,LV_SYMBOL_REFRESH,LV_SYMBOL_LIST,LV_SYMBOL_DIRECTORY,LV_SYMBOL_CHARGE,LV_SYMBOL_POWER,LV_SYMBOL_DOWNLOAD,LV_SYMBOL_KEYBOARD,LV_SYMBOL_BELL,LV_SYMBOL_SETTINGS,"i",LV_SYMBOL_BARS,LV_SYMBOL_FILE,LV_SYMBOL_EDIT};
+const char* navText[]={"Dashboard","Discovery","Devices","Groups","Monitoring","Power control","Firmware","Remote console","Events","Settings","About","Rack View","Audit","Configuration","Schedules","Inventory"};
+const char* symbols[]={LV_SYMBOL_HOME,LV_SYMBOL_REFRESH,LV_SYMBOL_LIST,LV_SYMBOL_DIRECTORY,LV_SYMBOL_CHARGE,LV_SYMBOL_POWER,LV_SYMBOL_DOWNLOAD,LV_SYMBOL_KEYBOARD,LV_SYMBOL_BELL,LV_SYMBOL_SETTINGS,"i",LV_SYMBOL_BARS,LV_SYMBOL_FILE,LV_SYMBOL_EDIT,LV_SYMBOL_LOOP,LV_SYMBOL_DRIVE};
 // 側欄由上到下的項目。
-const int navCount=14,navOrder[navCount]={0,1,2,3,4,5,13,7,6,8,12,11,9,10};
+const int navCount=16,navStep=35,navOrder[navCount]={0,1,2,15,3,4,5,14,13,7,6,8,12,11,9,10};
 bool match(const Summary& r,int i){
     return i==0||(i<3?r.link:r.health)==titles[i];
 }
@@ -317,7 +317,7 @@ void create(){
     foldBtn=button(rail,168,26,40,LV_SYMBOL_LEFT,[](lv_event_t*){folded=!folded;sidebar();});
     int slot=0;
     for(int i:navOrder){
-        navLabel[i]=button(rail,12,92+slot*40,196,navText[i],[](lv_event_t* e){
+        navLabel[i]=button(rail,12,92+slot*navStep,196,navText[i],[](lv_event_t* e){
             for(int j=0;j<navCount;j++)if(lv_event_get_current_target(e)==nav[j]){
                 if(!leavePage11(j))return;
                 if(j<3)go(View(j));
@@ -328,7 +328,7 @@ void create(){
             }
         });
         nav[i]=lv_obj_get_parent(navLabel[i]);
-        lv_obj_set_height(nav[i],38);
+        lv_obj_set_height(nav[i],navStep-2);
         if(canOpen11(i))slot++;
         else lv_obj_set_hidden(nav[i],true);
     }

@@ -97,12 +97,14 @@ int main(int argc,char** argv){
             remove("deny.txt");
             // 日誌分次補齊，之後只讀第一頁與最後一頁。清除後重新讀取。
             set<string> seen;
+            size_t longest=0;
             auto poll=[&]{
                 auto batch=d.events(false,true);
-                for(auto& e:batch.entries)seen.insert(e.key);
+                for(auto& e:batch.entries){seen.insert(e.key);if(e.message.size()>longest)longest=e.message.size();}
                 return batch.polled?batch.entries.size():0;
             };
             check(poll()==200&&poll()==171&&seen.size()==321);
+            check(longest==311); // 長訊息不截斷
             check(poll()==72&&seen.size()==322);
             check(poll()==60&&poll()==60);
             check(fail("session")==denied+"HTTP 401 NoValidSession"+cpu+"; session check HTTP 401 NoValidSession|stop");

@@ -2,6 +2,7 @@
 #include "firmware.h"
 #include "firmware_support.h"
 #include "firmware_install.h"
+#include "hardware.h"
 #include "sensors.h"
 #include "events.h"
 #include "config.h"
@@ -33,6 +34,7 @@ struct Device {
     Configure configure;
     fw::Call firmwareCall;
     fw::Detect detect; // 唯讀偵測更新能力，實機也可使用
+    hw::Read hardware; // 唯讀硬體清單
     fw::Install install; // 只有模擬器的登入才會提供
     std::function<std::string(const std::string&)> partVersion;
     RemoteCall remote;
@@ -46,7 +48,7 @@ struct Device {
 // 登入結束後停用所有需要工作階段的功能，保留已儲存的裝置資料。
 inline void endSession(Device& d){
     d.sample={};d.power={};d.indicate={};d.events={};d.configure={};d.firmwareCall={};d.remote={};
-    d.detect={};d.install={};d.partVersion={};
+    d.detect={};d.hardware={};d.install={};d.partVersion={};
 }
 // 有自訂名稱時優先顯示，node.name 保留裝置回報的名稱。
 inline const std::string& displayName(const Device& d){return d.alias.empty()?d.node.name:d.alias;}
