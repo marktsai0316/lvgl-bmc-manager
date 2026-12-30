@@ -122,7 +122,10 @@ void reviewPassword(bool remove){
         refreshSaved();
     },true);
 }
+bool installing07(const string&);
 void signIn(){
+    // 更新程序仍使用原本的登入，結束後才能重新登入。
+    if(installing07(selected.uuid)){lv_label_set_text(note,tr("A firmware update is in progress.").c_str());return;}
     if(saveSwitch && lv_obj_has_state(saveSwitch,LV_STATE_CHECKED) && *lv_textarea_get_text(passwordInput)) reviewPassword(false);
     else submit();
 }
@@ -200,10 +203,10 @@ void pollLed(){
 }
 void openDetail(Node n){
     if(detail) return;
-    selected=n;resumeSensors=false;saveSwitch=nullptr;confirmRemove=false;
+    selected=n;resumeSensors=fromList=false;saveSwitch=nullptr;confirmRemove=false;
     detail=box(lv_screen_active(),0,0,lv_pct(100),lv_pct(100),0x0a1525,0);
     button(detail,60,40,162,LV_SYMBOL_LEFT "   Device list",[](lv_event_t*){closeDetail();});
-    button(detail,1010,40,210,"Sensors & history",[](lv_event_t*){openSensors();},true);
+    button(detail,1010,40,210,"Sensors & history",[](lv_event_t*){fromList=false;openSensors();},true);
     if(devices.count(n.uuid)&&access09::user.can('c'))
         button(detail,736,40,250,"Configuration",[](lv_event_t*){configure113();});
     nameLabel=label(detail,60,120,n.name,ink,28);
@@ -224,6 +227,7 @@ void openDetail(Node n){
     showSummary();
     if(devices.count(n.uuid)) button(detail,88,632,215,"Remove from list",[](lv_event_t*){
         if(pending.valid()) return;
+        if(installing07(selected.uuid)){lv_label_set_text(note,tr("A firmware update is in progress.").c_str());return;}
         if(!permitted09('m',selected.uuid)||!access09::user.global()){lv_label_set_text(note,"Removal requires global device management");return;}
         if(!confirmRemove){confirmRemove=true;lv_label_set_text(note,"Click Remove again to forget this local record. Shared credentials are kept.");return;}
         try{forgetDevice(selected.uuid);lastPower.erase(selected.uuid);streams.erase(selected.uuid);devices.erase(selected.uuid);closeDetail();}

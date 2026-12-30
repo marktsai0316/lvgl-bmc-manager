@@ -188,6 +188,7 @@ int main(int argc,char** argv){
             verify09(events.size()==1 && events[0].at(10)==first.uuid);
             try{snapshot09("forbidden.sqlite");return 8;}catch(const runtime_error&){}
             try{acknowledge(events[0][0]);return 9;}catch(const runtime_error&){}
+            try{clearEvents("","","All",0,99);return 9;}catch(const runtime_error&){}
             access09::user=admin;
             verify09(!filesystem::exists("forbidden.sqlite"));
         }

@@ -63,6 +63,9 @@ void logPower(long long id,const Target& t,const string& action,const string& ou
     query("INSERT INTO power_log(stamp,job,uuid,endpoint,account,action,result) VALUES(?,?,?,?,?,?,?)",
         {to_string(time(nullptr)),to_string(id),t.uuid,t.endpoint,t.account,action,outcome+" / "+access09::user.principal});
 }
+int powerLogCount(){
+    return stoi(query("SELECT count(*) FROM power_log",{},1)[0][0]);
+}
 LogRows powerLogs(int offset){
-    return query("SELECT stamp,job,endpoint,account,action,result FROM power_log ORDER BY id DESC LIMIT 9 OFFSET ?",{to_string(offset)},6);
+    return query("SELECT stamp,job,endpoint,account,action,result,uuid FROM power_log ORDER BY id DESC LIMIT 10 OFFSET ?",{to_string(offset)},7);
 }

@@ -108,6 +108,8 @@ void commit113(SDL_Window* window,bool done){
         lang10::words=move(oldWords);throw runtime_error("Cannot save preference");
     }
     int tab=settings::tab;
+    // 重建畫面前先關閉事件或稽核頁，完成後重新開啟。
+    int page=page11();leavePage11(0);
     settings::close();lv_obj_clean(lv_screen_active());
     saved=changes=next;
     sync113(window,false,before[Size]!=saved[Size]);
@@ -116,19 +118,23 @@ void commit113(SDL_Window* window,bool done){
     }
     if(!before[AutoScan]&&saved[AutoScan])finished=true;
     ui();debug113("Preferences saved");
+    if(page>=0)navigate11(page);
     if(!done){settings::open(tab);settings::feedback("Saved");}
 }
+// 有不能中斷的工作時回傳 true。asked 表示使用者正要關閉程式，否則為閒置自動關閉。
+bool (*busy113)(bool asked)=nullptr;
 void tickSettings113(SDL_Window* window){
     using namespace settings;
     if(minimized113.exchange(false)&&saved[Tray])minimize113();
     if(wantExit.exchange(false)){
+        if(busy113&&busy113(true))return;
         if(!saved[Confirm]){quitting=true;return;}
         exitDialog::open();
         activity113=SDL_GetTicks();
     }
     if(exitDialog::poll()==exitDialog::Exit){quitting=true;return;}
     auto limit=prefs::minutes[saved[Idle]];
-    if(limit&&SDL_GetTicks()-activity113.load()>=Uint32(limit)*60000){quitting=true;return;}
+    if(limit&&!(busy113&&busy113(false))&&SDL_GetTicks()-activity113.load()>=Uint32(limit)*60000){quitting=true;return;}
     if(exitDialog::shade||!overlay)return;
     if(settings::dirty)render();
     auto op=request;request=None;
@@ -140,7 +146,7 @@ void tickSettings113(SDL_Window* window){
             settings::feedback(out?"diagnostics.txt":"Cannot save preference");
         }else if(op==ToDevices||op==ToSensors){
             if(edited()){settings::feedback("Apply changes first");return;}
-            settings::close();
+            settings::close();leavePage11(0);
             dash11::go(op==ToDevices?dash11::InventoryView:dash11::Monitoring,0);
         }else if(op==BackupNow){
             sensitive09('a',[]{settings::feedback(save09(false));});

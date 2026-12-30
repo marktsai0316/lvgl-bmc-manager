@@ -128,15 +128,20 @@ void drawRows(){
     }
     lv_label_set_text(rangeLabel,(to_string(first+1)+" - "+to_string(end)+"   /   "+to_string(list.size())).c_str());
 }
+// 從監控清單直接進入時返回清單，從裝置詳情進入時返回詳情。
+bool fromList=false;
+void closeDetail();
+void leaveSensors(){
+    lv_obj_delete_async(monitor);monitor=nullptr;
+    if(fromList)closeDetail();
+}
 void renderSensors(){
     dirty=false;
     auto& stream=streams[selected.uuid];
     auto& values=stream.latest;
     rowBox=nullptr;
     lv_obj_clean(monitor);
-    button(monitor,32,26,142,LV_SYMBOL_LEFT "   Overview",[](lv_event_t*){
-        lv_obj_delete_async(monitor);monitor=nullptr;
-    });
+    button(monitor,32,26,142,fromList?LV_SYMBOL_LEFT "   Monitoring":LV_SYMBOL_LEFT "   Overview",[](lv_event_t*){leaveSensors();});
     label(monitor,202,30,"Sensors",ink,28);
     label(monitor,350,39,lang10::clip(selected.name,18),muted);
     bool live=devices.count(selected.uuid)&&devices.at(selected.uuid).sample && stream.error.empty();
@@ -163,7 +168,7 @@ void renderSensors(){
         auto& d=devices.at(selected.uuid);
         feedback="Monitoring stopped. Sign in again to resume.";
         if(d.sample)logSampling(selected.uuid,"Stopped: Live turned off");
-        d.sample={};d.power={};d.indicate={};d.events={};d.configure={};d.firmwareCall={};d.remote={};
+        endSession(d);
         dirty=true;
     });
     button(monitor,850,76,120,"Older",[](lv_event_t*){
@@ -311,6 +316,16 @@ string summaryState(const string& id){
     return powerText(id)+"\n"+(d==devices.end()?"":d->second.led)+(powerLive(id)?"\n1":"\n0");
 }
 void showSummary();
+// 剛登入時改與上次保存的風扇狀態比較，找出程式未連線期間消失或恢復的風扇。
+// 有讀值的一律視為 OK，仍超出門檻的風扇在登入後照常記錄。
+Samples savedFans(const string& id){
+    Samples out;
+    for(auto& s:lastSamples(id))if(s.unit=="RPM"&&s.state()!="Unknown"){
+        if(s.measured())s.fixed="OK";
+        out.push_back(s);
+    }
+    return out;
+}
 void pollStreams(){
     bool refresh=false;
     int busy=0;
@@ -322,8 +337,10 @@ void pollStreams(){
             try{
                 auto batch=st.job.get();
                 auto sampleTime=nowMs();
+                auto before=st.latest;
+                if(before.empty())before=savedFans(entry.first);
                 record(entry.first,batch,sampleTime);
-                sensorEvents05(entry.first,st.latest,batch,sampleTime);
+                sensorEvents05(entry.first,before,batch,sampleTime);
                 lastPower[entry.first]=batch.power;d.led=batch.led;
                 st.latest=move(batch);st.count++;st.skipped=0;st.error.clear();st.offline=false;st.sampled=sampleTime;
             }catch(const Unreachable11& e){
@@ -341,7 +358,7 @@ void pollStreams(){
             if(monitor&&selected.uuid==entry.first)dirty=true;
             busy--;
         }
-        if(!st.error.empty()){d.sample={};d.power={};d.indicate={};d.events={};d.configure={};d.firmwareCall={};d.remote={};continue;}
+        if(!st.error.empty()){endSession(d);continue;}
         if(!d.sample)continue;
         if(busy<4&&!st.job.valid()&&(!st.due||SDL_TICKS_PASSED(SDL_GetTicks(),st.due))&&(!testing||st.count<16)){
             if(!st.started)st.started=nowMs();

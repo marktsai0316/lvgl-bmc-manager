@@ -22,6 +22,9 @@ void EVP_MD_CTX_free(EVP_MD_CTX*);
 const evp_md_st* EVP_sha256();
 int EVP_DigestVerifyInit(EVP_MD_CTX*,evp_pkey_ctx_st**,const evp_md_st*,engine_st*,EVP_PKEY*);
 int EVP_DigestVerify(EVP_MD_CTX*,const unsigned char*,size_t,const unsigned char*,size_t);
+int EVP_DigestInit_ex(EVP_MD_CTX*,const evp_md_st*,engine_st*);
+int EVP_DigestUpdate(EVP_MD_CTX*,const void*,size_t);
+int EVP_DigestFinal_ex(EVP_MD_CTX*,unsigned char*,unsigned*);
 int EVP_Digest(const void*,size_t,unsigned char*,unsigned*,const evp_md_st*,engine_st*);
 }
 #define EVP_PKEY_bits EVP_PKEY_get_bits
@@ -36,6 +39,7 @@ int EVP_Digest(const void*,size_t,unsigned char*,unsigned*,const evp_md_st*,engi
 #include <functional>
 #include <memory>
 #include <regex>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>

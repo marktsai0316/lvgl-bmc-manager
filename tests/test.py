@@ -109,9 +109,9 @@ with tempfile.TemporaryDirectory() as d:
         test_mailbox()
         if os.getenv("BMC_CAPTURE"):
             (original/"power.bmp").write_bytes(Path("power.bmp").read_bytes())
-            for name in ("events","events-long","events-detail","events-scroll"):
+            for name in ("events","events-long","events-detail","events-scroll","events-clear","events-top","events-menu","events-device","events-quiet"):
                 (original/(name+".bmp")).write_bytes(Path(name+".bmp").read_bytes())
-            for name in ("settings","review","accounts","network","time","time-review","time-done"):
+            for name in ("settings","review","accounts","network","time","time-review","time-done","firmware-devices","firmware-support","install-review","install-progress","install-signin","install-done","audit","audit-folded","firmware-library","config-devices","groups-list","groups-empty","groups-hint","monitoring-groups","groups-added","groups","power-list"):
                 (original/(name+".bmp")).write_bytes(Path(name+".bmp").read_bytes())
         assert "127.0.0.2:18441" in run("--scan")
         writes=[line for line in Path("sim.audit").read_text().splitlines() if line.startswith("config ")]

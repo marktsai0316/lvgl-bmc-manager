@@ -31,4 +31,5 @@ void savePlan(const Schedule&);
 void removePlan(long long);
 void logPower(long long,const Target&,const std::string&,const std::string&);
 LogRows powerLogs(int);
+int powerLogCount();
 inline const std::vector<std::string> actions={"On","GracefulShutdown","GracefulRestart","ForceOff","ForceRestart","PowerCycle","Nmi","BMC Reset"};

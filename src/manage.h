@@ -1,5 +1,7 @@
 #pragma once
 #include "firmware.h"
+#include "firmware_support.h"
+#include "firmware_install.h"
 #include "sensors.h"
 #include "events.h"
 #include "config.h"
@@ -30,6 +32,9 @@ struct Device {
     EventReader events;
     Configure configure;
     fw::Call firmwareCall;
+    fw::Detect detect; // 唯讀偵測更新能力，實機也可使用
+    fw::Install install; // 只有模擬器的登入才會提供
+    std::function<std::string(const std::string&)> partVersion;
     RemoteCall remote;
     std::string hostPower,led; // led 隨取樣更新，不寫入資料庫
     ManagerInfo manager;
@@ -38,6 +43,11 @@ struct Device {
     bool hostRead=false; // 舊版納管的裝置要重新登入才會讀取
     bool macRead=false,biosRead=false;
 };
+// 登入結束後停用所有需要工作階段的功能，保留已儲存的裝置資料。
+inline void endSession(Device& d){
+    d.sample={};d.power={};d.indicate={};d.events={};d.configure={};d.firmwareCall={};d.remote={};
+    d.detect={};d.install={};d.partVersion={};
+}
 // 有自訂名稱時優先顯示，node.name 保留裝置回報的名稱。
 inline const std::string& displayName(const Device& d){return d.alias.empty()?d.node.name:d.alias;}
 using Inventory=std::map<std::string,Device>;

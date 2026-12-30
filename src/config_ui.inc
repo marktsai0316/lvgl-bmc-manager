@@ -108,7 +108,7 @@ void poll06(){
         if(d.user!=target06.account||d.node.endpoint!=target06.endpoint)throw runtime_error("Device changed. Reload.");
         powerMessage=request?result.result:"Loaded. Select a row to edit.";
         if(request&&action06=="Network / Static IPv4"){
-            d.sample={};d.power={};d.indicate={};d.events={};d.configure={};d.firmwareCall={};d.remote={};
+            endSession(d);
         }
         if(!result.newEndpoint.empty()){
             auto replacement=d;replacement.node.endpoint=result.newEndpoint;
@@ -130,72 +130,71 @@ void poll06(){
 }
 void boot113();
 void renderConfig(){
-    auto p=powerPanel;
-    if(work06.valid()){label(p,62,130,powerMessage,teal,20);return;}
+    auto p=host04;
+    if(work06.valid()){label(p,22,130,powerMessage,teal,20);return;}
     if(target06.uuid.empty()){
-
-        label(p,54,116,"Device configuration",ink,20);
-        label(p,54,165,"MANAGED ENDPOINT                                 ACCOUNT                                     SESSION",muted);
+        label(p,22,112,"Device configuration",ink,20);
+        label(p,22,165,"DEVICE",muted);label(p,340,165,"ACCOUNT",muted);label(p,540,165,"SESSION",muted);
         pages04(int(devices.size()));
         int i=0;
         for(auto& [id,d]:devices){
             if(i++<offset04||i>offset04+9)continue;
             int y=192+51*(i-offset04-1);
             Target t{id,d.node.endpoint,d.user};
-            line04(54,y+11,320,t.endpoint);line04(383,y+11,254,t.account);
+            deviceCell04(p,22,y+2,300,id,t.endpoint);line04(340,y+11,184,t.account);
             auto status=checkTarget(t);
-            line04(656,y+11,340,status.empty()?"Ready":status,status.empty()?teal:muted);
-            if(status.empty())act(1020,y,186,"Configure",[t]{target06=t;load06(0);},true);
+            line04(540,y+11,236,status.empty()?"Ready":status,status.empty()?teal:muted);
+            if(status.empty())act(792,y,186,"Configure",[t]{target06=t;load06(0);},true);
         }
-        if(devices.empty())label(p,54,211,"Sign in from Discovery first.",teal);
+        if(devices.empty())label(p,22,211,"Sign in from Discovery first.",teal);
         return;
     }
     auto it=devices.find(target06.uuid);
-    line04(52,112,reviewMode06?661:596,(it==devices.end()?target06.uuid:lang10::clip(displayName(it->second),24))+" / "+target06.endpoint+" / "+target06.account,teal);
+    line04(22,reviewMode06?112:101,reviewMode06?590:956,(it==devices.end()?target06.uuid:lang10::clip(displayName(it->second),24))+" / "+target06.endpoint+" / "+target06.account,teal);
     if(reviewMode06){
-        line04(716,112,480,target06.uuid,muted);
+        line04(628,112,350,target06.uuid,muted);
         auto& r=snapshot06.rows.at(index06);
-        label(p,52,166,"Review   /   "+areas06[area06],ink,28);
-        line04(52,221,1130,r.path,muted);
-        line04(52,259,1130,r.name+"     "+r.info);
-        label(p,52,320,"CURRENT",muted);label(p,442,320,"PENDING",muted);label(p,832,320,"PROPOSED",teal);
-        line04(52,360,377,r.current);line04(442,360,377,r.pending.empty()?"-":r.pending);line04(832,360,377,proposed06,teal);
-        label(p,52,426,area06==0?"Writes pending BIOS settings only. No restart will be sent.":area06==1?
+        label(p,22,166,"Review   /   "+areas06[area06],ink,28);
+        line04(22,221,956,r.path,muted);
+        line04(22,259,956,r.name+"     "+r.info);
+        label(p,22,320,"CURRENT",muted);label(p,346,320,"PENDING",muted);label(p,670,320,"PROPOSED",teal);
+        line04(22,360,308,r.current);line04(346,360,308,r.pending.empty()?"-":r.pending);line04(670,360,308,proposed06,teal);
+        label(p,22,426,area06==0?"Writes pending BIOS settings only. No restart will be sent.":area06==1?
             "Connection may be lost. Verify address availability and ensure local recovery access.":area06==3?
             "BMC services may restart briefly. A new offset does not correct a wrong clock, NTP does.":"Changing account access may interrupt management sessions.",0xffbb76);
-        label(p,52,487,"A local snapshot and an audit entry will be saved. Type APPLY to confirm.",muted);
-        act(52,548,160,"Edit",[]{reviewMode06=false;confirm06.clear();});
-        edit04(242,548,218,confirm06,"Type here");
-        act(492,548,246,"Apply one change",[]{sensitive09('c',apply06);},true);
+        label(p,22,487,"A local snapshot and an audit entry will be saved. Type APPLY to confirm.",muted);
+        act(22,548,160,"Edit",[]{reviewMode06=false;confirm06.clear();});
+        edit04(212,548,218,confirm06,"Type here");
+        act(462,548,246,"Apply one change",[]{sensitive09('c',apply06);},true);
         return;
     }
-    for(int i=0;i<4;i++)act(662+110*i,102,104,areas06[i],[i]{load06(i);},area06==i);
-    act(1102,102,132,"Boot once",boot113);
-    label(p,52,164,snapshot06.title.empty()?areas06[area06]:snapshot06.title,ink,20);
+    for(int i=0;i<4;i++)act(22+112*i,126,106,areas06[i],[i]{load06(i);},area06==i);
+    act(470,126,132,"Boot once",boot113);
+    label(p,22,175,snapshot06.title.empty()?areas06[area06]:snapshot06.title,ink,20);
     if(area06==0&&!snapshot06.rows.empty()&&imported06.empty()){
-        act(890,153,154,"Export JSON",[]{exportBios06();});
-        act(1056,153,158,"Compare JSON",compareBios06);
+        act(660,126,154,"Export JSON",[]{exportBios06();});
+        act(820,126,158,"Compare JSON",compareBios06);
     }
-    label(p,52,204,"SETTING",muted);label(p,330,204,"CURRENT",muted);label(p,595,204,area06==0?(imported06.empty()?"PENDING":"IMPORTED"):"DETAILS",muted);
+    label(p,22,208,"SETTING",muted);label(p,270,208,"CURRENT",muted);label(p,512,208,area06==0?(imported06.empty()?"PENDING":"IMPORTED"):"DETAILS",muted);
     pages04(int(snapshot06.rows.size()));
     for(int i=offset04;i<min(offset04+9,int(snapshot06.rows.size()));i++){
         auto& r=snapshot06.rows[i];int y=231+47*(i-offset04);
-        if(i==index06)box(p,44,y,1176,40,0x1e4250,6);
-        line04(52,y+11,268,area06==3?tr(r.name):r.name);line04(330,y+11,area06==3&&r.property!="DateTime"&&r.info.empty()?700:246,r.current.empty()?"-":r.current,ink,22);
-        line04(595,y+11,438,area06==0?(imported06.empty()?(r.pending.empty()?"-":r.pending):imported06.at(r.name)):r.property=="DateTime"?clockNote06(r.info):r.info,r.property=="DateTime"&&clockGap06(r.info)?0xffbb76:muted);
-        if(r.property=="DateTime")label(p,1060,y+11,"Read only",muted);
-        else if(r.etag.empty()||(!typed06(r)&&r.choices.empty()))label(p,1060,y+11,"Protected",muted);
-        else act(1056,y,150,"Edit",[i]{choose06(i);},i==index06);
+        if(i==index06)box(p,14,y,972,40,0x1e4250,6);
+        line04(22,y+11,238,area06==3?tr(r.name):r.name);line04(270,y+11,area06==3&&r.property!="DateTime"&&r.info.empty()?560:230,r.current.empty()?"-":r.current,ink,22);
+        line04(512,y+11,318,area06==0?(imported06.empty()?(r.pending.empty()?"-":r.pending):imported06.at(r.name)):r.property=="DateTime"?clockNote06(r.info):r.info,r.property=="DateTime"&&clockGap06(r.info)?0xffbb76:muted);
+        if(r.property=="DateTime")label(p,850,y+11,"Read only",muted);
+        else if(r.etag.empty()||(!typed06(r)&&r.choices.empty()))label(p,850,y+11,"Protected",muted);
+        else act(846,y,132,"Edit",[i]{choose06(i);},i==index06);
     }
-    act(32,690,130,"Devices",[]{open06();});
-    act(172,690,124,"Reload",[]{load06(area06);});
+    act(0,690,120,"Devices",[]{open06();});
+    act(130,690,110,"Reload",[]{load06(area06);});
     if(index06>=0){
-        if(typed06(snapshot06.rows.at(index06)))edit04(314,690,336,proposed06,"Enter new value");
-        else act(314,690,336,proposed06+"   "+LV_SYMBOL_RIGHT,[]{
+        if(typed06(snapshot06.rows.at(index06)))edit04(250,690,284,proposed06,"Enter new value");
+        else act(250,690,284,proposed06+"   "+LV_SYMBOL_RIGHT,[]{
             auto& options=snapshot06.rows.at(index06).choices;
             auto i=find(options.begin(),options.end(),proposed06);
             proposed06=i==options.end()||++i==options.end()?options.front():*i;
         });
-        act(668,690,270,"Review change",review06,true);
+        act(544,690,196,"Review change",review06,true);
     }
 }

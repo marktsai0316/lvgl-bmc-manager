@@ -35,7 +35,7 @@
 - 通知開關可篩選既有的桌面、聲音、郵件及 Webhook 通道。外部通知仍需既有環境變數、權限及非模擬環境。安全頁可設定閒置退出並前往裝置認證管理。TLS 憑證來源由啟動環境提供。
 - 使用者管理顯示身分、角色及群組。全域管理帳號可檢視規則，新增帳號仍使用 access_admin。資料庫頁提供每日備份開關、手動備份及啟動還原指引。過期資料沿用自動清理流程。
 - 進階頁可啟用簡要除錯紀錄，或將版本、平台及語言匯出到資料目錄的 diagnostics.txt。ui_check.exe --preview 可離線產生 settings-zh-TW.bmp。
-- 遠端裝置設定改從 Devices → 裝置詳細資訊 → Configuration 進入。Boot once 只支援既有的回送模擬裝置，須重新讀取及確認。
+- 遠端裝置設定從側欄 Configuration 或 Devices → 裝置詳細資訊 → Configuration 進入。Boot once 只支援既有的回送模擬裝置，須重新讀取及確認。
 
 ## 應用程式圖示
 
@@ -89,7 +89,7 @@ access_admin 不帶參數只顯示系統身分。全域 OS 管理員可新增 lo
 
 ### 備份及還原
 
-全域具 a 權限者開啟既有庫時每天自動備份一次（UTC 日期）。Power & groups → Audit → Backup inventory 可手動建立。快照留在資料目錄，請另行保護及安排保留期限。備份含管理資料、帳號、事件、歷史與群組，不含系統認證庫或 access09 規則。檔案沒有加密或簽章，僅可使用可信來源的備份。
+全域具 a 權限者開啟既有庫時每天自動備份一次（UTC 日期）。側欄 Audit → Backup inventory 可手動建立。快照留在資料目錄，請另行保護及安排保留期限。備份含管理資料、帳號、事件、歷史與群組，不含系統認證庫或 access09 規則。檔案沒有加密或簽章，僅可使用可信來源的備份。
 
 1. 關閉所有使用中程式，保留原始庫及其 SQLite 附屬檔。建議在獨立測試目錄演練。還原不覆蓋現有資料庫。
 2. 將完整備份放入對應資料目錄。執行 `.\manager.exe --lab --restore lab-manual-時間戳.sqlite`，將檔名換成實際名稱。正式管理庫需指定原先核准的 --scope，使用 devices- 開頭的備份。
@@ -132,17 +132,28 @@ Windows x64 開發測試版。提供 Redfish 探索、工作階段驗證、裝�
 
 ## v0.7 韌體更新實驗版
 
-僅支援本機模擬器。沒有正式廠商映像或金鑰，實機模式停用韌體派送。Windows x64 已編譯，執行測試受到環境限制，尚未通過 Windows 驗收。
+韌體派送僅支援本機模擬器。沒有正式廠商映像或金鑰，實機模式只提供唯讀偵測，不能安裝韌體。Windows x64 已編譯，執行測試受到環境限制，尚未通過 Windows 驗收。
 
 1. MinGW x64 可直接連結 Git for Windows 的 libcrypto-4-x64.dll，其他組態使用 OpenSSL 1.1.1 以上開發套件。Windows 使用與 UCRT64 工具鏈相容的版本，部署時須包含對應 DLL。維持 manager 與 Demo 的 Windows GUI 子系統。
-2. 在 Demo 登入 Lab BMC 01 與 02，從 Power 依順序選取，或從 Groups 選取群組。切換到 Firmware，選 BMC 或 BIOS，檢查型號、版本、發行說明、SHA-256 和目標。輸入 UPDATE 再按 Update in order。變更選取後須重新選擇套件。
+2. 在 Demo 登入 Lab BMC 01 與 02，從 Power 依順序選取，或從側欄 Groups 選取群組。接著開啟側欄的 Firmware（在 Power 頁需先按 Back），選 BMC 或 BIOS，檢查型號、版本、發行說明、SHA-256 和目標。輸入 UPDATE 再按 Update in order。變更選取後須重新選擇套件。
 3. 第 04 台使用不相容型號，第 03 台模擬派送失敗。重開 Demo 重置版本。Audit 顯示逐台操作與讀回結果。停止或失敗不會自動回滾已完成的裝置。
 4. 測試命令為 ctest --test-dir build --output-on-failure。單獨執行 python tests/test_firmware.py build/firmware_check 可測試更新核心，Windows 加 .exe。測試與 Demo 不可同時占用相同回送連接埠。
 5. 目前僅有當次 Demo 產生的測試庫及順序派送。持久化廠商套件、更新排程、有限並行、正式信任來源及實機更新尚未實作。
+6. 唯讀偵測可用於實機與 Demo。登入裝置後開啟側欄的 Firmware，按 Check support，Demo 需先按右上方的 Check support 切換。程式讀取 `/redfish/v1/UpdateService` 與 `FirmwareInventory`，顯示更新服務狀態、更新方式（`MultipartHttpPushUri`、`SimpleUpdate`、`HttpPushUri` 或廠商自訂）、檔案大小上限，以及各韌體的版本與是否可更新。不能更新時顯示原因。
+   - 只送出讀取請求，不寫入 BMC，結果不儲存，需要時再按 Check again。需要 `f` 權限。
+   - 「BMC 支援韌體更新」只代表 BMC 提供標準的更新方式，本程式目前仍不能對實機安裝韌體。
+   - 最多讀取 64 項或 60 秒。單一項目讀取失敗時保留其餘內容，並標示清單不完整。
+   - Demo 的 03 至 09 模擬停用、不可更新、未提供、僅廠商自訂、拒絕存取、僅 SimpleUpdate 與清單不完整。
+7. 單台 BMC 更新目前只開放給 Demo。偵測結果的 BMC 列出現 Update 按鈕時，依序進行：
+   - 選擇韌體檔案，貼上公布的 SHA-256（Ctrl+V），輸入版本說明中的新版本。雜湊不符、版本相同或較舊時不能開始。版本格式無法比較時會提醒自行確認。
+   - 輸入大寫 UPDATE，按 Start update。程式重新核對裝置與目前版本，再以 `MultipartHttpPushUri` 邊讀邊傳，並顯示上傳與安裝進度。
+   - BMC 重新啟動後登入失效，請從 Discovery 重新登入，程式會讀回版本，相符才記為 Verified。
+   - 檔案只上傳一次。連線中斷時記為 Unknown，不會自動重送。上傳期間不能關閉程式，該台裝置的其他操作也會略過。
+   - Demo 可用內容以 `LAB-BMC-2.2.0` 開頭的檔案測試，新版本輸入 2.2.0。雜湊可用 `Get-FileHash 檔案` 取得。
 
 ## v0.6 單台裝置設定
 
-1. 執行 Demo.exe，從 Discovery 選取 Lab BMC 01，以 operator 及畫面下方的當次密碼登入。回到 Devices 清單，點選該台裝置，再按 Configuration。僅已探索、納管且已登入的裝置可用。
+1. 執行 Demo.exe，從 Discovery 選取 Lab BMC 01，以 operator 及畫面下方的當次密碼登入。開啟側欄的 Configuration，在該台裝置按 Configure，也可從裝置詳情按 Configuration。僅已探索、納管且已登入的裝置可用。
 2. BIOS 顯示版本、目前值與待生效值。按 Edit，在下方切換 Registry 允許的列舉值，按 Review change。核對帳號、UUID、端點、資源、原值與新值後輸入大寫 APPLY，按 Apply one change。程式讀回 Pending，不會重啟主機。模擬器不模擬 BIOS 實際開機套用。
 3. Export JSON 在資料目錄產生 bios-時間戳.json。以同台裝置匯出的檔案為範本，編輯 Attributes 並另存成 UTF-8 bios-import.json。Compare JSON 核對 UUID、欄位及列舉值，只列出與目前有效設定不同的項目。Pending 僅供參考。每次確認只套用一項，再次比較可核對剩餘差異。Reload 離開比較。
 4. Network 顯示 MAC、主機名稱及受支援的靜態 IPv4，Ctrl+A 清空選取欄位。Demo 可在 127.0.0.1 和 127.0.0.2 間切換，兩個回送位址均使用 TCP 18441–18450。改 IP 後按 Discover，重新登入。實機限原網段及已指定的管理範圍，保留遮罩和閘道。程式僅能排除已知衝突，請預先確認新 IP 可用、憑證涵蓋新位址，並備妥現場救援管道。
@@ -161,8 +172,8 @@ Windows x64 開發測試版。提供 Redfish 探索、工作階段驗證、裝�
 
 1. 在 Windows 解壓後啟動 Demo.exe。點 Lab BMC 01，使用 operator 及詳情頁下方的當次密碼登入。回清單點 Events。
 2. 模擬器先以 SSE 送出風扇異常，第二次連線回覆 HTTP 503。程式改讀 Manager 日誌，合併同一事件並記錄後續異常與恢復。預期三筆風扇事件，第一次異常與恢復各觸發一次通知。可搜尋 Fan 排除其他感測器變化。
-3. 搜尋支援 IP、UUID、訊息或來源資源。群組含子群組，嚴重度及事件時間可循環切換。清單依事件時間由新到舊排列，以本機時區顯示，裝置沒有提供時間或格式無法辨識時改用接收時間。裝置時鐘不準時，事件時間也會不準，可在全文畫面比對接收時間。清單每筆只顯示一行，過長的訊息以「…」結尾，點選該列可查看全文、事件時間與接收時間，按 Close 或 Esc 關閉。以右側捲軸或滑鼠滾輪瀏覽，右下角顯示目前範圍與總數。Ctrl+A 清空輸入欄。Ack 僅確認本機紀錄，不清除 BMC 的 SEL。CSV 與 JSON 匯出全部符合條件的事件到資料庫所在資料夾。notify 表示符合通知條件，不代表已送達。
-4. Windows 預設開啟系統匣通知，音效預設關閉，Events 頁的 Desktop 與 Sound 按鈕只影響本次執行，每次啟動的預設值在 Settings 的通知頁調整。系統勿擾設定可能阻擋顯示。Desktop off 不會停用已設定的外部通知。
+3. 搜尋支援裝置名稱、IP、UUID、訊息或來源資源。裝置、群組、嚴重度及事件時間以下拉選單篩選，選擇群組時包含子群組。清單依事件時間由新到舊排列，以本機時區顯示，裝置沒有提供時間或格式無法辨識時改用接收時間。裝置時鐘不準時，事件時間也會不準，可在全文畫面比對接收時間。清單每筆只顯示一行，過長的訊息以「…」結尾，點選該列可查看全文、事件時間與接收時間，按 Close 或 Esc 關閉。以右側捲軸或滑鼠滾輪瀏覽，右下角顯示目前範圍與總數。Ctrl+A 清空輸入欄。Ack 僅確認本機紀錄，不清除 BMC 的 SEL。Clear 經確認後清除這台電腦上符合目前篩選條件的事件，需要稽核權限（a），不會清除 BMC 的日誌。清除的內容不再顯示或匯出，但會留在資料庫直到保存期滿，避免 BMC 的舊日誌在下次登入時重新匯入。CSV 與 JSON 匯出全部符合條件的事件到資料庫所在資料夾。notify 表示符合通知條件，不代表已送達。
+4. Windows 預設開啟系統匣通知，音效預設關閉，Events 頁的 Desktop 與 Sound 按鈕只影響本次執行，每次啟動的預設值在 Settings 的通知頁調整。Windows 的專注輔助開啟時，通知只收進通知中心，不會跳出，Events 頁會顯示提示。Desktop off 不會停用已設定的外部通知。
 5. 外部通知預設關閉，Demo 不對外傳送。實機模式啟動前設定 BMC_NOTIFY=1，再指定 BMC_WEBHOOK 為 HTTPS URL 或 BMC_SMTP 為 smtps://主機:465。郵件需設定 BMC_MAIL_FROM 和 BMC_MAIL_TO 各一個地址，驗證時同時設定 BMC_MAIL_USER 及 BMC_MAIL_PASSWORD。使用受保護的程序環境，勿將秘密寫進版本庫或指令稿。傳送內容含裝置端點、嚴重度與事件訊息，請僅設定獲授權的接收端。未提供 STARTTLS、持久佇列或自動重送。
 6. 未公告 SSE 或串流失敗時以約 30 秒間隔輪詢。支援第一個 Manager 下最多四個 LogServices 的內嵌紀錄，逐頁讀取。首次讀取時分批補齊舊紀錄，之後只讀第一頁與最後一頁，每批最多 512 筆。超過 5 分鐘或時間無法辨識的補收日誌只保存，不推播。廠商自訂欄位、遠端清除與實體 BMC 仍待驗證。
 7. 自動測試另用本機 TCP 18451 模擬加密郵件接收。驗證 SSE 中斷、重複抑制、恢復、確認、匯出、保存期限及本機 Webhook 與郵件接收。桌面通知及提示音仍需互動驗證。
@@ -170,7 +181,7 @@ Windows x64 開發測試版。提供 Redfish 探索、工作階段驗證、裝�
 ## v0.4 群組、電源與排程
 
 1. 在 Demo.exe 內分別登入 Lab BMC 01 與 02。帳號為 operator，當次密碼顯示於詳情頁下方。回到清單，按 Power & groups。
-2. 依序按裝置旁的 +，數字代表執行順序。Groups 可輸入 Lab/Rack1 及 west,test，按 Assign selected。Select matching 會依端點排序，空白群組代表全部，父路徑包含子群組。可用單一標籤縮小範圍。Rename 改名整個子樹，Detach group 只解除群組關係。
+2. 依序按裝置旁的 +，數字代表執行順序。新增群組時開啟側欄 Groups，用 + 選取裝置，輸入路徑（例如 Lab/Rack1）及選填的標籤（例如 west,test），按 Add to group。群組隨第一台裝置建立，標籤留空會清除裝置原有的標籤。Remove from group 將選取的裝置移出群組並保留標籤。Existing groups 列出既有群組與裝置數（含子群組），點選後填入路徑。Select matching 會依端點排序，空白群組代表全部，父路徑包含子群組。可用單一標籤縮小範圍。Rename 改名整個子樹，Detach group 只解除群組關係。
 3. 在本機模擬器選 ForceOff、Now，設定間隔 0 至 3600 秒。按 Review targets，逐頁確認帳號、目標與順序後輸入大寫 YES，再按 Confirm and run。Audit 預期 01 顯示 Verified，02 顯示 Skipped: unsupported。Stop pending 取消尚未派送的操作，已送出的指令無法撤銷。實機操作可能中斷服務或遺失資料。
 4. Once、Daily、Weekly 使用本機時間 YYYY-MM-DD HH:MM:SS，週期從首次日期起算。點欄位後用 Ctrl+A 清空重填。排程固定當次清單，後續群組變更不影響目標。Schedules 可暫停，再編輯並重新確認，或刪除。單次執行完保留停用紀錄。
 5. 關閉程式停止排程，重開需登入並重新確認。逾時超過 30 秒不補跑。無有效工作階段、身分不符、未發現、不支援或無法確認唯一資源時略過。重啟依 LastResetTime 核對，NMI 只記錄接受。未驗證或結果不明時請先獨立檢查設備，不要直接重送。

@@ -3,7 +3,7 @@ namespace listBar {
 lv_obj_t *track=nullptr,*thumb=nullptr;
 int top=0,total=0,shown=0,length=0,size=0,grab=0;
 bool held=false;
-bool events=false; // 事件頁正在使用捲軸，主畫面的清單要延後重畫
+bool events=false; // 事件頁或稽核頁正在使用捲軸，主畫面的清單要延後重畫
 function<void()> changed;
 int last(){return max(0,total-shown);}
 void place(){if(thumb)lv_obj_set_y(thumb,last()?(length-size)*top/last():0);}

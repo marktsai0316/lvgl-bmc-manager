@@ -150,7 +150,78 @@ class Service(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def parse_request(self):
+        """模擬 BMC 更新後重新啟動：期間直接斷線，之後換成新版本並清除登入。"""
+        if not super().parse_request():return False
+        task=getattr(self.server,'task',None)
+        if task and task['reboot'] and time.monotonic()>=task['reboot']:
+            with self.server.config['lock']:
+                if not task['applied']:
+                    task['applied']=True
+                    if task['case']!='stale':self.server.config['BMC']=task['version']
+                    if task['case'] not in ('keep','stale'):
+                        for token in [k for k,v in sessions.items() if v[0]==self.server.server_port]:del sessions[token]
+            if time.monotonic()<task['reboot']+task['length']:
+                self.close_connection=True
+                return False
+            self.server.task=None
+        return True
+    def upload_firmware(self):
+        """接收標準的 multipart 更新。工作目錄的 install.txt 可指定下一次的結果。"""
+        if not self.session():return self.send_error(401)
+        flag=Path('install.txt')
+        case=flag.read_text() if flag.exists() else ''
+        if case:flag.unlink()
+        size=int(self.headers.get('Content-Length',0))
+        kind,_,boundary=self.headers.get('Content-Type','').partition('; boundary=')
+        if kind!='multipart/form-data' or not boundary or not 0<size<=134217728 or self.headers.get('Expect'):return self.send_error(400)
+        if case=='drop':
+            self.rfile.read(size//2)
+            audit(f'install {self.server.server_port} dropped')
+            self.close_connection=True
+            return
+        body=b''
+        while len(body)<size:
+            block=self.rfile.read(min(1<<20,size-len(body)))
+            if not block:
+                audit(f'install {self.server.server_port} incomplete')
+                self.close_connection=True
+                return
+            body+=block
+        mark=b'--'+boundary.encode()
+        parts={}
+        for piece in body.split(mark)[1:-1]:
+            head,_,data=piece[2:-2].partition(b'\r\n\r\n')
+            parts[re.search(rb'name="([^"]+)"',head)[1].decode()]=(head,data)
+        if not body.endswith(mark+b'--\r\n') or list(parts)!=['UpdateParameters','UpdateFile'] or b'filename="' not in parts['UpdateFile'][0]:return self.send_error(400)
+        target='/redfish/v1/UpdateService/FirmwareInventory/BMC'
+        image=parts['UpdateFile'][1]
+        version=re.match(rb'LAB-BMC-(\d+\.\d+\.\d+)',image)
+        if json.loads(parts['UpdateParameters'][1])!={'Targets':[target]}:return self.send_error(400)
+        import hashlib
+        audit(f'install {self.server.server_port} {hashlib.sha256(image).hexdigest()[:12]} {len(image)}')
+        if case=='busy':return self.denied(503,'ServiceTemporarilyUnavailable')
+        if case=='reject' or not version:return self.denied(400,'ImageNotSupported')
+        length=0.8 if os.getenv('BMC_SIM_AUDIT') else 6
+        self.server.task={'start':time.monotonic(),'length':length,'version':version[1].decode(),'case':case,'reboot':0,'applied':False}
+        data=json.dumps(self.task_state()).encode()
+        self.send_response(202)
+        self.send_header('Content-Type','application/json')
+        self.send_header('Location',f'https://{host}:{self.server.server_port}/redfish/v1/TaskService/TaskMonitors/1')
+        self.send_header('Content-Length',str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+    def task_state(self):
+        task=self.server.task
+        passed=(time.monotonic()-task['start'])/task['length']
+        state='New' if passed<0.1 else 'Running' if passed<1 else 'Completed'
+        out={'@odata.id':'/redfish/v1/TaskService/Tasks/1','Id':'1','TaskState':state,'TaskStatus':'OK','PercentComplete':min(100,int(passed*100))}
+        if task['case']=='failed' and passed>0.5:
+            out.update(TaskState='Exception',TaskStatus='Critical',Messages=[{'MessageId':'Update.1.0.VerificationFailed'}])
+        elif state=='Completed' and not task['reboot']:task['reboot']=time.monotonic()+0.2
+        return out
     def do_POST(self):
+        if self.path=='/redfish/v1/UpdateService/upload':return self.upload_firmware()
         if self.path.startswith(media_uri+'/Actions/VirtualMedia.'):
             if not self.session() or not self.allowed08():return self.send_error(403)
             n=int(self.headers.get('Content-Length',0))
@@ -308,6 +379,8 @@ class Service(http.server.BaseHTTPRequestHandler):
         self.send_header('Content-Length',str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+    def update_case(self):
+        return cfg.get('update_cases',{}).get(str(self.server.server_port-cfg['base']),'')
     def config_resource(self):
         state=self.server.config
         bios=system_uri+'/Bios'
@@ -433,9 +506,39 @@ class Service(http.server.BaseHTTPRequestHandler):
                     '@odata.etag':'"%d"'%state['rev'],'Actions':{'#VirtualMedia.'+op:{'target':media_uri+'/Actions/VirtualMedia.'+op} for op in ('InsertMedia','EjectMedia')}})
         if self.path=='/redfish/v1/UpdateService':
             if not self.session():return self.send_error(401)
-            return self.respond({'LabPush':'/redfish/v1/UpdateService/LabPush',
+            case=self.update_case()
+            if case=='missing':return self.send_error(404)
+            if case=='denied':return self.send_error(403)
+            simple={'#UpdateService.SimpleUpdate':{'target':self.path+'/Actions/UpdateService.SimpleUpdate','TransferProtocol@Redfish.AllowableValues':['HTTP','HTTPS']}}
+            extra={'ServiceEnabled':case!='disabled','Status':{'State':'Enabled','Health':'OK'},'FirmwareInventory':{'@odata.id':self.path+'/FirmwareInventory'}}
+            if case=='vendor':extra['Actions']={'Oem':{'#LabUpdate.Install':{'target':self.path+'/Actions/Oem/LabUpdate.Install'}}}
+            elif case=='simple':extra['Actions']=simple
+            else:extra.update({'MultipartHttpPushUri':'/redfish/v1/UpdateService/upload','HttpPushUri':'/redfish/v1/UpdateService/push','MaxImageSizeBytes':134217728,'Actions':simple})
+            return self.respond({**extra,'LabPush':'/redfish/v1/UpdateService/LabPush',
                 'Model':'Other' if self.server.server_port==cfg['base']+4 else 'Lab Controller',
                 'BMC':self.server.config['BMC'],'BIOS':self.server.config['BIOS']})
+        if self.path=='/redfish/v1/TaskService/Tasks/1':
+            if not self.session():return self.send_error(401)
+            return self.respond(self.task_state()) if getattr(self.server,'task',None) else self.send_error(404)
+        inventory='/redfish/v1/UpdateService/FirmwareInventory'
+        if self.path.startswith(inventory):
+            if not self.session():return self.send_error(401)
+            case=self.update_case()
+            # 清單分成兩頁，用來確認會逐頁讀取。
+            items={'BMC':('BMC firmware',self.server.config['BMC'],True),'BIOS':('BIOS firmware',self.server.config['BIOS'],True),
+                'Bootloader':('BMC boot loader','2024.01',False),'PSU1':('Power supply 1','A03',None)}
+            name=self.path[len(inventory)+1:]
+            if self.path==inventory:
+                return self.respond({'Members':[{'@odata.id':inventory+'/'+k} for k in ('BMC','BIOS')],'Members@odata.count':4,'Members@odata.nextLink':inventory+'?$skip=2'})
+            if self.path==inventory+'?$skip=2':
+                return self.respond({'Members':[{'@odata.id':inventory+'/'+k} for k in ('Bootloader','PSU1')],'Members@odata.count':4})
+            if name not in items:return self.send_error(404)
+            if case=='partial' and name=='BIOS':return self.send_error(500)
+            title,version,updateable=items[name]
+            data={'Id':name,'Name':title,'Version':version}
+            if updateable is not None:data['Updateable']=updateable and case!='locked'
+            if case=='locked':data['Updateable']=False
+            return self.respond(data)
         if self.path=='/redfish/v1/' and self.server.server_address[0]!=self.server.config['ip']:
             return self.send_error(404)
         resource=self.config_resource()
@@ -537,7 +640,7 @@ class Service(http.server.BaseHTTPRequestHandler):
             i=99  # Deliberate identity mismatch on the test-only second endpoint.
         time.sleep(cfg.get('delay_ms',0)/1000)
         data = {'@odata.type':'#ServiceRoot.v1_15_0.ServiceRoot','@odata.id':self.path,
-                'Id':'RootService','EventService':{'@odata.id':'/redfish/v1/EventService'},'Name':f'Lab BMC {i:02}','UUID':ident(i),
+                'Id':'RootService','EventService':{'@odata.id':'/redfish/v1/EventService'},'UpdateService':{'@odata.id':'/redfish/v1/UpdateService'},'Name':f'Lab BMC {i:02}','UUID':ident(i),
                 'Systems':{'@odata.id':'/redfish/v1/Systems'},'Chassis':{'@odata.id':'/redfish/v1/Chassis'},'RedfishVersion':'1.17.0','Managers':{'@odata.id':'/redfish/v1/Managers'}}
         body = json.dumps(data).encode()
         self.send_response(200)

@@ -1,4 +1,7 @@
 #include <mutex>
+#include <cstring>
+#include <random>
+#include <fstream>
 #include "manage.h"
 #include "host_power.h"
 #include "bmc_mac.h"
@@ -78,7 +81,9 @@ string messageId(const string& reply){
     }
     return general;
 }
+struct UploadBody;
 struct Client {
+    Reply upload(const string& path,const string& type,UploadBody& body,unsigned long long length);
     string base;
     TlsRoute route;
     bool lab;
@@ -118,16 +123,23 @@ struct Client {
         set("HEADERFUNCTION",&header);set("HEADERDATA",&r);
         set("WRITEFUNCTION",&body);set("WRITEDATA",&r);
         set("HTTPHEADER",list);
-        if(!route.pin.empty()){
-            set("PINNEDPUBLICKEY",route.pin.c_str());
-            set("SSL_VERIFYPEER",0L);set("SSL_VERIFYHOST",0L);
-        }else if(auto ca=lab?"test.pem":getenv("BMC_CA_FILE")) set("CAINFO",ca);
-        if(route.connect) set("CONNECT_TO",route.connect.get());
+        secure(set);
         if(payload) set("POSTFIELDS",payload);
         set("CUSTOMREQUEST",method.c_str());
         auto rc=curl_easy_perform(c.get());
         if(rc==7||(!stream&&rc==28))throw Unreachable11("Endpoint unreachable or timed out",(rc==28?"timeout at ":"unreachable at ")+path);
         if(rc&&!(stream&&rc==28&&r.code==200)) throw RequestError("Connection or certificate failed","connection "+to_string(int(rc))+(r.code?" HTTP "+to_string(r.code):""),path);
+        return accepted(move(r),path);
+    }
+    // 所有要求共用相同的憑證檢查。
+    template<class Set> void secure(Set& set){
+        if(!route.pin.empty()){
+            set("PINNEDPUBLICKEY",route.pin.c_str());
+            set("SSL_VERIFYPEER",0L);set("SSL_VERIFYHOST",0L);
+        }else if(auto ca=lab?"test.pem":getenv("BMC_CA_FILE")) set("CAINFO",ca);
+        if(route.connect) set("CONNECT_TO",route.connect.get());
+    }
+    static Reply accepted(Reply r,const string& path){
         if(r.code<200 || r.code>299) {
             auto id=messageId(r.body),text="HTTP "+to_string(r.code);
             auto detail=id.empty()?text:text+" "+id;
@@ -165,6 +177,8 @@ struct Client {
 #include "event_reader.inc"
 #include "config_reader.inc"
 #include "time_redfish.inc"
+#include "firmware_reader.inc"
+#include "firmware_upload.inc"
 #include "remote_reader.inc"
 #include "login_password.h"
 static Device verifyLogin(Node node,bool lab,string profile,string user,const string& password){
@@ -216,7 +230,10 @@ static Device verifyLogin(Node node,bool lab,string profile,string user,const st
             }
             return current;
         };
+        d.install=[session,node](const fw::Order& order,fw::Progress& p){return installFirmware(*session,node,order,p);};
     }
+    d.detect=[session,node](const atomic_bool& stop){return readSupport(*session,node,stop);};
+    d.partVersion=[session](const string& path){return partVersion(*session,path);};
     d.configure=[session,gate,node,user](int area,Option06 row,string value){
         lock_guard<mutex> guard(*gate);
         return configure06(*session,node,user,area,row,value);

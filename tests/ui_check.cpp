@@ -410,6 +410,9 @@ int main(int argc,char** argv){
                 check(image&&SDL_SaveBMP(image,(name+id+".bmp").c_str())==0);
                 SDL_FreeSurface(image);
             };
+            // 韌體更新的警告與步驟不可退回英文。
+            if(id!="en-US")for(string key:{"Start update","Published SHA-256","Previous version","BMC installs the firmware",
+                "The upload is sent once and cannot be cancelled. A failed update may need local recovery."})check(tr(key)!=key);
             testDashboard11();linkedPreview={};scrollPreview={};
             lv_refr_now(display);bounds(bounds,dash11::area);
             if(argc==2&&string(argv[1])=="--preview"&&id=="zh-TW"&&width==1440){

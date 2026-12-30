@@ -64,11 +64,13 @@ void scheduleTick(time_t now){
         powerDirty=true;
     }
 }
+bool installing07(const string&);
 string checkTarget(const Target& t){
     auto found=devices.find(t.uuid);
     if(found==devices.end()) return "Skipped: not managed";
     auto& d=found->second;
     if(d.node.endpoint!=t.endpoint||d.user!=t.account)return "Skipped: target changed";
+    if(installing07(t.uuid))return "Skipped: firmware update in progress";
     if(!d.power)return "Skipped: sign in required";
     if(none_of(report.nodes.begin(),report.nodes.end(),[&](auto& n){return n.uuid==t.uuid && n.endpoint==t.endpoint;}))
         return "Skipped: not discovered";

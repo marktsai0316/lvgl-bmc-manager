@@ -1,4 +1,9 @@
 #define SDL_MAIN_HANDLED
+#ifdef _WIN32
+// 避免 SDL 將 Windows API 版本降到不含新式檔案視窗的舊版。
+#undef _WIN32_WINNT
+#define _WIN32_WINNT 0x0601
+#endif
 #include <SDL.h>
 #include "events.h"
 #ifdef _WIN32
@@ -6,6 +11,8 @@
 #include <shellapi.h>
 #include <commctrl.h>
 #include <imm.h>
+#include <shobjidl.h>
+#include <thread>
 namespace {
 NOTIFYICONDATAW tray{};
 constexpr UINT trayEvent=WM_APP+113;
@@ -108,6 +115,36 @@ std::string imeComposition(){
 #endif
     return out;
 }
+std::shared_ptr<FilePick> chooseFile(){
+#ifdef _WIN32
+    auto window=SDL_GetWindowFromID(windowId);
+    SDL_SysWMinfo info{};SDL_VERSION(&info.version);
+    if(!window||!SDL_GetWindowWMInfo(window,&info)||info.subsystem!=SDL_SYSWM_WINDOWS)return nullptr;
+    auto pick=std::make_shared<FilePick>();
+    std::thread([pick,owner=info.info.win.window]{
+        CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED|COINIT_DISABLE_OLE1DDE);
+        // GetOpenFileName 在瀏覽資料夾時會改變整個程式的工作目錄，使相對路徑的憑證檔無法讀取，因此不使用。
+        IFileOpenDialog* ask=nullptr;
+        if(SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&ask)))){
+            FILEOPENDIALOGOPTIONS options=0;
+            IShellItem* item=nullptr;
+            PWSTR path=nullptr;
+            if(SUCCEEDED(ask->GetOptions(&options))&&
+               SUCCEEDED(ask->SetOptions(options|FOS_NOCHANGEDIR|FOS_FORCEFILESYSTEM|FOS_FILEMUSTEXIST|FOS_DONTADDTORECENT))&&
+               SUCCEEDED(ask->Show(owner))&&SUCCEEDED(ask->GetResult(&item))&&
+               SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH,&path)))pick->path=std::filesystem::path(path);
+            CoTaskMemFree(path);
+            if(item)item->Release();
+            ask->Release();
+        }
+        CoUninitialize();
+        pick->done=true;
+    }).detach();
+    return pick;
+#else
+    return nullptr;
+#endif
+}
 void desktopNotice(const std::string& text,bool sound){
     auto window=SDL_GetWindowFromID(windowId);
     if(!window)return;
@@ -122,6 +159,23 @@ void desktopNotice(const std::string& text,bool sound){
     MultiByteToWideChar(CP_UTF8,0,text.substr(0,240).c_str(),-1,tray.szInfo,256);
     Shell_NotifyIconW(NIM_MODIFY,&tray);
     if(sound)MessageBeep(MB_ICONASTERISK);
+#endif
+}
+bool quietNotices(){
+#ifdef _WIN32
+    // Windows 10 沒有公開的查詢方式，改讀系統狀態。無法讀取時視為關閉，不顯示提示。
+    struct StateName {ULONG data[2];};
+    using Query=LONG(NTAPI*)(const StateName*,const void*,const void*,ULONG*,void*,ULONG*);
+    static const auto query=[]{
+        auto found=GetProcAddress(GetModuleHandleW(L"ntdll.dll"),"NtQueryWnfStateData");
+        return reinterpret_cast<Query>(reinterpret_cast<void*>(found));
+    }();
+    if(!query)return false;
+    const StateName focus={{0xA3BF1C75,0x0D83063E}};
+    ULONG change=0,mode=0,size=sizeof mode;
+    return query(&focus,nullptr,nullptr,&change,&mode,&size)==0&&size==sizeof mode&&(mode==1||mode==2);
+#else
+    return false;
 #endif
 }
 void closeNotifications(){

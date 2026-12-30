@@ -45,6 +45,9 @@ inline string tail(string s,size_t n){
     while(i&&n--){--i;while(i&&((unsigned char)s[i]&192)==128)--i;}
     return i?"..."+s.substr(i):s;
 }
+inline size_t length(const string& s){
+    return size_t(count_if(s.begin(),s.end(),[](char c){return ((unsigned char)c&192)!=128;}));
+}
 // 依字元數截短，不切斷 UTF-8 字元。
 inline string clip(const string& s,size_t n){
     size_t i=0;

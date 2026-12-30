@@ -102,6 +102,27 @@ void batch11(const vector<string>& ids){
     draft.targets=move(targets);
     openPower();
 }
+// 沒有對應權限時，側欄不列出該項目。
+bool canOpen11(int j){return j==12?access09::user.can('a'):j==13?access09::user.can('c'):true;}
+// 側欄頁面目前開啟的項目，沒有時為 -1。
+int page11(){return !paged04()?-1:section==1?3:section==4?8:section==5?13:section==6?6:12;}
+// 設定與關於視窗關閉後回到原頁，其他項目先關閉目前的頁面。
+// 讀寫裝置設定或模擬器依序更新韌體時不能離開，回傳 false。
+bool leavePage11(int j){
+    if(!powerPanel)return true;
+    if(work06.valid()){
+        powerMessage="Wait for the settings request to finish before leaving this page.";powerDirty=true;
+        return false;
+    }
+    if(update07.id){
+        powerMessage="Wait for the firmware updates to finish before leaving this page.";powerDirty=true;
+        return false;
+    }
+    if(j==9||j==10){editing=nullptr;powerDirty=true;return true;}
+    update07=FirmwareJob{};closePower04();
+    return true;
+}
+bool covered11(){return detail||settings::overlay||about10;}
 void navigate11(int j){
     if(j==10){openAbout10();return;}
     if(j==9){openSettings113();return;}
@@ -110,9 +131,12 @@ void navigate11(int j){
     if(j==6)navigate04(6);
     if(j==7){remotePanel=RemotePanel{};navigate04(7);}
     if(j==8)navigate04(4);
+    if(j==12)navigate04(3);
+    if(j==13)open06();
 }
 void detail11(Node n,bool history){
     openDetail(n);
+    fromList=history;
     if(history)openSensors();
 }
 void certificate11(const string& endpoint){
@@ -153,11 +177,22 @@ vector<dash11::Summary> dash11::snapshot11(){
         auto node=d.node;node.name=displayName(d);
         result.push_back(summarize(node,d.firmware,lastPower.count(id)?lastPower.at(id):"",
             d.sample&&stream.error.empty(),stream.offline,d.health,stream.latest,stream.sampled));
-        if(groups.count(id))result.back().group=groups.at(id).group;
+        if(groups.count(id)){result.back().group=groups.at(id).group;result.back().tags=groups.at(id).tags;}
     }
     return result;
 }
 void draw(){dash11::render();}
+lv_obj_t* rail11(){return dash11::rail;}
+int railWidth11(){return dash11::folded?76:220;}
+// 依目前開啟的畫面顯示或隱藏側欄與主畫面。
+void arrange11(){
+    if(!powerPanel)listBar::events=false;
+    bool cover=detail||powerPanel,full=detail||(powerPanel&&!paged04());
+    if(!cover&&lv_obj_is_hidden(dash11::area))draw();
+    if(full!=lv_obj_is_hidden(dash11::rail))lv_obj_set_hidden(dash11::rail,full);
+    if(cover!=lv_obj_is_hidden(dash11::area))lv_obj_set_hidden(dash11::area,cover);
+    if(dash11::painted!=dash11::currentNav())dash11::paintNav();
+}
 void begin(){
     if(!access09::user.can('d')||!access09::unchanged()){
         managedOnly=true;status="Discovery restricted   /   Saved devices only";draw();return;
@@ -374,7 +409,7 @@ int runGui(bool smoke){
     if(smoke) cout<<"restored="<<devices.size()<<endl;
     if(smoke)dash11::view=dash11::Scan;
     ui(); if(smoke||prefs::saved[prefs::AutoScan])begin();
-    activity113=SDL_GetTicks();canExit113=!smoke;
+    activity113=SDL_GetTicks();canExit113=!smoke;busy113=holdExit07;
     int phase=0; Uint32 next=0;
     while(!quitting){
         vector<SDL_Event> current;
@@ -385,7 +420,10 @@ int runGui(bool smoke){
         auto composing=chinese?imeComposition():"";
         if(composing!=imeText){imeText=composing;if(powerPanel)powerDirty=true;}
         imeView::update(!chinese?nullptr:renameDialog::shade?renameDialog::field:powerPanel?nullptr:dash11::search112,imeText);
-        if(chinese&&powerPanel&&!renameDialog::shade)imeView::place(60,104,40);
+        if(chinese&&powerPanel&&!renameDialog::shade){
+            lv_area_t at;lv_obj_get_coords(host04,&at);
+            imeView::place(at.x1+26,at.y1+104,40);
+        }
         SDL_PumpEvents();
         {
             lock_guard<mutex> guard(keyMutex);
@@ -442,16 +480,11 @@ int runGui(bool smoke){
             }
             powerDirty=true;
         }
-        if(!powerPanel)listBar::events=false;
-        if(!detail&&!powerPanel&&lv_obj_is_hidden(dash11::rail))draw();
-        if(bool(detail||powerPanel)!=lv_obj_is_hidden(dash11::rail)){
-            lv_obj_set_hidden(dash11::rail,detail||powerPanel);
-            lv_obj_set_hidden(dash11::area,detail||powerPanel);
-        }
+        arrange11();
         pollTrust();pollLogin();pollRename();pollLed();
         int turns=wheelTurns.exchange(0);
         bool deviceList=dash11::listTrack&&!dash11::menuOpen()&&!detail&&!powerPanel&&!settings::overlay&&!about10&&!trustDialog::shade;
-        bool eventList=listBar::events&&powerPanel&&openedEvent.empty()&&!about10&&!trustDialog::shade&&!settings::overlay;
+        bool eventList=listBar::events&&powerPanel&&!menuOpen05()&&openedEvent.empty()&&!clearOpen05()&&!about10&&!trustDialog::shade&&!settings::overlay;
         if(turns&&((monitor&&rowBox)||deviceList||eventList)&&!exitDialog::shade&&!listBar::held)listBar::move(listBar::top-turns*3);
         pollStreams();tickFeeds();tickPower();
         if(dash11::view==dash11::Home&&nowMs()>=trendDeadline112)summaryDirty111=true;
@@ -615,8 +648,19 @@ int runGui(bool smoke){
             }
             cout<<"GUI nodes="<<report.nodes.size()<<endl;
             if(scope.lab){
-                lv_obj_delete(monitor);monitor=nullptr;
+                // 從詳情開啟時返回詳情，從監控清單開啟時返回清單。
+                auto back=[]{renderSensors();lv_obj_send_event(lv_obj_get_child(monitor,0),LV_EVENT_CLICKED,nullptr);};
+                back();
+                if(monitor||!detail)return 180;
                 closeDetail();
+                dash11::go(dash11::Monitoring);
+                lv_obj_send_event(lv_obj_get_child(tableBox,0),LV_EVENT_CLICKED,nullptr);
+                if(!monitor||!detail)return 181;
+                renderSensors();lv_obj_update_layout(monitor);
+                auto title=lv_obj_get_child(lv_obj_get_child(monitor,0),0);
+                if(string(lv_label_get_text(title)).find(tr("Monitoring"))==string::npos||lv_obj_get_width(title)>134)return 182;
+                back();
+                if(monitor||detail||dash11::view!=dash11::Monitoring)return 181;
                 click(listBtn);
                 if(!managedOnly || rows.size()!=1) return 15;
                 if(SDL_getenv("BMC_TEST_REMOVE")){
@@ -638,6 +682,8 @@ int runGui(bool smoke){
     if(update07.task.valid()){update07.task.wait();tick07();}
     if(remotePanel.work.valid()){remotePanel.work.wait();poll08(true);}
     if(work06.valid()){work06.wait();poll06();}
+    stop07=true;if(support07.task.valid())support07.task.wait();
+    stopInstall07();
     if(ledWork.valid()){ledWork.wait();pollLed();}
     stopQueue();feeds.clear();if(sending.valid())sending.wait();closeNotifications();streams.clear();devices.clear();
     closeInventory();

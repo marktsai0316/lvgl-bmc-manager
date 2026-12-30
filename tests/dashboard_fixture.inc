@@ -25,6 +25,12 @@ void detail11(Node n,bool){inspected++;inspectedId=n.uuid;}
 string certificateId;
 void certificate11(const string& endpoint){certificateId=endpoint;}
 void navigate11(int){}
+int deniedFixture=-1;
+int pageFixture=-1,left11=0;
+bool canOpen11(int j){return j!=deniedFixture;}
+int page11(){return pageFixture;}
+bool stayFixture=false;
+bool leavePage11(int){left11++;return !stayFixture;}
 int stopped=0,scans=0;
 bool canRange=true;
 void discovery11(){stopped++;}
@@ -73,7 +79,7 @@ vector<dash11::Summary> dash11::snapshot11(){
                    {"Fan","CPU fan","RPM",1200.+i*50,850,550,true}};
         out.push_back(summarize({n,"Server "+n,"192.0.2."+n,false},"1.0."+n,
             i==3?"Off":i==4?"":"On",i!=4,i==3,"OK",s,i==4?0:3));
-        out.back().group=i<=6?"Lab/A":"Lab/B/West";
+        out.back().group=i<=6?"Lab/A":"Lab/B/West";if(i%2)out.back().tags="web";
     }
     return out;
 }
@@ -120,11 +126,28 @@ function<void(const char*)> scrollPreview;
 void testDashboard11(){
     using namespace dash11;
     auto expect=[](bool v,int line=__builtin_LINE()){if(!v)throw runtime_error("Dashboard check failed "+to_string(line));};
-    // 側欄由上到下的順序：機櫃檢視在事件與設定之間，間距一致。
-    const int order[]={0,1,2,3,4,5,6,7,8,11,9,10};
+    // 側欄由上到下的順序：韌體在遠端主控台之後，稽核與機櫃檢視在事件與設定之間，間距一致，不碰到下方文字。
+    const int order[]={0,1,2,3,4,5,13,7,6,8,12,11,9,10};
     lv_obj_update_layout(rail);
-    for(int k=1;k<12;k++)expect(lv_obj_get_y(nav[order[k]])-lv_obj_get_y(nav[order[k-1]])==46);
+    for(int k=1;k<14;k++)expect(lv_obj_get_y(nav[order[k]])-lv_obj_get_y(nav[order[k-1]])==40);
+    expect(lv_obj_get_y(nav[0])>=lv_obj_get_y(mark)+lv_obj_get_height(mark));
+    expect(lv_obj_get_y(nav[10])+lv_obj_get_height(nav[10])<=lv_obj_get_y(scopeText));
+    // 沒有權限的項目不顯示，後面的項目往上補。
+    for(int denied:{12,13,-1}){
+        deniedFixture=denied;lv_obj_delete(rail);lv_obj_delete(area);create();lv_obj_update_layout(rail);
+        int y=lv_obj_get_y(nav[0]);
+        for(int i:order){
+            expect(lv_obj_is_hidden(nav[i])==(i==denied));
+            if(i!=denied){expect(lv_obj_get_y(nav[i])==y);y+=40;}
+        }
+    }
     auto click=[](lv_obj_t* o){lv_obj_send_event(o,LV_EVENT_CLICKED,nullptr);};
+    // 開啟側欄頁面時標示該頁，關閉後標示原本的畫面。
+    pageFixture=12;paintNav();expect(painted==12);
+    pageFixture=-1;paintNav();expect(painted==0);
+    left11=0;click(nav[4]);expect(left11==1&&painted==4);
+    stayFixture=true;click(nav[0]);expect(left11==2&&painted==4);
+    stayFixture=false;click(nav[0]);expect(painted==0);
     auto unknown=summarize({"X","Test","",false},"","",false,false,"OK",{},0);
     expect(unknown.link=="Unknown"&&unknown.health=="Unknown"&&unknown.cpu=="-"&&unknown.power=="-");
     auto critical=summarize({"Y","Test","",false},"","",true,false,"OK",
@@ -243,7 +266,18 @@ void testDashboard11(){
     report.issues.clear();
     click(nav[2]);expect(page==1&&rows.size()==12);
     click(lv_obj_get_parent(clearBtn));expect(picked.empty());
-    click(nav[4]);inspected=0;click(lv_obj_get_child(tableBox,0));expect(inspected==1);
+    click(nav[4]);
+    {
+        // 監控清單每頁 8 列，裝置欄依序為名稱、端點、群組、標籤，翻頁後點選的是同一列。
+        auto text=[](int row,int i){return string(lv_label_get_text(lv_obj_get_child(lv_obj_get_child(tableBox,row),i)));};
+        expect(rows.size()==12&&lv_obj_get_child_count(tableBox)==8&&string(lv_label_get_text(pager))=="1 / 2");
+        expect(text(0,1)==rows[0].name&&text(0,2)==rows[0].endpoint&&text(0,3)=="Lab/A"&&text(0,4)=="web");
+        expect(string(lv_label_get_text(lv_obj_get_child(head,0)))==tr("Device")&&string(lv_label_get_text(lv_obj_get_child(head,1)))==tr("Group / tags"));
+        click(pageBtn[1]);expect(lv_obj_get_child_count(tableBox)==4&&text(0,1)==rows[8].name);
+        inspected=0;click(lv_obj_get_child(tableBox,3));expect(inspected==1&&inspectedId==rows[11].uuid);
+        click(pageBtn[0]);
+    }
+    inspected=0;click(lv_obj_get_child(tableBox,0));expect(inspected==1);
     click(lv_obj_get_parent(foldBtn));expect(folded);
     click(lv_obj_get_parent(foldBtn));expect(!folded);
     click(nav[2]);resetQuery112();render();

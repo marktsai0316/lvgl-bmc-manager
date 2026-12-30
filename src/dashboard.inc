@@ -5,7 +5,7 @@ struct Summary {
     Node node;
     string link="Unknown",health="Unknown",cpu="-",fan="-",power="-",fw="-";
     long long sampled=0;
-    string group;
+    string group,tags;
 };
 Summary summarize(const Node& n,const string& firmware,const string& power,
                   bool live,bool offline,const string& health,const Samples& samples,long long stamp){
@@ -37,8 +37,10 @@ Summary summarize(const Node& n,const string& firmware,const string& power,
 }
 const char* titles[]={"Total devices","Online","Offline","Warning","Critical","Unknown"};
 const int colors[]={ink,0x65e3ac,muted,0xffc467,0xff818a,0xb7c5dc};
-const char* navText[]={"Dashboard","Discovery","Devices","Groups","Monitoring","Power control","Firmware","Remote console","Events","Settings","About","Rack View"};
-const char* symbols[]={LV_SYMBOL_HOME,LV_SYMBOL_REFRESH,LV_SYMBOL_LIST,LV_SYMBOL_DIRECTORY,LV_SYMBOL_CHARGE,LV_SYMBOL_POWER,LV_SYMBOL_DOWNLOAD,LV_SYMBOL_KEYBOARD,LV_SYMBOL_BELL,LV_SYMBOL_SETTINGS,"i",LV_SYMBOL_BARS};
+const char* navText[]={"Dashboard","Discovery","Devices","Groups","Monitoring","Power control","Firmware","Remote console","Events","Settings","About","Rack View","Audit","Configuration"};
+const char* symbols[]={LV_SYMBOL_HOME,LV_SYMBOL_REFRESH,LV_SYMBOL_LIST,LV_SYMBOL_DIRECTORY,LV_SYMBOL_CHARGE,LV_SYMBOL_POWER,LV_SYMBOL_DOWNLOAD,LV_SYMBOL_KEYBOARD,LV_SYMBOL_BELL,LV_SYMBOL_SETTINGS,"i",LV_SYMBOL_BARS,LV_SYMBOL_FILE,LV_SYMBOL_EDIT};
+// 側欄由上到下的項目。
+const int navCount=14,navOrder[navCount]={0,1,2,3,4,5,13,7,6,8,12,11,9,10};
 bool match(const Summary& r,int i){
     return i==0||(i<3?r.link:r.health)==titles[i];
 }
@@ -47,7 +49,18 @@ int pages[5]={},filter=0;
 bool folded=false;
 vector<string> picked;
 vector<Summary> visible;
-lv_obj_t *area,*rail,*nav[12],*navLabel[12],*stats[6],*numbers[6],*heading,*caption,*mode,*head,*clearBtn,*batch,*foldBtn,*brand,*scopeText,*mark,*foot,*environment;
+lv_obj_t *area,*rail,*nav[navCount],*navLabel[navCount],*stats[6],*numbers[6],*heading,*caption,*mode,*head,*clearBtn,*batch,*foldBtn,*brand,*scopeText,*mark,*foot,*environment;
+int currentView(){return view==Rack?11:view==Monitoring?4:int(view);}
+// 事件與稽核頁開啟時，側欄標示該頁。
+int painted=-1;
+int currentNav(){return page11()>=0?page11():currentView();}
+void paintNav(){
+    painted=currentNav();
+    for(int i=0;i<navCount;i++){
+        lv_obj_set_style_bg_color(nav[i],lv_color_hex(prefs::color(i==painted?0x193d49:0x101f32)),0);
+        lv_obj_set_style_text_color(navLabel[i],lv_color_hex(prefs::color(i==painted?teal:muted)),0);
+    }
+}
 void render();
 void cell(lv_obj_t*,int,int,const string&,int);
 #include "query112.inc"
@@ -69,7 +82,7 @@ void sidebar(){
     for(auto o:{brand,scopeText,eventBadge,mark,foot})lv_obj_set_hidden(o,folded);
     lv_label_set_text(foldBtn,folded?LV_SYMBOL_RIGHT:LV_SYMBOL_LEFT);
     lv_obj_set_x(lv_obj_get_parent(foldBtn),w-58);
-    for(int i=0;i<12;i++){
+    for(int i=0;i<navCount;i++){
         lv_obj_set_width(nav[i],w-24);
         string text=symbols[i];
         if(!folded)text+="   "+tr(navText[i]);
@@ -77,13 +90,14 @@ void sidebar(){
         lv_obj_align(navLabel[i],folded?LV_ALIGN_CENTER:LV_ALIGN_LEFT_MID,folded?0:11,0);
     }
 }
-void cell(lv_obj_t* parent,int x,int width,const string& text,int color=ink){
-    if(text=="-"){box(parent,x,20,14,1,muted,0);return;}
-    auto t=label(parent,x,12,text,color,prefs::saved[prefs::Font]?16:14);
+void cellAt(lv_obj_t* parent,int x,int y,int width,const string& text,int color){
+    if(text=="-"){box(parent,x,y+8,14,1,muted,0);return;}
+    auto t=label(parent,x,y,text,color,prefs::saved[prefs::Font]?16:14);
     lv_obj_set_width(t,width);
     lv_label_set_long_mode(t,LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_height(t,22);
 }
+void cell(lv_obj_t* parent,int x,int width,const string& text,int color=ink){cellAt(parent,x,12,width,text,color);}
 void selection(){
     lv_label_set_text(batch,(tr("Batch Power Control")+"  ("+to_string(picked.size())+")").c_str());
     lv_obj_set_hidden(lv_obj_get_parent(batch),!canBatch11()||view!=InventoryView||picked.empty());
@@ -95,9 +109,12 @@ void selection(){
 lv_obj_t *listTrack=nullptr,*pageBtn[2];
 vector<string> linked; // 已納管且目前讀得到健康狀態
 const int columnX[]={56,240,426,556,689,800,895,994};
+// 監控清單的裝置欄與 Groups 頁相同：名稱在上、端點在下，旁邊是群組與標籤。
+const int monitorX[]={56,256,440,556,689,800,895,994};
 struct ScanColumns {bool maker;int endpoint,endpointWidth,source,sourceWidth;};
 ScanColumns scanColumns(){return prefs::saved[prefs::Maker]?ScanColumns{true,270,170,670,155}:ScanColumns{false,338,280,628,198};}
-int shownRows(){return view==Home?3:10;}
+int shownRows(){return view==Home?3:view==Monitoring?8:10;}
+int rowHeight(){return view==Monitoring?51:41;}
 bool scrolls(){return view==Scan||view==InventoryView;}
 bool menuOpen(){return view==InventoryView&&(lv_dropdown_is_open(group112)||lv_dropdown_is_open(health112));}
 void drawList(){
@@ -106,7 +123,7 @@ void drawList(){
     for(int i=0;i<shownRows()&&first+i<int(rows.size());i++){
         int index=first+i;
         auto& n=rows[index];
-        auto row=box(tableBox,0,i*41,1000,41,i%2?0x162a40:panel,0);
+        auto row=box(tableBox,0,i*rowHeight(),1000,rowHeight(),i%2?0x162a40:panel,0);
         auto data=reinterpret_cast<void*>(uintptr_t(index));
         if(view==Scan){
             auto at=scanColumns();
@@ -145,10 +162,18 @@ void drawList(){
                     lv_obj_set_style_text_color(lv_obj_get_child(obj,0),lv_color_hex(prefs::color(add?panel:ink)),0);
                     selection();
                 },LV_EVENT_CLICKED,data);
-            }else label(row,18,12,r.link=="Online"?LV_SYMBOL_OK:r.link=="Offline"?LV_SYMBOL_CLOSE:"?",r.link=="Online"?teal:muted);
+            }else label(row,18,view==Monitoring?17:12,r.link=="Online"?LV_SYMBOL_OK:r.link=="Offline"?LV_SYMBOL_CLOSE:"?",r.link=="Online"?teal:muted);
             string fields[]={n.name,n.endpoint,tr(r.power),tr(r.health),r.cpu,r.fan,r.fw};
             // 沒有持續讀取的裝置以灰色顯示電源，表示是最後已知狀態。
-            for(int j=0;j<7;j++)cell(row,columnX[j],columnX[j+1]-columnX[j]-6,fields[j],j==3?hue(r.health=="Normal"?"OK":r.health):
+            bool wide=view==Monitoring;
+            if(wide){
+                const int device=monitorX[1]-monitorX[0]-6,group=monitorX[2]-monitorX[1]-6;
+                cellAt(row,monitorX[0],6,device,n.name,ink);cellAt(row,monitorX[0],25,device,n.endpoint,muted);
+                cellAt(row,monitorX[1],6,group,r.group.empty()?"-":r.group,ink);
+                if(!r.tags.empty())cellAt(row,monitorX[1],25,group,r.tags,muted);
+            }
+            auto at=wide?monitorX:columnX;
+            for(int j=wide?2:0;j<7;j++)cellAt(row,at[j],wide?17:12,at[j+1]-at[j]-6,fields[j],j==3?hue(r.health=="Normal"?"OK":r.health):
                 j==2&&r.link!="Online"?muted:ink);
         }
         lv_obj_set_clickable(row,true);
@@ -173,12 +198,8 @@ void render(){
     lv_obj_set_hidden(rangeTools,view!=Scan);
     lv_obj_set_width(caption,view==Scan?540:590);
     paintRange();
-    int current=view==Rack?11:view==Monitoring?4:int(view);
-    for(int i=0;i<12;i++){
-        lv_obj_set_style_bg_color(nav[i],lv_color_hex(prefs::color(i==current?0x193d49:0x101f32)),0);
-        lv_obj_set_style_text_color(navLabel[i],lv_color_hex(prefs::color(i==current?teal:muted)),0);
-    }
-    lv_label_set_text(heading,tr(navText[current]).c_str());
+    paintNav();
+    lv_label_set_text(heading,tr(navText[currentView()]).c_str());
     lv_label_set_text(caption,(tr("Scope")+"   /   "+scopeName11()+"   /   "+tr(rangeName)).c_str());
     lv_obj_set_hidden(lv_obj_get_parent(actionLabel),view!=Scan);
     lv_obj_set_hidden(environment,view==Scan||view==InventoryView);
@@ -256,7 +277,10 @@ void render(){
         label(head,at.source,12,"SOURCE",muted);label(head,833,12,"STATE",muted);
     }else for(int j=0;j<7;j++){
         if(view==InventoryView)sortable112(j,columnX[j],columnX[j+1]-columnX[j],cols[j]);
-        else cell(head,columnX[j],columnX[j+1]-columnX[j]-6,tr(cols[j]),muted);
+        else{
+            bool wide=view==Monitoring;auto at=wide?monitorX:columnX;
+            cell(head,at[j],at[j+1]-at[j]-6,tr(wide&&!j?"Device":wide&&j==1?"Group / tags":cols[j]),muted);
+        }
     }
     overview111();
     for(auto b:pageBtn)lv_obj_set_hidden(b,scrolls());
@@ -287,9 +311,11 @@ void create(){
     about::chip(mark,0,0);
     brand=label(rail,80,32,"BMC",ink,20);
     foldBtn=button(rail,162,26,40,LV_SYMBOL_LEFT,[](lv_event_t*){folded=!folded;sidebar();});
-    for(int i=0;i<12;i++){
-        navLabel[i]=button(rail,12,98+(i==11?9:i>=9?i+1:i)*46,196,navText[i],[](lv_event_t* e){
-            for(int j=0;j<12;j++)if(lv_event_get_current_target(e)==nav[j]){
+    int slot=0;
+    for(int i:navOrder){
+        navLabel[i]=button(rail,12,92+slot*40,196,navText[i],[](lv_event_t* e){
+            for(int j=0;j<navCount;j++)if(lv_event_get_current_target(e)==nav[j]){
+                if(!leavePage11(j))return;
                 if(j<3)go(View(j));
                 else if(j==4)go(Monitoring);
                 else if(j==11)go(Rack);
@@ -298,11 +324,14 @@ void create(){
             }
         });
         nav[i]=lv_obj_get_parent(navLabel[i]);
+        lv_obj_set_height(nav[i],38);
+        if(canOpen11(i))slot++;
+        else lv_obj_set_hidden(nav[i],true);
     }
     listBtn=navLabel[2];
-    scopeText=label(rail,24,655,scopeName11(),muted);
+    scopeText=label(rail,24,665,scopeName11(),muted);
     lv_obj_set_width(scopeText,180);lv_obj_set_height(scopeText,42);
-    eventBadge=label(rail,24,704,"",teal);lv_obj_set_width(eventBadge,182);
+    eventBadge=label(rail,24,710,"",teal);lv_obj_set_width(eventBadge,182);
     foot=label(rail,24,766,"v" APP_VERSION,muted);
     area=box(root,0,0,1000,800,0x0a1525,0);
     sidebar();
