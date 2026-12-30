@@ -128,7 +128,7 @@ void render(){
     if(tab==5){
         note("Devices > Saved credentials");
         button(page,12,y,250,"Devices",[](lv_event_t*){request=ToDevices;});
-        y+=70;note("TLS / BMC_CA_FILE");
+        y+=70;note("Certificates are confirmed by fingerprint in Discovery.");
     }
     if(tab==6){
         note(identity);note(role+"   /   "+group);

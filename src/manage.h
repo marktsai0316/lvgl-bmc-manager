@@ -54,8 +54,11 @@ using Inventory=std::map<std::string,Device>;
 void openInventory(const std::string& path,bool lab);
 Inventory loadDevices();
 void forgetDevice(const std::string& uuid);
-// 空白名稱會恢復為裝置回報的名稱。
+// 所有自訂名稱，包含尚未納管的裝置。
+std::map<std::string,std::string> loadNames();
+// 空白名稱會恢復為裝置回報的名稱。尚未納管的裝置也可命名。
 void renameDevice(const std::string& uuid,const std::string& name);
+void forgetName(const std::string& uuid);
 void closeInventory();
 void snapshot09(const std::string& path);
 void restore09(const std::string& path);

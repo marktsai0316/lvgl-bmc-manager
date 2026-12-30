@@ -3,6 +3,8 @@ auto reader=devices.at(id05).events;
 auto first05=reader(true,true);
 if(!first05.stream||!first05.polled||accept05(id05,first05)!=1)return 55;
 if(!deliverNotice(eventPayload("127.0.0.1:18441",first05.entries.front()),true))return 66;
+// 正式傳送使用系統信任的憑證，不接受模擬器的測試憑證。
+if(SDL_getenv("BMC_WEBHOOK")&&(!externalEnabled()||deliverNotice(eventPayload("127.0.0.1:18441",first05.entries.front()),false)))return 231;
 auto second05=reader(true,false);
 if(second05.stream||!second05.polled||accept05(id05,second05)!=1)return 56;
 if(accept05(id05,reader(false,true))!=0)return 57;

@@ -233,6 +233,20 @@ int main(int argc,char** argv){
                 }
             }
             {
+                // 取消確認的視窗：說明不蓋到指紋，按鈕文字不超出，Enter 不會執行。
+                trustDialog::openRemoval("192.0.2.254",{string(95,'D')});
+                auto top=trustDialog::shade;lv_obj_update_layout(top);lv_refr_now(display);bounds(bounds,top);
+                auto card=lv_obj_get_child(top,0);
+                check(trustDialog::removing&&lv_obj_get_y(lv_obj_get_child(card,2))+lv_obj_get_height(lv_obj_get_child(card,2))<=lv_obj_get_y(lv_obj_get_child(card,3)));
+                // 詳情頁的按鈕寬 250，左右各留 8。
+                check(lv_obj_get_width(lv_obj_get_child(trustDialog::confirmButton,0))<=234);
+                key.key.keysym.sym=SDLK_RETURN;trustDialog::key(key);check(trustDialog::poll()==trustDialog::Waiting);
+                key.key.keysym.sym=SDLK_ESCAPE;trustDialog::key(key);check(trustDialog::poll()==trustDialog::Cancel&&!trustDialog::shade);
+                trustDialog::openRemoval("192.0.2.254",{string(95,'D')});
+                lv_obj_send_event(trustDialog::confirmButton,LV_EVENT_CLICKED,nullptr);
+                check(trustDialog::poll()==trustDialog::Confirm&&trustDialog::removing&&trustDialog::issue.endpoint=="192.0.2.254");
+            }
+            {
                 check(clip(u8"機房A",2)==u8"機房"&&clip("abc",9)=="abc"&&cleanName("  a\tb\n ")=="a b"&&cleanName(" \n").empty());
                 renameDialog::open("AMI",u8"機房 A 伺服器");
                 auto top=renameDialog::shade;lv_refr_now(display);bounds(bounds,top);

@@ -4,12 +4,13 @@ lv_obj_t *shade=nullptr,*cancelButton,*confirmButton;
 enum Choice { Waiting, Cancel, Confirm };
 Choice choice=Waiting;
 CertIssue issue;
+bool removing=false; // 目前的視窗用於取消已確認的憑證
 string halves(const string& fingerprint){
     return fingerprint.size()==95?fingerprint.substr(0,47)+"\n"+fingerprint.substr(48):fingerprint;
 }
 void open(const CertIssue& item,bool allowed){
     if(shade)return;
-    choice=Waiting;issue=item;
+    choice=Waiting;issue=item;removing=false;
     bool changed=!item.previous.empty();
     shade=box(lv_layer_top(),0,0,lv_pct(100),lv_pct(100),0,0);
     lv_obj_set_style_bg_color(shade,lv_color_hex(0x030915),0);
@@ -46,6 +47,27 @@ void open(const CertIssue& item,bool allowed){
     box(card,36,424+extra,788,1,0x36546c,0);
     cancelButton=lv_obj_get_parent(button(card,allowed?398:644,450+extra,180,"Cancel",[](lv_event_t*){choice=Cancel;}));
     confirmButton=allowed?lv_obj_get_parent(button(card,594,450+extra,230,"Fingerprint matches",[](lv_event_t*){choice=Confirm;},true)):nullptr;
+}
+void openRemoval(const string& endpoint,const CertInfo& cert){
+    if(shade)return;
+    choice=Waiting;issue={endpoint,cert,""};removing=true;
+    shade=box(lv_layer_top(),0,0,lv_pct(100),lv_pct(100),0,0);
+    lv_obj_set_style_bg_color(shade,lv_color_hex(0x030915),0);
+    lv_obj_set_style_bg_opa(shade,LV_OPA_70,0);
+    lv_obj_set_clickable(shade,true);
+    auto card=box(shade,0,0,860,360,panel,16);
+    lv_obj_center(card);
+    lv_obj_set_style_border_color(card,lv_color_hex(prefs::color(0x36546c)),0);
+    lv_obj_set_style_border_width(card,1,0);
+    label(card,36,28,"Remove certificate trust?",teal,20);
+    label(card,36,66,endpoint,ink,20);
+    auto hint=label(card,36,104,"The certificate will be checked again, any open session for this device will end, and its custom name will be deleted. Other device records and history are kept.",ink);
+    lv_obj_set_width(hint,788);
+    label(card,36,166,"SHA-256 fingerprint",muted);
+    label(card,36,192,halves(issue.cert.fingerprint),ink,16);
+    box(card,36,264,788,1,0x36546c,0);
+    cancelButton=lv_obj_get_parent(button(card,374,290,180,"Cancel",[](lv_event_t*){choice=Cancel;}));
+    confirmButton=lv_obj_get_parent(button(card,570,290,254,"Remove certificate trust",[](lv_event_t*){choice=Confirm;},true));
 }
 void key(const SDL_Event& ev){
     if(ev.type==SDL_KEYDOWN&&ev.key.keysym.sym==SDLK_ESCAPE)choice=Cancel;

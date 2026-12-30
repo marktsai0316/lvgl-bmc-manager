@@ -31,6 +31,17 @@ for text in ("", " ", "/", "/24", "192.0.2", "192.0.2.256", "192.0.2.0/23", "192
              "192.0.2.1,192.0.2.2", "0.0.0.0/24", "224.0.0.1", "example.invalid"):
     assert parsed(text) is None, (text, parsed(text))
 
+# 只查詢路由表，不送出封包。沒有路由時輸出空白。
+for target in ("192.0.2.7", "127.0.0.1"):
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        try:
+            probe.connect((target, 1900))
+            expected = probe.getsockname()[0]
+        except OSError:
+            expected = ""
+    out = subprocess.run([binary, "--local", target], capture_output=True, text=True, timeout=20, check=True)
+    assert out.stdout.strip()==expected, target
+
 service = "urn:dmtf-org:service:redfish-rest:1"
 
 def announced(headers, status="HTTP/1.1 200 OK", ep="192.0.2.7"):

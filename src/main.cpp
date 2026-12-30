@@ -147,9 +147,10 @@ void certificate11(const string& endpoint){
 bool canScan11(){return access09::user.can('d');}
 bool saved11(const string& id){return devices.count(id);}
 string name11(const Node& n){
-    auto it=devices.find(n.uuid);
-    return it==devices.end()||it->second.alias.empty()?n.name:it->second.alias;
+    return shownName(n);
 }
+string localIp;
+string localIp11(){return localIp;}
 string scopeName11(){return access09::user.role+" / "+access09::user.scope;}
 string time11(long long t){
     time_t stamp=t/1000;
@@ -184,6 +185,21 @@ vector<dash11::Summary> dash11::snapshot11(){
 void draw(){dash11::render();}
 lv_obj_t* rail11(){return dash11::rail;}
 int railWidth11(){return dash11::folded?76:220;}
+// 網路或掃描範圍可能隨時變更，每 5 秒重新查詢，範圍改變時立即查詢。
+void pollIp(){
+    static unsigned asked=0;
+    static Uint32 due=0;
+    unsigned target=scope.lab?0x7f000001:scope.first;
+    if(target==asked&&!SDL_TICKS_PASSED(SDL_GetTicks(),due))return;
+    asked=target;due=SDL_GetTicks()+5000;
+    auto now=localAddress(target);
+    if(now!=localIp){localIp=now;dash11::showIp();}
+}
+void tickClock(){
+    static time_t shown=0;
+    auto now=time(nullptr);
+    if(now!=shown)dash11::showClock(shown=now);
+}
 // 依目前開啟的畫面顯示或隱藏側欄與主畫面。
 void arrange11(){
     if(!powerPanel)listBar::events=false;
@@ -227,16 +243,83 @@ void begin(){
 // 先以確認過的公鑰試連，確定是 Redfish 服務才儲存。
 CertIssue trusting;
 future<pair<bool,Node>> trustWork;
+future<Report> recheckWork; // 取消確認後重新檢查該端點
+bool checkingTrust(){return trustWork.valid()||recheckWork.valid();}
+// 名稱是對確認過的裝置所取，取消確認後恢復為 BMC 回報的名稱。
+void clearName(const Node& node,const string& account){
+    auto before=shownName(node);
+    forgetName(node.uuid);customNames.erase(node.uuid);
+    auto it=devices.find(node.uuid);
+    if(it!=devices.end())it->second.alias.clear();
+    if(before!=node.name)logPower(0,{node.uuid,node.endpoint,account},"Rename device",before+" -> "+node.name);
+}
+// 刪除確認紀錄與自訂名稱，並結束該端點的登入。其他裝置紀錄保留，下次登入前要重新通過憑證驗證。
+void removeTrust(const string& endpoint){
+    if(active||checkingTrust())throw runtime_error(tr("Wait for discovery to finish"));
+    if(pending.valid()||ledWork.valid()||powerWork.valid()||work06.valid()||remotePanel.work.valid()||
+       install07.task.valid()||support07.task.valid()||update07.id)throw runtime_error(tr("Wait for other work to finish"));
+    auto old=trust::find(endpoint);
+    if(old.pin.empty())return;
+    for(auto& [id,d]:devices)if(d.node.endpoint==endpoint)clearName(d.node,d.user);
+    for(auto& n:report.nodes)if(n.endpoint==endpoint&&!devices.count(n.uuid))clearName(n,"");
+    // 詳情頁開啟後，重新掃描的結果可能已不含這台裝置。
+    if(detail&&selected.endpoint==endpoint&&customNames.count(selected.uuid)){
+        auto node=selected;node.name=reportedName;clearName(node,"");
+    }
+    trust::forget(endpoint);
+    Target target{"",endpoint,""};
+    for(auto& [id,d]:devices)if(d.node.endpoint==endpoint){
+        target={id,endpoint,d.user};
+        if(d.sample)logSampling(id,"Stopped: Certificate trust removed");
+        endSession(d);
+    }
+    // 憑證已變更的端點不再有先前的指紋，立即改為待確認。
+    for(auto& c:report.issues)if(c.endpoint==endpoint)c.previous.clear();
+    auto& nodes=report.nodes;
+    auto it=find_if(nodes.begin(),nodes.end(),[&](auto& n){return n.endpoint==endpoint;});
+    if(it!=nodes.end()){
+        if(target.uuid.empty())target.uuid=it->uuid;
+        bool announced=it->announced;nodes.erase(it);
+        recheckWork=async(launch::async,recheck,endpoint,scope.lab,announced);
+    }
+    status="Certificate trust removed.";
+    powerDirty=true;
+    // 詳情頁的操作都需要重新確認憑證，直接回到前一頁。
+    if(detail)closeDetail();else draw();
+    logPower(0,target,"Remove certificate trust","Removed: "+old.fingerprint);
+}
+void pollRecheck(){
+    if(!recheckWork.valid()||recheckWork.wait_for(chrono::seconds(0))!=future_status::ready)return;
+    try{
+        auto result=recheckWork.get();
+        for(auto& n:result.nodes){
+            if(any_of(report.nodes.begin(),report.nodes.end(),[&](auto& x){return x.uuid==n.uuid;}))report.conflicts++;
+            else report.nodes.push_back(n);
+        }
+        for(auto& c:result.issues)report.issues.push_back(c);
+        report.failed+=result.failed;
+    }catch(const exception& e){status=e.what();}
+    if(detail)showSummary();
+    powerDirty=true;draw();
+}
 void pollTrust(){
+    pollRecheck();
     if(trustDialog::poll()==trustDialog::Confirm)try{
-        if(active||trustWork.valid())throw runtime_error("Wait for discovery to finish");
         auto issue=trustDialog::issue;
+        if(trustDialog::removing){
+            sensitive09('a',[issue]{removeTrust(issue.endpoint);});
+            return;
+        }
+        if(active||checkingTrust())throw runtime_error("Wait for discovery to finish");
         sensitive09('a',[issue]{
             trusting=issue;status="Checking the confirmed certificate";
             trustWork=async(launch::async,[issue]{Node n;bool ok=probeCertificate(issue,n);return make_pair(ok,n);});
             draw();
         });
-    }catch(const exception& e){status=e.what();draw();}
+    }catch(const exception& e){
+        status=e.what();draw();
+        if(detail)lv_label_set_text(note,e.what());
+    }
     if(!trustWork.valid()||trustWork.wait_for(chrono::seconds(0))!=future_status::ready)return;
     try{
         auto [ok,node]=trustWork.get();
@@ -255,7 +338,7 @@ void pollTrust(){
     draw();
 }
 void discovery11(){
-    if(trustWork.valid())return;
+    if(checkingTrust())return;
     rescan=false;
     if(!active)begin();
     else{cancelFlag=true;status="Cancelling...";draw();}
@@ -269,7 +352,7 @@ bool canRange11(){return !scope.lab&&access09::user.global()&&access09::user.can
 // 回傳錯誤訊息，空白表示已開始掃描。只影響本次執行。
 string scan11(string text){
     if(!canRange11())return "Discovery restricted   /   Saved devices only";
-    if(trustWork.valid())return "Checking the confirmed certificate";
+    if(checkingTrust())return "Wait for discovery to finish";
     if(!rangeOK(text))return "Enter one IPv4 address or a range from /24 to /32";
     useRange(text);
     restart();
@@ -399,7 +482,7 @@ int runGui(bool smoke){
         if(!smoke)SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"Inventory",e.what(),window);
         return 13;
     }
-    devices=loadDevices();initPower();
+    devices=loadDevices();customNames=loadNames();initPower();
     if(!access09::user.global()){
         for(auto it=devices.begin();it!=devices.end();){
             if(!groups.count(it->first)||!access09::user.covers(groups.at(it->first).group))it=devices.erase(it);
@@ -481,11 +564,12 @@ int runGui(bool smoke){
             powerDirty=true;
         }
         arrange11();
-        pollTrust();pollLogin();pollRename();pollLed();
+        pollTrust();pollLogin();pollRename();pollLed();pollIp();tickClock();
         int turns=wheelTurns.exchange(0);
         bool deviceList=dash11::listTrack&&!dash11::menuOpen()&&!detail&&!powerPanel&&!settings::overlay&&!about10&&!trustDialog::shade;
         bool eventList=listBar::events&&powerPanel&&!menuOpen05()&&openedEvent.empty()&&!clearOpen05()&&!about10&&!trustDialog::shade&&!settings::overlay;
-        if(turns&&((monitor&&rowBox)||deviceList||eventList)&&!exitDialog::shade&&!listBar::held)listBar::move(listBar::top-turns*3);
+        if(turns&&((monitor&&rowBox)||deviceList||eventList)&&!exitDialog::shade&&!listBar::held)
+            listBar::move(listBar::top-turns*(deviceList&&dash11::view==dash11::Home?1:3)); // 儀表板只顯示 3 台，一次捲一台
         pollStreams();tickFeeds();tickPower();
         if(dash11::view==dash11::Home&&nowMs()>=trendDeadline112)summaryDirty111=true;
         static long long bucket112=nowMs()/slot112;
@@ -517,7 +601,20 @@ int runGui(bool smoke){
 #include "power_test.inc"
             }
             auto click=[](lv_obj_t* t){lv_obj_send_event(lv_obj_get_parent(t),LV_EVENT_CLICKED,nullptr);};
+            auto rename=[](const string& name){
+                lv_obj_send_event(renameBtn,LV_EVENT_CLICKED,nullptr);
+                if(!renameDialog::shade)return false;
+                SDL_Event event{};
+                event.type=SDL_KEYDOWN;event.key.keysym.sym=SDLK_a;event.key.keysym.mod=KMOD_CTRL;
+                renameDialog::key(event);
+                event={};event.type=SDL_TEXTINPUT;SDL_strlcpy(event.text.text,name.c_str(),sizeof event.text.text);
+                if(!name.empty())renameDialog::key(event);
+                event={};event.type=SDL_KEYDOWN;event.key.keysym.sym=SDLK_RETURN;
+                renameDialog::key(event);pollRename();
+                return !renameDialog::shade;
+            };
             if(phase==0){
+                if(scope.lab&&string(lv_label_get_text(dash11::ipText))!="127.0.0.1")return 243;
                 click(filterLabel);
                 if(lv_obj_get_child_count(tableBox)!=8) return 4;
                 click(filterLabel);
@@ -542,6 +639,25 @@ int runGui(bool smoke){
                 if(cancelFlag||rescan||report.nodes.size()!=10)return 6;
                 lv_obj_send_event(lv_obj_get_child(tableBox,0),LV_EVENT_CLICKED,nullptr);
                 if(!detail) return 11;
+                if(!devices.count(selected.uuid)){
+                    // 尚未納管也能命名，清單顯示自訂名稱，探索結果保留回報的名稱。
+                    const string wanted=u8"待上架 01";
+                    auto node=report.nodes.front();
+                    if(lv_obj_is_hidden(renameBtn)||selected.uuid!=node.uuid||!rename(wanted))return 232;
+                    if(lv_label_get_text(nameLabel)!=wanted||name11(node)!=wanted||report.nodes.front().name==wanted||
+                       loadNames()!=customNames||customNames.size()!=1||!loadDevices().empty()||
+                       lv_label_get_text(note)!=tr("Device name saved."))return 233;
+                    closeDetail();
+                    if(lv_label_get_text(lv_obj_get_child(lv_obj_get_child(tableBox,0),0))!=wanted)return 234;
+                    if(SDL_getenv("BMC_CAPTURE")){
+                        lv_refr_now(disp);
+                        auto surface=SDL_CreateRGBSurfaceWithFormat(0,1280,800,32,SDL_PIXELFORMAT_ARGB8888);
+                        bool ok=surface&&!SDL_RenderReadPixels(SDL_GetRenderer(window),nullptr,SDL_PIXELFORMAT_ARGB8888,surface->pixels,surface->pitch)&&!SDL_SaveBMP(surface,"discovered-name.bmp");
+                        SDL_FreeSurface(surface);if(!ok)return 234;
+                    }
+                    lv_obj_send_event(lv_obj_get_child(tableBox,0),LV_EVENT_CLICKED,nullptr);
+                    if(!detail||lv_label_get_text(nameLabel)!=wanted)return 234;
+                }
                 lv_textarea_set_text(passwordInput,"invalid");
                 click(submitBtn);phase++;continue;
             }
@@ -567,19 +683,10 @@ int runGui(bool smoke){
                 if(!devices.count(selected.uuid) || devices.at(selected.uuid).model!="Lab Controller"){
                     cerr<<lv_label_get_text(note)<<endl;return 13;
                 }
-                // 第一次執行時改名，第二次確認重新登入後仍保留。
+                // 第一次執行時沿用納管前的名稱再改名，第二次確認重新登入後仍保留。
                 auto& named=devices.at(selected.uuid);
                 const string wanted=u8"機房 A";
-                if(named.alias.empty()){
-                    if(lv_obj_is_hidden(renameBtn))return 17;
-                    lv_obj_send_event(renameBtn,LV_EVENT_CLICKED,nullptr);
-                    if(!renameDialog::shade)return 17;
-                    SDL_Event event{};
-                    event.type=SDL_TEXTINPUT;SDL_strlcpy(event.text.text,(" "+wanted+" ").c_str(),sizeof event.text.text);
-                    renameDialog::key(event);
-                    event={};event.type=SDL_KEYDOWN;event.key.keysym.sym=SDLK_RETURN;
-                    renameDialog::key(event);pollRename();
-                }
+                if(named.alias!=wanted&&(named.alias!=u8"待上架 01"||lv_obj_is_hidden(renameBtn)||!rename(" "+wanted+" ")))return 17;
                 if(renameDialog::shade||named.alias!=wanted||named.node.name==wanted||
                    selected.name!=wanted||lv_label_get_text(nameLabel)!=wanted||dash11::snapshot11().front().node.name!=wanted)return 17;
                 lastPower[selected.uuid].clear(); // 之後必須由取樣重新填入
@@ -661,16 +768,110 @@ int runGui(bool smoke){
                 if(string(lv_label_get_text(title)).find(tr("Monitoring"))==string::npos||lv_obj_get_width(title)>134)return 182;
                 back();
                 if(monitor||detail||dash11::view!=dash11::Monitoring)return 181;
+                {
+                    // 未確認過時不顯示按鈕。取消視窗不變更紀錄，確認後結束登入並重新檢查該端點。
+                    auto shot=[&](const char* name){
+                        lv_refr_now(disp);
+                        auto surface=SDL_CreateRGBSurfaceWithFormat(0,1280,800,32,SDL_PIXELFORMAT_ARGB8888);
+                        bool ok=surface&&!SDL_RenderReadPixels(SDL_GetRenderer(window),nullptr,SDL_PIXELFORMAT_ARGB8888,surface->pixels,surface->pitch)&&!SDL_SaveBMP(surface,name);
+                        SDL_FreeSurface(surface);return ok;
+                    };
+                    auto id=selected.uuid;
+                    auto node=devices.at(id).node;
+                    const string given=devices.at(id).alias;
+                    openDetail(node);
+                    if(!lv_obj_is_hidden(trustBtn))return 219;
+                    closeDetail();
+                    trust::remember(node.endpoint,trust::inspect(node.endpoint));
+                    openDetail(node);lv_obj_update_layout(detail);
+                    if(lv_obj_is_hidden(trustBtn)||lv_obj_get_x(nameLabel)+lv_obj_get_width(nameLabel)>lv_obj_get_x(trustBtn))return 220;
+                    if(SDL_getenv("BMC_CAPTURE")&&!shot("trust-button.bmp"))return 220;
+                    bool heard=any_of(report.nodes.begin(),report.nodes.end(),[&](auto& x){return x.uuid==id&&x.announced;});
+                    if(!heard)return 242;
+                    lv_obj_send_event(trustBtn,LV_EVENT_CLICKED,nullptr);
+                    if(!trustDialog::shade||!trustDialog::removing)return 221;
+                    if(SDL_getenv("BMC_CAPTURE")&&!shot("trust-remove.bmp"))return 221;
+                    lv_obj_send_event(trustDialog::cancelButton,LV_EVENT_CLICKED,nullptr);pollTrust();
+                    if(trustDialog::shade||trust::find(node.endpoint).pin.empty()||!devices.at(id).sample||
+                       given.empty()||devices.at(id).alias!=given||loadNames().at(id)!=given)return 222;
+                    lv_obj_send_event(trustBtn,LV_EVENT_CLICKED,nullptr);
+                    lv_obj_send_event(trustDialog::confirmButton,LV_EVENT_CLICKED,nullptr);pollTrust();
+                    if(!trust::find(node.endpoint).pin.empty()||devices.at(id).sample||
+                       report.nodes.size()!=9||!recheckWork.valid()||powerLogs(0)[0][4]!="Remove certificate trust")return 223;
+                    if(detail||dash11::view!=dash11::Monitoring||status!="Certificate trust removed.")return 241;
+                    openDetail(node);
+                    if(!lv_obj_is_hidden(trustBtn))return 223;
+                    // 自訂名稱一併刪除，畫面與清單恢復回報的名稱。
+                    if(!devices.at(id).alias.empty()||!loadNames().empty()||!customNames.empty()||
+                       lv_label_get_text(nameLabel)!=node.name||name11(node)!=node.name)return 237;
+                    if(!lv_obj_is_hidden(renameBtn))return 239; // 尚未重新驗證，不可命名
+                    recheckWork.wait();pollTrust();
+                    if(report.nodes.back().announced!=heard)return 242; // 保留 SSDP 結果
+                    if(checkingTrust()||report.nodes.size()!=10||report.nodes.back().uuid!=id||!report.issues.empty()||lv_obj_is_hidden(renameBtn))return 224;
+                    // 憑證未通過時改提示先確認憑證，不送出密碼。
+                    auto kept=report;
+                    report.nodes.pop_back();report.issues.push_back({node.endpoint,{},""});submit();
+                    if(pending.valid()||lv_label_get_text(note)!=tr("Confirm the certificate in Discovery before signing in."))return 225;
+                    showSummary();lv_obj_send_event(renameBtn,LV_EVENT_CLICKED,nullptr);
+                    if(!lv_obj_is_hidden(renameBtn)||renameDialog::shade)return 239;
+                    renameDialog::open(node.name,u8"不可儲存");renameDialog::choice=renameDialog::Save;pollRename();
+                    if(renameDialog::shade||!loadNames().empty()||name11(node)!=node.name)return 240;
+                    // 憑證已變更的裝置取消後改為待確認，不需要重新檢查。
+                    auto cert=trust::inspect(node.endpoint);
+                    trust::remember(node.endpoint,cert);
+                    report.issues.back().previous=cert.fingerprint;
+                    removeTrust(node.endpoint);
+                    if(!report.issues.back().previous.empty()||recheckWork.valid()||!trust::find(node.endpoint).pin.empty())return 226;
+                    // 尚未納管的裝置同樣刪除名稱。
+                    auto saved=devices.at(id);devices.erase(id);
+                    renameDevice(id,given);customNames[id]=given;
+                    report=kept;trust::remember(node.endpoint,cert);
+                    openDetail(node);
+                    if(lv_label_get_text(nameLabel)!=given)return 238;
+                    removeTrust(node.endpoint);
+                    if(detail||!loadNames().empty()||!customNames.empty()||name11(node)!=node.name)return 238;
+                    recheckWork.wait();pollTrust();
+                    devices[id]=saved;devices.at(id).alias=customNames[id]=given;renameDevice(id,given);
+                    report=kept;dash11::go(dash11::Monitoring);
+                }
                 click(listBtn);
                 if(!managedOnly || rows.size()!=1) return 15;
                 if(SDL_getenv("BMC_TEST_REMOVE")){
-                    forgetDevice(selected.uuid);
+                    // 移除裝置一併取消憑證確認。第一次按只提示，探索進行中不移除。
+                    auto id=selected.uuid;
+                    auto node=devices.at(id).node;
+                    trust::remember(node.endpoint,trust::inspect(node.endpoint));
+                    openDetail(node);lv_obj_update_layout(detail);
+                    lv_obj_send_event(removeBtn,LV_EVENT_CLICKED,nullptr);
+                    if(!detail||lv_label_get_text(note)!=tr(removalHint(true,true))||trust::find(node.endpoint).pin.empty()||!devices.count(id))return 227;
+                    lv_obj_update_layout(detail);
+                    if(lv_obj_get_x(note)+lv_obj_get_width(note)>1220)return 227;
+                    if(SDL_getenv("BMC_CAPTURE")){
+                        lv_refr_now(disp);
+                        auto surface=SDL_CreateRGBSurfaceWithFormat(0,1280,800,32,SDL_PIXELFORMAT_ARGB8888);
+                        bool ok=surface&&!SDL_RenderReadPixels(SDL_GetRenderer(window),nullptr,SDL_PIXELFORMAT_ARGB8888,surface->pixels,surface->pitch)&&!SDL_SaveBMP(surface,"remove-device.bmp");
+                        SDL_FreeSurface(surface);if(!ok)return 227;
+                    }
+                    active=true;lv_obj_send_event(removeBtn,LV_EVENT_CLICKED,nullptr);active=false;
+                    if(!detail||!devices.count(id)||trust::find(node.endpoint).pin.empty()||loadDevices().size()!=1)return 228;
+                    lv_obj_send_event(removeBtn,LV_EVENT_CLICKED,nullptr);
+                    if(detail||devices.count(id)||!trust::find(node.endpoint).pin.empty()||!recheckWork.valid()||
+                       powerLogs(0)[0][4]!="Remove certificate trust")return 229;
+                    recheckWork.wait();pollTrust();
+                    if(none_of(report.nodes.begin(),report.nodes.end(),[&](auto& x){return x.uuid==id;}))return 230;
                     if(!loadDevices().empty()) return 16;
+                    // 移除後恢復回報的名稱，仍可重新命名，留白則清除。
+                    auto found=*find_if(report.nodes.begin(),report.nodes.end(),[&](auto& x){return x.uuid==id;});
+                    if(name11(found)!=found.name||!loadNames().empty())return 235;
+                    openDetail(found);
+                    if(!rename(u8"備用")||name11(found)!=u8"備用"||!rename("")||name11(found)!=found.name||
+                       lv_label_get_text(nameLabel)!=found.name||!loadNames().empty()||!customNames.empty())return 236;
+                    closeDetail();
                 }
             }
             break;
         }
-        if(prefs::saved[prefs::AutoScan] && !remotePanel.work.valid() && !work06.valid() && !trustWork.valid() && !active && finished && SDL_TICKS_PASSED(SDL_GetTicks(),next)) begin();
+        if(prefs::saved[prefs::AutoScan] && !remotePanel.work.valid() && !work06.valid() && !checkingTrust() && !active && finished && SDL_TICKS_PASSED(SDL_GetTicks(),next)) begin();
         SDL_Delay(8);
     }
     canExit113=false;
@@ -678,6 +879,7 @@ int runGui(bool smoke){
     cancelFlag=true;
     if(job.valid()) job.wait();
     if(trustWork.valid()) trustWork.wait();
+    if(recheckWork.valid()) recheckWork.wait();
     if(pending.valid()) pending.wait();
     if(update07.task.valid()){update07.task.wait();tick07();}
     if(remotePanel.work.valid()){remotePanel.work.wait();poll08(true);}

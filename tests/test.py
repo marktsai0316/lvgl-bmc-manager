@@ -35,7 +35,10 @@ def test_mailbox():
         import threading
         t=threading.Thread(target=receive,daemon=True)
         t.start()
+        real=dict(BMC_NOTIFY='1',BMC_WEBHOOK='https://127.0.0.1:18441/test-event')
+        os.environ.update(real)
         assert "power checks passed" in run("--power-test")
+        for name in real: del os.environ[name]
         t.join(10)
         assert b'Fan speed below threshold' in Path('test-mail').read_bytes()
         assert Path('sim.audit').read_text().splitlines().count("test-webhook")==1
@@ -81,7 +84,7 @@ with tempfile.TemporaryDirectory() as d:
         assert db.execute('select b.name,b.value from details b join devices d on d.uuid=b.uuid').fetchall()==[('bios','1.6.0')]
         assert db.execute("select a.mac=printf('02:00:00:00:01:%02X',substr(d.endpoint,instr(d.endpoint,':')+1)%256) from macs a join devices d on d.uuid=a.uuid").fetchall()==[(1,)]
         assert db.execute('select n.name,d.name<>n.name from names n join devices d on d.uuid=n.uuid').fetchall()==[('機房 A',1)]
-        assert db.execute("select result like '%-> 機房 A / %' from power_log where action='Rename device'").fetchall()==[(1,)]
+        assert db.execute("select result like '%-> 機房 A / %' from power_log where action='Rename device'").fetchall()==[(0,),(1,),(0,),(0,)]
         led=db.execute("select action,substr(result,1,instr(result,' / ')-1) from power_log where action like 'Indicator LED%' order by id").fetchall()
         assert led==[('Indicator LED Blinking','Dispatching'),('Indicator LED Blinking','Verified: Lit > Blinking'),('Indicator LED Lit','Dispatching'),('Indicator LED Lit','Verified: Blinking > Lit')],led
         assert [r[1] for r in db.execute('pragma table_info(devices)')]==['uuid','name','endpoint','profile','user','model','firmware','health']
@@ -101,11 +104,12 @@ with tempfile.TemporaryDirectory() as d:
         assert db.execute('select count(*) from hosts').fetchone()==(0,)
         assert db.execute('select count(*) from macs').fetchone()==(0,)
         assert db.execute('select count(*) from details').fetchone()==(0,)
-        assert db.execute("select count(*) from power_log where action='Rename device'").fetchone()==(1,)
+        assert db.execute("select count(*) from power_log where action='Rename device'").fetchone()==(9,)
         db.close()
         assert Path('sim.audit').read_text().splitlines()==session*2
         if os.getenv('BMC_CAPTURE'):
-            (original/'dashboard.bmp').write_bytes(Path('dashboard.bmp').read_bytes())
+            for name in ('dashboard','trust-button','trust-remove','remove-device','discovered-name'):
+                (original/(name+'.bmp')).write_bytes(Path(name+'.bmp').read_bytes())
         test_mailbox()
         if os.getenv("BMC_CAPTURE"):
             (original/"power.bmp").write_bytes(Path("power.bmp").read_bytes())

@@ -87,26 +87,24 @@ static size_t makerHeader(char* data,size_t size,size_t n,void* user){
     return size*n;
 }
 static bool readRoot(const string& endpoint,bool lab,Node& node,bool* badCert=nullptr,const string& pin=""){
-    auto route=tlsRoute(endpoint);
-    if(!pin.empty()){route=TlsRoute{};route.authority=endpoint;route.pin=pin;}
-    string body,url="https://"+route.authority+"/redfish/v1/";
+    // 已確認的公鑰取代憑證鏈與名稱檢查，沒有紀錄時維持一般驗證。
+    auto key=pin.empty()?trust::find(endpoint).pin:pin;
+    string body,url="https://"+endpoint+"/redfish/v1/";
     unique_ptr<remove_pointer_t<decltype(curl_easy_init())>,decltype(&curl_easy_cleanup)> c(curl_easy_init(),curl_easy_cleanup);
     if(!c) return false;
     auto set=[&](const char* key,auto value){
         auto opt=curl_easy_option_by_name(key);
         return opt && !curl_easy_setopt(c.get(),opt->id,value);
     };
-    const char* ca=lab?"test.pem":getenv("BMC_CA_FILE");
     node.maker.clear();node.model.clear();
     if(!set("URL",url.c_str()) || !set("PROXY","") || !set("FAILONERROR",1L) ||
        !set("CONNECTTIMEOUT_MS",1200L) || !set("TIMEOUT_MS",long(prefs::timeoutMs.load())) ||
        !set("NOSIGNAL",1L) || !set("WRITEFUNCTION",&receive) || !set("WRITEDATA",&body) ||
        !set("HEADERFUNCTION",&makerHeader) || !set("HEADERDATA",&node) ||
-       (route.connect && !set("CONNECT_TO",route.connect.get())) ||
-       (route.pin.empty() ? ca && !set("CAINFO",ca) : !set("PINNEDPUBLICKEY",route.pin.c_str()) ||
+       (key.empty() ? lab && !set("CAINFO","test.pem") : !set("PINNEDPUBLICKEY",key.c_str()) ||
         !set("SSL_VERIFYPEER",0L) || !set("SSL_VERIFYHOST",0L))) return false;
     if(int rc=curl_easy_perform(c.get())){
-        // 60 憑證未通過，77 無法讀取 CA 檔，90 公鑰與確認過的不同
+        // 60 憑證未通過，77 沒有可用的 CA 清單，90 公鑰與確認過的不同
         if(badCert) *badCert=rc==60||rc==77||rc==90;
         return false;
     }
@@ -129,8 +127,16 @@ const unsigned checkers=32;
 struct Checked {
     bool done=false,ok=false;
     Node node;
-    CertInfo cert; // 憑證未通過時取得，否則 pin 為空
+    CertIssue issue; // 憑證未通過時取得，否則 pin 為空
 };
+CertIssue untrusted(const string& endpoint){
+    CertIssue out{endpoint,trust::inspect(endpoint),trust::find(endpoint).fingerprint};
+    // 讀到標頭就保留，不要求內容是有效的 Redfish 服務根。
+    Node seen;
+    probeCertificate(out,seen);
+    out.maker=seen.maker;out.model=seen.model;
+    return out;
+}
 static Checked check(const string& ep,bool lab,bool announced){
     Checked out;
     out.node={"","",ep,announced};
@@ -140,7 +146,7 @@ static Checked check(const string& ep,bool lab,bool announced){
         out.node.endpoint="127.0.0.2"+ep.substr(ep.find(':'));
         out.node.announced=false;
         out.ok=readRoot(out.node.endpoint,true,out.node);
-    }else if(!out.ok&&badCert)out.cert=trust::inspect(ep);
+    }else if(!out.ok&&badCert){out.issue=untrusted(ep);out.issue.announced=announced;}
     out.done=true;
     return out;
 }
@@ -173,16 +179,26 @@ bool announces(const string& packet,const string& endpoint){
 }
 
 // 有多張網卡時，系統預設的多播介面不一定通往掃描範圍，改用路由表選出的介面。
-static void useRoute(SOCKET s,unsigned target){
+static bool routeSource(unsigned target,in_addr& source){
     SOCKET probe=socket(AF_INET,SOCK_DGRAM,0);
-    if(probe==INVALID_SOCKET)return;
+    if(probe==INVALID_SOCKET)return false;
     sockaddr_in to{},local{};
     to.sin_family=AF_INET;to.sin_port=htons(1900);to.sin_addr.s_addr=htonl(target);
     socklen_t size=sizeof local;
     // UDP 的 connect 只查詢路由，不送出封包。
-    if(!connect(probe,reinterpret_cast<sockaddr*>(&to),sizeof to)&&!getsockname(probe,reinterpret_cast<sockaddr*>(&local),&size))
-        setsockopt(s,IPPROTO_IP,IP_MULTICAST_IF,reinterpret_cast<const char*>(&local.sin_addr),sizeof local.sin_addr);
+    bool ok=!connect(probe,reinterpret_cast<sockaddr*>(&to),sizeof to)&&!getsockname(probe,reinterpret_cast<sockaddr*>(&local),&size);
     closesocket(probe);
+    source=local.sin_addr;
+    return ok&&source.s_addr;
+}
+static void useRoute(SOCKET s,unsigned target){
+    in_addr source{};
+    if(routeSource(target,source))
+        setsockopt(s,IPPROTO_IP,IP_MULTICAST_IF,reinterpret_cast<const char*>(&source),sizeof source);
+}
+string localAddress(unsigned target){
+    in_addr source{};
+    return routeSource(target,source)?addr(ntohl(source.s_addr)):"";
 }
 Report discover(Scope scope,atomic_bool& cancel){
     Report out;
@@ -240,7 +256,7 @@ Report discover(Scope scope,atomic_bool& cancel){
         if(!r.done)continue;
         if(!r.ok){
             out.failed++;
-            if(!r.cert.pin.empty())out.issues.push_back({targets[i],r.cert,trust::find(targets[i]).fingerprint});
+            if(!r.issue.cert.pin.empty())out.issues.push_back(r.issue);
         }else if(!seen.insert(r.node.uuid).second)out.conflicts++;
         else out.nodes.push_back(r.node);
     }
@@ -250,8 +266,18 @@ Report discover(Scope scope,atomic_bool& cancel){
 
 
 bool probeCertificate(const CertIssue& issue,Node& node){
-    node={"","",issue.endpoint,false};
+    node={"","",issue.endpoint,issue.announced};
     return !issue.cert.pin.empty() && readRoot(issue.endpoint,false,node,nullptr,issue.cert.pin);
+}
+Report recheck(const string& endpoint,bool lab,bool announced){
+    Report out;
+    auto r=check(endpoint,lab,announced);
+    if(r.ok)out.nodes.push_back(r.node);
+    else{
+        out.failed=1;
+        if(!r.issue.cert.pin.empty())out.issues.push_back(r.issue);
+    }
+    return out;
 }
 bool verifyRoot(const Node& node,bool lab){
     Node fresh;

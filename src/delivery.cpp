@@ -50,6 +50,10 @@ bool sendOne(bool mail,bool test,string url,string payload){
     set("CONNECTTIMEOUT_MS",2500L);set("TIMEOUT_MS",6000L);
     set("WRITEFUNCTION",&discardBody);
     if(test)set("CAINFO","test.pem");
+#ifdef _WIN32
+    // 隨附的 libcurl 沒有 CA 清單，改用 Windows 信任的憑證（CURLSSLOPT_NATIVE_CA）。憑證鏈與名稱仍會檢查。
+    else set("SSL_OPTIONS",1L<<4);
+#endif
     if(mail){
         set("MAIL_FROM",sender.c_str());set("MAIL_RCPT",list.get());
         if(!user.empty()){set("USERNAME",user.c_str());set("PASSWORD",password.c_str());}

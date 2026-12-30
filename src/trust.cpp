@@ -5,6 +5,7 @@
 #include <fstream>
 #include <map>
 #include <mutex>
+#include <regex>
 #include <sstream>
 #include <stdexcept>
 #include <vector>
@@ -93,11 +94,8 @@ CertInfo trust::find(const string& endpoint){
     auto it=known.find(endpoint);
     return it==known.end()?CertInfo{}:it->second;
 }
-void trust::remember(const string& endpoint,const CertInfo& cert){
-    lock_guard<mutex> guard(gate);
-    if(file.empty()||!valid(endpoint,cert))throw runtime_error("Cannot save the certificate");
-    auto next=known;
-    next[endpoint]=cert;
+// 呼叫端須持有 gate。寫入成功後才更新記憶體內的紀錄。
+static void store(map<string,CertInfo> next){
     auto tmp=file;tmp+=".tmp";
     ofstream out(tmp,ios::trunc);
     out<<tag<<"\n";
@@ -110,6 +108,18 @@ void trust::remember(const string& endpoint,const CertInfo& cert){
         throw runtime_error("Cannot save the certificate");
     }
     known=move(next);
+}
+void trust::remember(const string& endpoint,const CertInfo& cert){
+    lock_guard<mutex> guard(gate);
+    if(file.empty()||!valid(endpoint,cert))throw runtime_error("Cannot save the certificate");
+    auto next=known;
+    next[endpoint]=cert;
+    store(move(next));
+}
+void trust::forget(const string& endpoint){
+    lock_guard<mutex> guard(gate);
+    auto next=known;
+    if(next.erase(endpoint))store(move(next));
 }
 CertInfo trust::inspect(const string& endpoint){
     CertInfo out;

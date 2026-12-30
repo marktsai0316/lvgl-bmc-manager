@@ -109,13 +109,14 @@ Inventory loadDevices(){
     return result;
 }
 void closeInventory(){sqlite3_close(db);db=nullptr;}
+void forgetName(const string& uuid){query("DELETE FROM names WHERE uuid=?",{uuid});}
 void forgetDevice(const string& uuid){
     query("DELETE FROM rack_slots WHERE uuid=?",{uuid});
     query("DELETE FROM managers WHERE uuid=?",{uuid});
     query("DELETE FROM hosts WHERE uuid=?",{uuid});
     query("DELETE FROM macs WHERE uuid=?",{uuid});
     query("DELETE FROM details WHERE uuid=?",{uuid});
-    query("DELETE FROM names WHERE uuid=?",{uuid});
+    forgetName(uuid);
     query("DELETE FROM online_slots WHERE uuid=?",{uuid});
     query("DELETE FROM membership WHERE uuid=?",{uuid});
     query("DELETE FROM devices WHERE uuid=?",{uuid});
@@ -123,7 +124,12 @@ void forgetDevice(const string& uuid){
 void renameDevice(const string& uuid,const string& name){
     access09::require('m');
     if(name.empty())query("DELETE FROM names WHERE uuid=?",{uuid});
-    else query("INSERT OR REPLACE INTO names SELECT uuid,? FROM devices WHERE uuid=?",{name,uuid});
+    else if(!uuid.empty())query("INSERT OR REPLACE INTO names VALUES(?,?)",{uuid,name});
+}
+map<string,string> loadNames(){
+    map<string,string> result;
+    for(auto& r:query("SELECT uuid,name FROM names",{},2))result[r[0]]=r[1];
+    return result;
 }
 void storeDevice(const Device& d){
     query("BEGIN IMMEDIATE");

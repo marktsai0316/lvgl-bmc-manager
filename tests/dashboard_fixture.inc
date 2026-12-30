@@ -18,6 +18,8 @@ bool canBatch11(){return true;}
 string name11(const Node& n){return n.name;}
 bool saved11(string id){return !id.empty()&&isdigit((unsigned char)id[0]);} // A、B 等英文代號為未納管
 string scopeName11(){return "Administrator / *";}
+string ipFixture="198.51.100.200";
+string localIp11(){return ipFixture;}
 string time11(long long t){return t==3?"2026-12-19 10:00:00":t==2?"2026-12-19 09:58:12":"2026-12-19 09:56:41";}
 int inspected=0,staged=0;
 string inspectedId;
@@ -132,6 +134,29 @@ void testDashboard11(){
     for(int k=1;k<14;k++)expect(lv_obj_get_y(nav[order[k]])-lv_obj_get_y(nav[order[k-1]])==40);
     expect(lv_obj_get_y(nav[0])>=lv_obj_get_y(mark)+lv_obj_get_height(mark));
     expect(lv_obj_get_y(nav[10])+lv_obj_get_height(nav[10])<=lv_obj_get_y(scopeText));
+    // 時間與本機 IP 分成兩列，在事件提示下方，不重疊，也不超出側欄。
+    lv_label_set_text(eventBadge,"Recovered\n198.51.100.200");lv_obj_update_layout(rail);
+    auto below=[&](lv_obj_t* a,lv_obj_t* b){return lv_obj_get_y(a)+lv_obj_get_height(a)<=lv_obj_get_y(b);};
+    auto apart=[&](lv_obj_t* a,lv_obj_t* b){return lv_obj_get_x(a)+lv_obj_get_width(a)+6<=lv_obj_get_x(b);};
+    auto shown=[](lv_obj_t* o){return string(lv_label_get_text(o));};
+    expect(below(brand,foot)&&below(foot,nav[0])&&apart(foot,lv_obj_get_parent(foldBtn)));
+    expect(below(scopeText,eventBadge)&&below(eventBadge,rule)&&below(rule,clockText)&&below(clockText,ipName)&&below(dateLabel,ipText));
+    expect(apart(ipName,ipText)&&lv_obj_get_y(ipText)+lv_obj_get_height(ipText)<=796);
+    expect(lv_obj_get_x(ipText)+lv_obj_get_width(ipText)==lv_obj_get_x(dateLabel)+lv_obj_get_width(dateLabel));
+    expect(shown(ipText)=="198.51.100.200");
+    {
+        tm t{};t.tm_year=126;t.tm_mon=11;t.tm_mday=30;t.tm_hour=22;t.tm_min=48;t.tm_sec=8;t.tm_isdst=-1;
+        auto at=mktime(&t);
+        int saved=prefs::saved[prefs::Clock];
+        prefs::saved[prefs::Clock]=1;showClock(at);lv_obj_update_layout(rail);
+        expect(shown(clockText)=="10:48:08 PM"&&shown(dateLabel)=="2026-12-30"&&apart(clockText,dateLabel));
+        prefs::saved[prefs::Clock]=0;showClock(at);lv_obj_update_layout(rail);
+        expect(shown(clockText)=="22:48:08"&&apart(clockText,dateLabel));
+        prefs::saved[prefs::Clock]=saved;
+    }
+    ipFixture="208.208.208.208";showIp();lv_obj_update_layout(rail);expect(apart(ipName,ipText));
+    ipFixture="";showIp();expect(shown(ipText)=="-");
+    ipFixture="198.51.100.200";showIp();lv_label_set_text(eventBadge,"");
     // 沒有權限的項目不顯示，後面的項目往上補。
     for(int denied:{12,13,-1}){
         deniedFixture=denied;lv_obj_delete(rail);lv_obj_delete(area);create();lv_obj_update_layout(rail);
@@ -232,14 +257,14 @@ void testDashboard11(){
         report.nodes=before;render();
     }
     {
-        // 探索與已納管裝置以捲軸瀏覽，其他清單維持分頁。
+        // 清單以捲軸瀏覽，一次顯示不完才出現捲軸。
         auto before=report.nodes;
         auto name=[](int i){return string(lv_label_get_text(lv_obj_get_child(lv_obj_get_child(tableBox,i),0)));};
         auto fill=[&](int n){
             report.nodes.clear();
             for(int i=0;i<n;i++)report.nodes.push_back({"N"+to_string(i),"Node "+to_string(i),"192.0.2."+to_string(i+1),i%2==0});
         };
-        expect(!listTrack&&lv_obj_is_hidden(pageBtn[0])&&lv_obj_is_hidden(pageBtn[1])&&string(lv_label_get_text(pager))=="1 - 2   /   2");
+        expect(!listTrack&&string(lv_label_get_text(pager))=="1 - 2   /   2");
         fill(10);render();expect(!listTrack&&lv_obj_get_child_count(tableBox)==10);
         fill(45);render();expect(listTrack&&listTrack==listBar::track&&name(0)=="Node 0");
         listBar::move(listBar::top+3);expect(page==3&&lv_obj_get_child_count(tableBox)==10&&name(0)=="Node 3");
@@ -249,7 +274,7 @@ void testDashboard11(){
         if(scrollPreview)scrollPreview("scroll-");
         // 更新結果或切換頁面後留在原位置，拖曳途中延後更新。
         render();expect(page==3&&name(0)=="Node 3");
-        click(nav[4]);expect(!listTrack&&!lv_obj_is_hidden(pageBtn[0]));
+        click(nav[4]);expect(listTrack&&!page);
         click(nav[1]);expect(listTrack&&page==3&&name(0)=="Node 3");
         listBar::held=true;fill(12);render();expect(update112&&rows.size()==45&&name(0)=="Node 3");
         listBar::held=false;listBar::move(99);expect(page==35&&name(9)=="Node 44");
@@ -257,29 +282,55 @@ void testDashboard11(){
         report.nodes=before;render();expect(!listTrack&&!page&&rows.size()==2);
     }
     CertInfo cert{string(95,'A'),"pin","CN=bmc","CN=ca","from","until"};
-    report.issues={{"192.0.2.32",cert,""},{"192.0.2.33",cert,string(95,'B')}};render();
+    report.issues={{"192.0.2.32",cert,"","Lab Systems","Lab-BMC"},{"192.0.2.33",cert,string(95,'B'),"","",true}};render();
     auto state=[](int i){return string(lv_label_get_text(lv_obj_get_child(lv_obj_get_child(tableBox,i),3)));};
     expect(rows.size()==4&&state(2)==tr("Confirm certificate")&&state(3)==tr("Certificate changed"));
     expect(atoi(lv_label_get_text(numbers[0]))==2);
+    {
+        // 憑證確認前也顯示讀到的製造商與型號，狀態維持待確認。
+        prefs::saved[prefs::Maker]=1;render();
+        auto maker=[](int i){auto row=lv_obj_get_child(tableBox,i);return string(lv_label_get_text(lv_obj_get_child(row,lv_obj_get_child_count(row)-1)));};
+        expect(maker(2)=="Lab Systems / Lab-BMC"&&state(2)==tr("Confirm certificate")&&rows[2].uuid.empty());
+        expect(rows[3].maker.empty()&&state(3)==tr("Certificate changed"));
+        lv_refr_now(nullptr);
+        if(scrollPreview)scrollPreview("unconfirmed-");
+        prefs::saved[prefs::Maker]=0;render();
+    }
     inspected=0;click(lv_obj_get_child(tableBox,2));expect(certificateId=="192.0.2.32"&&!inspected);
-    click(lv_obj_get_parent(filterLabel));expect(rows.size()==1&&rows[0].uuid=="A");
+    // 待確認的裝置也標示來源，並依來源篩選。
+    auto origin=[](int i){return string(lv_label_get_text(lv_obj_get_child(lv_obj_get_child(tableBox,i),2)));};
+    expect(origin(2)=="HTTPS"&&origin(3)=="SSDP + HTTPS");
+    auto source=lv_obj_get_parent(filterLabel);
+    click(source);expect(rows.size()==2&&rows[0].uuid=="A"&&rows[1].endpoint=="192.0.2.33");
+    click(source);expect(rows.size()==2&&rows[0].uuid!="A"&&rows[1].endpoint=="192.0.2.32");
+    click(source);expect(rows.size()==4);
+    click(source);expect(rows.size()==2);
     report.issues.clear();
     click(nav[2]);expect(page==1&&rows.size()==12);
     click(lv_obj_get_parent(clearBtn));expect(picked.empty());
     click(nav[4]);
     {
-        // 監控清單每頁 8 列，裝置欄依序為名稱、端點、群組、標籤，翻頁後點選的是同一列。
+        // 監控清單一次顯示 8 列，裝置欄依序為名稱、端點、群組、標籤，捲動後點選的是同一列。
         auto text=[](int row,int i){return string(lv_label_get_text(lv_obj_get_child(lv_obj_get_child(tableBox,row),i)));};
-        expect(rows.size()==12&&lv_obj_get_child_count(tableBox)==8&&string(lv_label_get_text(pager))=="1 / 2");
+        expect(rows.size()==12&&lv_obj_get_child_count(tableBox)==8&&string(lv_label_get_text(pager))=="1 - 8   /   12");
         expect(text(0,1)==rows[0].name&&text(0,2)==rows[0].endpoint&&text(0,3)=="Lab/A"&&text(0,4)=="web");
         expect(string(lv_label_get_text(lv_obj_get_child(head,0)))==tr("Device")&&string(lv_label_get_text(lv_obj_get_child(head,1)))==tr("Group / tags"));
-        click(pageBtn[1]);expect(lv_obj_get_child_count(tableBox)==4&&text(0,1)==rows[8].name);
-        inspected=0;click(lv_obj_get_child(tableBox,3));expect(inspected==1&&inspectedId==rows[11].uuid);
-        click(pageBtn[0]);
+        lv_obj_update_layout(area);
+        expect(listTrack&&lv_obj_get_y(listTrack)>=lv_obj_get_y(tableBox)&&
+            lv_obj_get_y(listTrack)+lv_obj_get_height(listTrack)<=lv_obj_get_y(tableBox)+lv_obj_get_height(tableBox));
+        listBar::move(3);expect(page==3&&lv_obj_get_child_count(tableBox)==8&&text(0,1)==rows[3].name&&string(lv_label_get_text(pager))=="4 - 11   /   12");
+        lv_refr_now(nullptr);
+        if(scrollPreview)scrollPreview("scroll-monitoring-");
+        // 狀態更新或切換頁面後留在原位置。
+        render();expect(page==3&&text(0,1)==rows[3].name);
+        click(nav[1]);click(nav[4]);expect(listTrack&&page==3&&text(0,1)==rows[3].name);
+        listBar::move(99);expect(page==4&&text(7,1)==rows[11].name);
+        inspected=0;click(lv_obj_get_child(tableBox,7));expect(inspected==1&&inspectedId==rows[11].uuid);
+        listBar::move(0);expect(!page);
     }
     inspected=0;click(lv_obj_get_child(tableBox,0));expect(inspected==1);
-    click(lv_obj_get_parent(foldBtn));expect(folded);
-    click(lv_obj_get_parent(foldBtn));expect(!folded);
+    click(lv_obj_get_parent(foldBtn));expect(folded&&lv_obj_is_hidden(ipText)&&lv_obj_is_hidden(clockText));
+    click(lv_obj_get_parent(foldBtn));expect(!folded&&!lv_obj_is_hidden(ipText)&&!lv_obj_is_hidden(clockText));
     click(nav[2]);resetQuery112();render();
     auto type=[](const char* s){lv_textarea_set_text(search112,s);render();};
     auto select=[](lv_obj_t* o,int n){
@@ -298,7 +349,7 @@ void testDashboard11(){
     click(lv_obj_get_parent(reset112));render();expect(rows.size()==12);
     click(lv_obj_get_child(head,1));render();expect(rows[1].uuid=="2"&&rows[9].uuid=="10");
     click(lv_obj_get_child(head,1));render();expect(rows.front().uuid=="12");
-    page=1;render();expect(listTrack&&page==1&&lv_obj_get_child_count(tableBox)==10&&lv_obj_is_hidden(pageBtn[0]));
+    page=1;render();expect(listTrack&&page==1&&lv_obj_get_child_count(tableBox)==10);
     {
         // 排序後捲到底，列的內容、勾選與點選都對應同一台，捲回來勾選仍保留。
         auto endpoint=[](int i){return string(lv_label_get_text(lv_obj_get_child(lv_obj_get_child(tableBox,i),2)));};
@@ -317,6 +368,25 @@ void testDashboard11(){
     }
     click(lv_obj_get_parent(reset112));render();expect(!page&&query112.column==-1&&rows.size()==12);
     click(nav[0]);expect(rows.size()==12);
+    {
+        // 儀表板最下方的清單一次顯示 3 台，捲軸與清單同高，捲動後點選的是同一台。
+        auto endpoint=[](int i){return string(lv_label_get_text(lv_obj_get_child(lv_obj_get_child(tableBox,i),2)));};
+        page=0;render();lv_obj_update_layout(area);
+        expect(listTrack&&lv_obj_get_child_count(tableBox)==3);
+        expect(string(lv_label_get_text(pager))=="1 - 3   /   12");
+        expect(lv_obj_get_y(listTrack)>=lv_obj_get_y(tableBox)&&
+            lv_obj_get_y(listTrack)+lv_obj_get_height(listTrack)<=lv_obj_get_y(tableBox)+lv_obj_get_height(tableBox));
+        listBar::move(4);expect(page==4&&string(lv_label_get_text(pager))=="5 - 7   /   12");
+        for(int i=0;i<3;i++)expect(endpoint(i)==rows[i+4].endpoint);
+        inspected=0;click(lv_obj_get_child(tableBox,1));expect(inspected==1&&inspectedId==rows[5].uuid);
+        lv_refr_now(nullptr);
+        if(scrollPreview)scrollPreview("scroll-home-");
+        // 狀態更新或切換頁面後留在原位置。
+        render();expect(page==4&&endpoint(0)==rows[4].endpoint);
+        click(nav[1]);click(nav[0]);expect(listTrack&&page==4&&endpoint(0)==rows[4].endpoint);
+        listBar::move(99);expect(page==9&&endpoint(2)==rows[11].endpoint);
+        listBar::move(0);expect(!page);
+    }
     demoRack={{"1",{1,41,2}},{"2",{1,36,3}},{"3",{1,30,2}},{"4",{1,25,1}},{"5",{1,19,4}},
               {"6",{1,13,2}},{"7",{1,9,1}},{"8",{1,3,3}},{"13",{1,1,1}}};
     click(nav[11]);expect(view==Rack&&rack12::ids.size()==12);

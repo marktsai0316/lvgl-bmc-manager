@@ -157,7 +157,14 @@ int main(){
 #else
         setenv("BMC_CA_FILE","test.pem",1);
 #endif
-        auto live=authenticate(report.nodes[9],false,"Lab","operator",getenv("BMC_LAB_ONETIME"),false);
+        // 已移除的環境變數不可讓未確認的憑證通過。
+        auto& target=report.nodes[9];
+        bool refused=false;
+        try{authenticate(target,false,"Lab","operator",getenv("BMC_LAB_ONETIME"),false);}catch(const exception&){refused=true;}
+        require(refused);
+        trust::open("");
+        trust::remember(target.endpoint,trust::inspect(target.endpoint));
+        auto live=authenticate(target,false,"Lab","operator",getenv("BMC_LAB_ONETIME"),false);
         require(!live.install&&!live.firmwareCall&&live.detect(stop).offered);
     }
     endNetwork();

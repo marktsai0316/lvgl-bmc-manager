@@ -49,7 +49,7 @@ int pages[5]={},filter=0;
 bool folded=false;
 vector<string> picked;
 vector<Summary> visible;
-lv_obj_t *area,*rail,*nav[navCount],*navLabel[navCount],*stats[6],*numbers[6],*heading,*caption,*mode,*head,*clearBtn,*batch,*foldBtn,*brand,*scopeText,*mark,*foot,*environment;
+lv_obj_t *area,*rail,*nav[navCount],*navLabel[navCount],*stats[6],*numbers[6],*heading,*caption,*mode,*head,*clearBtn,*batch,*foldBtn,*brand,*scopeText,*mark,*foot,*environment,*rule,*clockText,*dateLabel,*ipName,*ipText;
 int currentView(){return view==Rack?11:view==Monitoring?4:int(view);}
 // 事件與稽核頁開啟時，側欄標示該頁。
 int painted=-1;
@@ -75,13 +75,26 @@ void go(View v,int which=-1){
     if(which>=0){if(filter!=which)picked.clear();filter=which;page=0;}
     render();
 }
+// 連往掃描範圍的本機位址，由主迴圈定期更新。
+void showIp(){
+    auto ip=localIp11();
+    lv_label_set_text(ipText,ip.empty()?"-":ip.c_str());
+}
+// 沿用設定頁的 12 或 24 小時制。
+void showClock(time_t now){
+    char date[16],text[16];
+    auto t=localtime(&now);
+    strftime(date,sizeof date,"%Y-%m-%d",t);
+    strftime(text,sizeof text,prefs::saved[prefs::Clock]?"%I:%M:%S %p":"%H:%M:%S",t);
+    lv_label_set_text(dateLabel,date);lv_label_set_text(clockText,text);
+}
 void sidebar(){
     int w=folded?76:220;
     lv_obj_set_width(rail,w);
     lv_obj_align(area,LV_ALIGN_CENTER,w/2,0);
-    for(auto o:{brand,scopeText,eventBadge,mark,foot})lv_obj_set_hidden(o,folded);
+    for(auto o:{brand,scopeText,eventBadge,mark,foot,rule,clockText,dateLabel,ipName,ipText})lv_obj_set_hidden(o,folded);
     lv_label_set_text(foldBtn,folded?LV_SYMBOL_RIGHT:LV_SYMBOL_LEFT);
-    lv_obj_set_x(lv_obj_get_parent(foldBtn),w-58);
+    lv_obj_set_x(lv_obj_get_parent(foldBtn),folded?18:168);
     for(int i=0;i<navCount;i++){
         lv_obj_set_width(nav[i],w-24);
         string text=symbols[i];
@@ -105,8 +118,8 @@ void selection(){
 }
 #include "overview.inc"
 #include "rack.inc"
-// 探索與已納管裝置以捲軸瀏覽，page 是第一列的索引。其他清單的 page 是頁碼。
-lv_obj_t *listTrack=nullptr,*pageBtn[2];
+// 清單以捲軸瀏覽，page 是第一列的索引。
+lv_obj_t* listTrack=nullptr;
 vector<string> linked; // 已納管且目前讀得到健康狀態
 const int columnX[]={56,240,426,556,689,800,895,994};
 // 監控清單的裝置欄與 Groups 頁相同：名稱在上、端點在下，旁邊是群組與標籤。
@@ -115,13 +128,11 @@ struct ScanColumns {bool maker;int endpoint,endpointWidth,source,sourceWidth;};
 ScanColumns scanColumns(){return prefs::saved[prefs::Maker]?ScanColumns{true,270,170,670,155}:ScanColumns{false,338,280,628,198};}
 int shownRows(){return view==Home?3:view==Monitoring?8:10;}
 int rowHeight(){return view==Monitoring?51:41;}
-bool scrolls(){return view==Scan||view==InventoryView;}
 bool menuOpen(){return view==InventoryView&&(lv_dropdown_is_open(group112)||lv_dropdown_is_open(health112));}
 void drawList(){
     lv_obj_clean(tableBox);
-    int first=scrolls()?page:page*shownRows();
-    for(int i=0;i<shownRows()&&first+i<int(rows.size());i++){
-        int index=first+i;
+    for(int i=0;i<shownRows()&&page+i<int(rows.size());i++){
+        int index=page+i;
         auto& n=rows[index];
         auto row=box(tableBox,0,i*rowHeight(),1000,rowHeight(),i%2?0x162a40:panel,0);
         auto data=reinterpret_cast<void*>(uintptr_t(index));
@@ -184,10 +195,8 @@ void drawList(){
             else detail11(rows[k],view==Monitoring);
         },LV_EVENT_CLICKED,data);
     }
-    if(scrolls()){
-        int last=min(first+shownRows(),int(rows.size()));
-        lv_label_set_text(pager,rows.empty()?"":(to_string(first+1)+" - "+to_string(last)+"   /   "+to_string(rows.size())).c_str());
-    }
+    int last=min(page+shownRows(),int(rows.size()));
+    lv_label_set_text(pager,rows.empty()?"":(to_string(page+1)+" - "+to_string(last)+"   /   "+to_string(rows.size())).c_str());
 }
 void render(){
     // 拖曳捲軸時先不重建清單，放開後再更新。
@@ -220,7 +229,8 @@ void render(){
             if(!filterMode||(filterMode==1)==n.announced)rows.push_back(n);
         }
         // 待核對憑證的端點沒有 UUID，點選後開啟確認視窗。
-        if(filterMode!=1)for(auto& c:report.issues)rows.push_back({"",tr("Unconfirmed device"),c.endpoint,false});
+        for(auto& c:report.issues)if(!filterMode||(filterMode==1)==c.announced)
+            rows.push_back({"",tr("Unconfirmed device"),c.endpoint,c.announced,c.maker,c.model});
         values[3]=report.failed+report.conflicts;
     }else{
         auto all=snapshot11();
@@ -283,18 +293,11 @@ void render(){
         }
     }
     overview111();
-    for(auto b:pageBtn)lv_obj_set_hidden(b,scrolls());
-    lv_obj_set_x(pager,scrolls()?758:829);
-    lv_obj_set_width(pager,scrolls()?242:LV_SIZE_CONTENT);
-    if(scrolls()){
-        listBar::top=page;
-        listBar::create(area,990,332,406,int(rows.size()),shownRows(),[]{page=listBar::top;drawList();});
-        listTrack=listBar::track;page=listBar::top;
-    }else{
-        int count=max(1,(int(rows.size())+shownRows()-1)/shownRows());
-        page=clamp(page,0,count-1);
-        lv_label_set_text_fmt(pager,"%d / %d",page+1,count);
-    }
+    listBar::top=page;
+    // 捲軸與清單同高，儀表板的清單較矮。
+    int y=lv_obj_get_style_y(tableBox,LV_PART_MAIN)+2,height=shownRows()*rowHeight()-4;
+    listBar::create(area,990,y,height,int(rows.size()),shownRows(),[]{page=listBar::top;drawList();});
+    listTrack=listBar::track;page=listBar::top;
     drawList();
     if(rows.empty()){
         auto t=label(tableBox,0,0,view==Scan&&active?"Discovering Redfish services...":
@@ -309,8 +312,9 @@ void create(){
     rail=box(root,0,0,220,lv_pct(100),0x101f32,0);
     mark=box(rail,9,15,64,64,0x101f32,0);
     about::chip(mark,0,0);
-    brand=label(rail,80,32,"BMC",ink,20);
-    foldBtn=button(rail,162,26,40,LV_SYMBOL_LEFT,[](lv_event_t*){folded=!folded;sidebar();});
+    brand=label(rail,80,21,"BMC",ink,20);
+    foot=label(rail,80,49,"v" APP_VERSION,muted);
+    foldBtn=button(rail,168,26,40,LV_SYMBOL_LEFT,[](lv_event_t*){folded=!folded;sidebar();});
     int slot=0;
     for(int i:navOrder){
         navLabel[i]=button(rail,12,92+slot*40,196,navText[i],[](lv_event_t* e){
@@ -329,10 +333,20 @@ void create(){
         else lv_obj_set_hidden(nav[i],true);
     }
     listBtn=navLabel[2];
-    scopeText=label(rail,24,665,scopeName11(),muted);
-    lv_obj_set_width(scopeText,180);lv_obj_set_height(scopeText,42);
-    eventBadge=label(rail,24,710,"",teal);lv_obj_set_width(eventBadge,182);
-    foot=label(rail,24,766,"v" APP_VERSION,muted);
+    scopeText=label(rail,24,655,scopeName11(),muted);
+    lv_obj_set_width(scopeText,180);lv_obj_set_height(scopeText,40);
+    eventBadge=label(rail,24,698,"",teal);lv_obj_set_width(eventBadge,182);
+    // 目前時間與本機 IP 排成兩列，右側對齊。
+    rule=box(rail,24,741,182,1,0x254760,0);
+    clockText=label(rail,24,748,"",ink,16);
+    dateLabel=label(rail,0,750,"",muted);
+    ipName=label(rail,24,774,"Local IP",muted);
+    ipText=label(rail,0,774,"",ink);
+    for(auto o:{dateLabel,ipText}){
+        int y=lv_obj_get_style_y(o,LV_PART_MAIN);
+        lv_obj_align(o,LV_ALIGN_TOP_RIGHT,-14,y);
+    }
+    showClock(time(nullptr));showIp();
     area=box(root,0,0,1000,800,0x0a1525,0);
     sidebar();
     heading=label(area,0,28,"Dashboard",ink,28);
@@ -367,10 +381,8 @@ void create(){
     tableBox=box(area,0,330,1000,410,panel,0);
     statusLabel=label(area,0,762,"",muted);
     lv_obj_set_width(statusLabel,710);lv_obj_set_height(statusLabel,24);
-    pageBtn[0]=lv_obj_get_parent(button(area,758,750,58,LV_SYMBOL_LEFT,[](lv_event_t*){page--;render();}));
-    pager=label(area,829,762,"1 / 1");
+    pager=label(area,758,762,"");lv_obj_set_width(pager,242);
     lv_obj_set_style_text_align(pager,LV_TEXT_ALIGN_RIGHT,0);
-    pageBtn[1]=lv_obj_get_parent(button(area,942,750,58,LV_SYMBOL_RIGHT,[](lv_event_t*){page++;render();}));
     listTrack=nullptr;
     rack12::create();
     render();

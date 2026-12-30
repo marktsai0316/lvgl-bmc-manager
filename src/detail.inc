@@ -3,12 +3,21 @@ Inventory devices;
 extern map<string,string> lastPower;
 vector<Node> rows;
 Node selected;
+map<string,string> customNames; // 依 UUID 保存的自訂名稱，已納管的裝置另存於 alias
+string reportedName;            // 開啟詳情時 BMC 回報的名稱
+string shownName(const Node& n){
+    auto it=devices.find(n.uuid);
+    if(it!=devices.end())return it->second.alias.empty()?n.name:it->second.alias;
+    auto name=customNames.find(n.uuid);
+    return name==customNames.end()?n.name:name->second;
+}
 bool managedOnly=false,confirmRemove=false;
-lv_obj_t *detail=nullptr,*profileInput,*userInput,*passwordInput,*note,*saveSwitch,*submitBtn,*summary,*listBtn,*nameLabel,*renameBtn,*ledBtn;
+lv_obj_t *detail=nullptr,*profileInput,*userInput,*passwordInput,*note,*saveSwitch,*submitBtn,*summary,*listBtn,*nameLabel,*renameBtn,*ledBtn,*trustBtn,*removeBtn;
 lv_group_t* inputs;
 future<Device> pending;
 void draw();
 void configure113();
+void removeTrust(const string& endpoint);
 #include "monitor.inc"
 #include "controller_ui.inc"
 #include "rename_ui.inc"
@@ -18,6 +27,19 @@ void closeDetail(){
     lv_textarea_set_text(passwordInput,"");
     lv_obj_delete_async(detail);detail=nullptr;
     draw();
+}
+// 移除前的提示。取消憑證確認限管理員，其他帳號移除時保留。
+const char* removalHint(bool pinned,bool admin){
+    if(!pinned)return "Click Remove from list again to delete this local record. Saved passwords are kept.";
+    return admin?"Click Remove from list again to delete this local record and its certificate trust. Saved passwords are kept."
+                :"Click Remove from list again to delete this local record. Only an administrator can remove its certificate trust.";
+}
+// 先取消憑證確認。無法取消時擲出例外，裝置紀錄不變。
+void dropDevice(const string& uuid,const string& endpoint,bool pinned){
+    if(pinned)removeTrust(endpoint);
+    forgetDevice(uuid);customNames.erase(uuid);
+    lastPower.erase(uuid);streams.erase(uuid);devices.erase(uuid);
+    if(detail&&selected.uuid==uuid)closeDetail();
 }
 lv_obj_t* input(int x,int y,const char* title,string value,bool hidden=false){
     label(detail,x,y,title,muted);
@@ -35,15 +57,25 @@ lv_obj_t* input(int x,int y,const char* title,string value,bool hidden=false){
     bindLoginField(inputs,f);
     return f;
 }
+// 只有通過憑證驗證的裝置才能命名：指紋已確認，或目前的探索結果已驗證。
+bool canRename(const Node& n){
+    return permitted09('m',n.uuid)&&(!trust::find(n.endpoint).pin.empty()||
+        any_of(report.nodes.begin(),report.nodes.end(),[&](auto& x){return x.uuid==n.uuid&&x.endpoint==n.endpoint;}));
+}
 void showSummary(){
     auto it=devices.find(selected.uuid);
     powerShown=powerText(selected.uuid);summaryShown=summaryState(selected.uuid);
     controllerRows(summary,it==devices.end()?nullptr:&it->second,
         powerShown.empty()?"":lastPower[selected.uuid],powerLive(selected.uuid));
-    if(it!=devices.end())selected.name=displayName(it->second);
+    if(it!=devices.end())reportedName=it->second.node.name;
+    selected.name=reportedName;selected.name=shownName(selected);
     lv_label_set_text(nameLabel,selected.name.c_str());
-    lv_obj_set_hidden(renameBtn,it==devices.end()||!permitted09('m',selected.uuid));
+    lv_obj_set_hidden(renameBtn,!canRename(selected));
     lv_obj_set_hidden(ledBtn,it==devices.end()||!permitted09('p',selected.uuid));
+    // 只有以指紋確認過的端點才能取消，按鈕會佔用名稱右側的位置。
+    bool trusted=access09::user.can('a')&&!trust::find(selected.endpoint).pin.empty();
+    lv_obj_set_hidden(trustBtn,!trusted);
+    lv_obj_set_width(nameLabel,trusted?660:920);
 }
 lv_obj_t *savedLabel,*credentialDialog=nullptr;
 string currentProfile(){return lv_textarea_get_text(profileInput);}
@@ -63,6 +95,10 @@ void submit(bool save=false){
         return n.uuid==selected.uuid && n.endpoint==selected.endpoint;
     });
     if(found==report.nodes.end()){
+        for(auto& c:report.issues)if(c.endpoint==selected.endpoint){
+            lv_label_set_text(note,tr("Confirm the certificate in Discovery before signing in.").c_str());
+            return;
+        }
         lv_label_set_text(note,"This endpoint is outside the current discovery results. Rediscover before signing in.");
         return;
     }
@@ -136,6 +172,7 @@ void pollLogin(){
         if(!permitted09('m',d.node.uuid))throw runtime_error("Login access revoked");
         storeDevice(d);
         if(devices.count(d.node.uuid))d.alias=devices.at(d.node.uuid).alias;
+        else if(customNames.count(d.node.uuid))d.alias=customNames.at(d.node.uuid); // 沿用納管前的命名
         streams.erase(d.node.uuid);
         lastPower[d.node.uuid]=d.hostPower;
         devices[d.node.uuid]=d;
@@ -149,15 +186,15 @@ void pollLogin(){
 void pollRename(){
     if(renameDialog::poll()!=renameDialog::Save)return;
     try{
-        if(!permitted09('m',selected.uuid)||!devices.count(selected.uuid))throw runtime_error("Access restricted");
-        auto& d=devices.at(selected.uuid);
-        auto name=renameDialog::text==d.node.name?"":renameDialog::text;
-        if(name==d.alias)return;
+        if(!canRename(selected))throw runtime_error("Access restricted");
+        auto it=devices.find(selected.uuid);
+        auto name=renameDialog::text==reportedName?"":renameDialog::text,before=selected.name;
+        if((name.empty()?reportedName:name)==before)return;
         renameDevice(selected.uuid,name);
-        auto before=displayName(d);
-        d.alias=name;
-        logPower(0,{selected.uuid,selected.endpoint,d.user},"Rename device",before+" -> "+displayName(d));
+        if(name.empty())customNames.erase(selected.uuid);else customNames[selected.uuid]=name;
+        if(it!=devices.end())it->second.alias=name;
         showSummary();
+        logPower(0,{selected.uuid,selected.endpoint,it==devices.end()?"":it->second.user},"Rename device",before+" -> "+selected.name);
         lv_label_set_text(note,tr("Device name saved.").c_str());
     }catch(const exception& e){lv_label_set_text(note,tr(e.what()).c_str());}
 }
@@ -203,7 +240,7 @@ void pollLed(){
 }
 void openDetail(Node n){
     if(detail) return;
-    selected=n;resumeSensors=fromList=false;saveSwitch=nullptr;confirmRemove=false;
+    selected=n;reportedName=n.name;resumeSensors=fromList=false;saveSwitch=nullptr;confirmRemove=false;
     detail=box(lv_screen_active(),0,0,lv_pct(100),lv_pct(100),0x0a1525,0);
     button(detail,60,40,162,LV_SYMBOL_LEFT "   Device list",[](lv_event_t*){closeDetail();});
     button(detail,1010,40,210,"Sensors & history",[](lv_event_t*){fromList=false;openSensors();},true);
@@ -213,10 +250,11 @@ void openDetail(Node n){
     lv_label_set_long_mode(nameLabel,LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_size(nameLabel,920,lv_font_get_line_height(lang10::font(28)));
     renameBtn=lv_obj_get_parent(button(detail,1010,112,210,LV_SYMBOL_EDIT "   "+tr("Rename"),[](lv_event_t*){
-        if(pending.valid()||!devices.count(selected.uuid))return;
-        auto& d=devices.at(selected.uuid);
-        renameDialog::open(d.node.name,d.alias);
+        if(!pending.valid()&&canRename(selected))renameDialog::open(reportedName,selected.name==reportedName?"":selected.name);
     },false,false));
+    trustBtn=lv_obj_get_parent(button(detail,736,112,250,"Remove certificate trust",[](lv_event_t*){
+        if(!pending.valid())trustDialog::openRemoval(selected.endpoint,trust::find(selected.endpoint));
+    }));
     string source=n.announced?"SSDP + HTTPS":tr("Unknown");
     for(auto& entry:report.nodes)if(entry.uuid==n.uuid&&entry.endpoint==n.endpoint)
         source=entry.announced?"SSDP + HTTPS":"HTTPS";
@@ -225,14 +263,22 @@ void openDetail(Node n){
     summary=box(detail,60,230,540,460,panel);
     ledBtn=lv_obj_get_parent(button(detail,322,632,250,"Set indicator LED",[](lv_event_t*){openLed();}));
     showSummary();
-    if(devices.count(n.uuid)) button(detail,88,632,215,"Remove from list",[](lv_event_t*){
+    removeBtn=nullptr;
+    if(devices.count(n.uuid)) removeBtn=lv_obj_get_parent(button(detail,88,632,215,"Remove from list",[](lv_event_t*){
         if(pending.valid()) return;
         if(installing07(selected.uuid)){lv_label_set_text(note,tr("A firmware update is in progress.").c_str());return;}
         if(!permitted09('m',selected.uuid)||!access09::user.global()){lv_label_set_text(note,"Removal requires global device management");return;}
-        if(!confirmRemove){confirmRemove=true;lv_label_set_text(note,"Click Remove again to forget this local record. Shared credentials are kept.");return;}
-        try{forgetDevice(selected.uuid);lastPower.erase(selected.uuid);streams.erase(selected.uuid);devices.erase(selected.uuid);closeDetail();}
-        catch(const exception& e){lv_label_set_text(note,e.what());}
-    });
+        bool pinned=!trust::find(selected.endpoint).pin.empty(),admin=access09::user.can('a');
+        if(!confirmRemove){confirmRemove=true;lv_label_set_text(note,tr(removalHint(pinned,admin)).c_str());return;}
+        try{
+            auto uuid=selected.uuid,endpoint=selected.endpoint;
+            if(pinned&&admin)sensitive09('a',[uuid,endpoint]{dropDevice(uuid,endpoint,true);});
+            else dropDevice(uuid,endpoint,false);
+        }catch(const exception& e){
+            if(detail)lv_label_set_text(note,e.what());
+            else{status=e.what();draw();}
+        }
+    }));
     if(!access09::user.can('m')){
         label(detail,666,254,"Read only   /   Saved sensor history",teal,20);
         passwordInput=input(666,478,"","",true);

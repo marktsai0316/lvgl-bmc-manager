@@ -195,7 +195,10 @@ int main(int argc,char** argv){
         Schedule plan;
         plan.due=time(nullptr)+3600;plan.enabled=true;plan.id=1;plan.action="On";plan.targets={{first.uuid,first.endpoint,"operator"}};
         savePlan(plan);
-        renameDevice(first.uuid,u8"機房 A");renameDevice("missing","none");
+        renameDevice(first.uuid,u8"機房 A");
+        // 尚未納管的裝置也能命名，不會因此出現在清單。
+        renameDevice("found",u8"待上架");
+        verify09(loadNames()==map<string,string>{{first.uuid,u8"機房 A"},{"found",u8"待上架"}}&&loadDevices().size()==count);
         snapshot09("backup.sqlite");
         closeInventory();
         openInventory("restored.sqlite",true);
@@ -219,7 +222,8 @@ int main(int argc,char** argv){
         storeDevice(Device{first,"Test09","operator","Lab","2","OK"});
         verify09(loadDevices().at(first.uuid).alias==u8"機房 A");
         renameDevice(first.uuid,"");
-        verify09(displayName(loadDevices().at(first.uuid))==first.name);
+        verify09(displayName(loadDevices().at(first.uuid))==first.name&&loadNames().at("found")==u8"待上架");
+        renameDevice("found","");verify09(loadNames().empty());
         closeInventory();
         // 舊版備份沒有 managers、names、hosts、macs 與 details 資料表，還原後欄位為空。
         sqlite3* old=nullptr;

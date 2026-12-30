@@ -34,11 +34,11 @@ with tempfile.TemporaryDirectory() as tmp:
             raise RuntimeError(f"{args}: {result.stderr}")
         return result.stdout.strip()
 
-    def start(name):
+    def start(name, headers):
         folder = Path(tmp)/name
         folder.mkdir()
         config = folder/"nodes.json"
-        config.write_text(json.dumps(dict(count=1, base=18440, ssdp_off=[1], cert_names="IP:192.0.2.17")))
+        config.write_text(json.dumps(dict(count=1, base=18440, ssdp_off=[1], cert_names="IP:192.0.2.17", root_headers={"1": headers})))
         proc = subprocess.Popen([sys.executable, server, config], cwd=folder, env=env, stdout=subprocess.PIPE)
         if proc.stdout.readline().strip()!=b"READY":
             raise RuntimeError("Simulator failed to start")
@@ -48,12 +48,16 @@ with tempfile.TemporaryDirectory() as tmp:
         audit = folder/"sim.audit"
         return audit.read_text().splitlines().count("login") if audit.exists() else 0
 
-    first, proc = start("first")
+    first, proc = start("first", {"X-MANUFACTURER": "Lab Systems", "X-MODEL": "Lab-BMC"})
     try:
         run("login", device, endpoint, "fail")
         assert logins(first)==0
         shown, subject, until, saved = run("inspect", endpoint).split("|")
         assert shown==fingerprint(first) and subject and until and not saved
+        # 確認前就能顯示製造商與型號，但不儲存憑證，也不登入。
+        assert run("issue", endpoint)==f"{endpoint}|{shown}||Lab Systems|Lab-BMC"
+        assert not store.exists() and logins(first)==0
+        run("login", device, endpoint, "fail")
         assert run("probe", endpoint)==device and not store.exists()
         run("remember", endpoint)
         assert fingerprint(first) in store.read_text()
@@ -73,13 +77,16 @@ with tempfile.TemporaryDirectory() as tmp:
     finally:
         proc.terminate()
         proc.wait(timeout=5)
-    second, proc = start("second")
+    second, proc = start("second", {"X-MODEL": "Other-BMC"})
     try:
         assert fingerprint(second)!=fingerprint(first)
         run("login", device, endpoint, "fail")
         assert logins(second)==0
         shown, _, _, saved = run("inspect", endpoint).split("|")
         assert shown==fingerprint(second) and saved==fingerprint(first)
+        # 憑證變更時同樣只供顯示，已確認的公鑰不變。
+        assert run("issue", endpoint)==f"{endpoint}|{shown}|{saved}||Other-BMC"
+        assert store.read_text()==good and logins(second)==0
         # 即使新憑證受系統信任，仍以確認過的公鑰為準。
         (client/"test.pem").write_bytes((second/"test.pem").read_bytes())
         run("login", device, endpoint, "fail")
@@ -87,6 +94,13 @@ with tempfile.TemporaryDirectory() as tmp:
         run("remember", endpoint)
         run("login", device, endpoint, "ok")
         assert logins(second)==1
+        # 取消後只移除該端點，並立即恢復為未確認。
+        (client/"test.pem").unlink()
+        store.write_text(store.read_text()+good.splitlines()[1].replace(endpoint, "127.0.0.1:18442")+"\n")
+        run("forget", endpoint)
+        assert [x.split()[0] for x in store.read_text().splitlines()]==["BMC-TRUST-1", "127.0.0.1:18442"]
+        run("login", device, endpoint, "fail")
+        assert logins(second)==1 and run("issue", endpoint).split("|")[2]==""
     finally:
         proc.terminate()
         proc.wait(timeout=5)

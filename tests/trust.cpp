@@ -4,7 +4,8 @@
 using namespace std;
 string vault(string,string,const string&){return "";}
 void storeDevice(const Device&){}
-// inspect 端點：輸出指紋。remember 端點：模擬使用者確認。probe 端點：確認目前憑證可讀取服務根。
+// inspect 端點：輸出指紋。remember 端點：模擬使用者確認。forget 端點：取消確認。probe 端點：確認目前憑證可讀取服務根。
+// issue 端點：輸出探索清單在確認前會顯示的內容。
 // login UUID 端點 ok|fail：核對身分並登入，確認所有請求都比對已確認的公鑰。
 int main(int argc,char** argv){
     if(argc<3||!getenv("BMC_LAB_ONETIME")||!startNetwork())return 2;
@@ -24,10 +25,21 @@ int main(int argc,char** argv){
                 if(d.manager.type!="BMC"||d.manager.name!="Lab Manager"||d.manager.uuid.size()!=36)throw runtime_error("Manager fields missing");
             }catch(const exception&){if(expected)throw;}
             if(signedIn!=expected)throw runtime_error("Unexpected sign-in result");
+        }else if(mode=="issue"){
+            auto c=untrusted(endpoint);
+            // 重新檢查與確認憑證後，都保留先前的 SSDP 結果。
+            for(bool announced:{true,false}){
+                auto r=recheck(endpoint,false,announced);
+                Node n;
+                if(!r.nodes.empty()||r.issues.size()!=1||r.issues[0].announced!=announced||
+                   !probeCertificate(r.issues[0],n)||n.announced!=announced)throw runtime_error("SSDP result lost");
+            }
+            cout<<c.endpoint<<"|"<<c.cert.fingerprint<<"|"<<c.previous<<"|"<<c.maker<<"|"<<c.model<<endl;
         }else{
             auto cert=trust::inspect(endpoint);
             if(cert.pin.empty())throw runtime_error("No certificate");
             if(mode=="remember")trust::remember(endpoint,cert);
+            else if(mode=="forget"){trust::forget(endpoint);trust::forget("127.0.0.1:1");}
             else if(mode=="probe"){
                 Node n;
                 if(!probeCertificate({endpoint,cert,""},n)||n.uuid.empty())throw runtime_error("Probe failed");

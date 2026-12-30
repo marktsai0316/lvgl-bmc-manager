@@ -8,6 +8,7 @@
 #include <thread>
 #include <algorithm>
 #include "transport.h"
+#include "trust.h"
 #include "cJSON.h"
 #include <memory>
 #include <regex>
@@ -85,7 +86,7 @@ struct UploadBody;
 struct Client {
     Reply upload(const string& path,const string& type,UploadBody& body,unsigned long long length);
     string base;
-    TlsRoute route;
+    string pin; // 已確認的公鑰，存在時取代憑證鏈與名稱檢查
     bool lab;
     string token,location;
     // 分頁查詢字串只接受這些字元，避免夾帶其他路徑或標頭。
@@ -133,11 +134,10 @@ struct Client {
     }
     // 所有要求共用相同的憑證檢查。
     template<class Set> void secure(Set& set){
-        if(!route.pin.empty()){
-            set("PINNEDPUBLICKEY",route.pin.c_str());
+        if(!pin.empty()){
+            set("PINNEDPUBLICKEY",pin.c_str());
             set("SSL_VERIFYPEER",0L);set("SSL_VERIFYHOST",0L);
-        }else if(auto ca=lab?"test.pem":getenv("BMC_CA_FILE")) set("CAINFO",ca);
-        if(route.connect) set("CONNECT_TO",route.connect.get());
+        }else if(lab) set("CAINFO","test.pem");
     }
     static Reply accepted(Reply r,const string& path){
         if(r.code<200 || r.code>299) {
@@ -185,7 +185,7 @@ static Device verifyLogin(Node node,bool lab,string profile,string user,const st
     if(profile.empty() || user.empty()) throw runtime_error("Enter profile and username");
     if(!verifyRoot(node,lab)) throw runtime_error("Certificate, connection or device identity changed");
     auto session=make_shared<Client>();
-    auto& c=*session; c.route=tlsRoute(node.endpoint); c.base="https://"+c.route.authority; c.lab=lab;
+    auto& c=*session; c.pin=trust::find(node.endpoint).pin; c.base="https://"+node.endpoint; c.lab=lab;
     Json auth(cJSON_CreateObject(),cJSON_Delete);
     cJSON_AddStringToObject(auth.get(),"UserName",user.c_str());
     cJSON_AddStringToObject(auth.get(),"Password",password.c_str());

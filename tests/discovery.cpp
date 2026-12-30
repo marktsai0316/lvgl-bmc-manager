@@ -18,6 +18,11 @@ int main(int argc,char** argv){
             cout<<text<<" "<<s.lab<<" "<<s.first<<" "<<s.count<<endl;endNetwork();return 0;
         }catch(const invalid_argument&){endNetwork();return 3;}
     }
+    // --local 位址：輸出連往該位址時使用的本機位址。
+    if(argc==3&&string(argv[1])=="--local"){
+        if(!startNetwork())return 2;
+        cout<<localAddress(parseScope(string(argv[2])+"/32").first)<<endl;endNetwork();return 0;
+    }
     // --announce 端點：由標準輸入讀取一則 SSDP 回應，判斷是否為該端點的 Redfish 服務。
     if(argc==3&&string(argv[1])=="--announce"){
         string packet{istreambuf_iterator<char>(cin),{}};
