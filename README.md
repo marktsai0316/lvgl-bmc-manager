@@ -54,11 +54,13 @@ Windows 的 manager.exe 和 Demo.exe 內嵌 resources/icons/app.ico（16、24、
 
 ## v0.10.1 About
 
-側欄 About 開啟 960 x 640 視窗，分為總覽、系統資訊、元件、授權、SBOM 與更新。SBOM 顯示套件內附清單的 SHA-256，不會重新計算或比對檔案。第三方授權按鈕開啟 licenses 資料夾。使用 ui_check.exe --preview 可將離線繪製的繁中總覽儲存為 about-zh-TW.bmp。
+側欄 About 開啟 960 x 640 視窗，分為總覽、系統資訊、元件、授權、SBOM 與更新。SBOM 顯示各元件的版本、授權與檔案的 SHA-256，資料來自建置或打包時產生的清單，不會重新計算或比對檔案。第三方授權按鈕開啟 licenses 資料夾。使用 ui_check.exe --preview 可將離線繪製的繁中總覽儲存為 about-zh-TW.bmp。
 
 ## v0.10 About 與語言
 
-側欄 About 顯示版本、建置日期、Git 提交、執行環境及主程式授權狀態。複製資訊僅包含這些資料及元件版本。檢查更新會手動開啟 GitHub Releases，不會安裝更新。Windows 套件另附 licenses 與 sbom.cdx.json，僅供本機驗證，散布前需另行核對第三方授權。
+側欄 About 顯示版本、建置日期、Git 提交、執行環境及主程式授權狀態。複製資訊僅包含這些資料及元件版本。檢查更新會手動開啟 GitHub Releases，不會安裝更新。建置目錄與 Windows 套件都附有 licenses 與 sbom.cdx.json，`licenses/THIRD-PARTY.txt` 列出第三方元件、授權與原始碼位置。
+
+SBOM 與授權文件由 `cmake/sbom.py` 在建置時產生。新增或更換 DLL 時，在 `cmake/components.json` 登錄元件，並把授權原文放進 `resources/licenses`。打包後執行 `python cmake/sbom.py --check 套件資料夾`，有缺漏會列出並回傳錯誤。
 
 從 Settings → General → Language 選擇系統語言、英文、繁中、簡中、日文、韓文或法文。介面文字與訊息都已翻譯，BMC 提供的名稱、訊息與代碼保留原文。中日韓文需安裝對應系統字型，法文的重音字母使用隨附的 `resources/fonts/Montserrat-Medium.ttf`（SIL OFL 1.1，授權見同資料夾的 OFL.txt）。執行 ui_check.exe 可離線驗證六種語言及 About 畫面。
 
@@ -105,7 +107,8 @@ access_admin 不帶參數只顯示系統身分。全域 OS 管理員可新增 lo
 1. 解壓完整 Windows 套件，執行 Demo.exe。以 operator 與畫面當次密碼登入 Lab BMC 01 或 02，返回清單。
 2. 從側欄開啟 Remote console，在裝置旁按 Open，程式會讀取支援功能與目前狀態。Change device 可換另一台。03 至 10 不支援。
    實機模式會列出已納管裝置，按 Open web page 以瀏覽器開啟該台的 BMC 網頁，登入後使用網頁內建的遠端主控台。不必先在本程式登入，但需要主控台權限，每次開啟都記入稽核。網址只含 BMC 位址，不帶帳號或登入資料。在本程式確認過的憑證，瀏覽器仍可能顯示警告。
-   已登入的裝置可按 Check support，以唯讀方式檢查 BMC 是否透過 Redfish 回報遠端主控台、虛擬媒體與單次開機。顯示「未回報」時，BMC 網頁仍可能提供該功能。檢查不變更設定，結果不儲存。實機的虛擬媒體仍未開放。
+   已登入的裝置可按 Check support，以唯讀方式檢查 BMC 是否透過 Redfish 回報遠端主控台、序列主控台（SOL）、虛擬媒體與單次開機。顯示「未回報」時，BMC 網頁仍可能提供該功能。檢查不變更設定，結果不儲存。實機的虛擬媒體仍未開放。
+   序列主控台一列顯示 BMC 回報的連線方式，例如 SSH 或 IPMI，另列出 BMC 已啟用的服務與埠號。只有服務開啟不代表能連到主機的序列主控台，主機的 BIOS 也需要開啟序列埠重新導向。本程式尚未提供 SOL 連線。
    同一頁可設定單次開機。選項限 BMC 有列出的 PXE、CD / DVD、USB、硬碟與 BIOS 設定，確認後才送出並讀回，結果記入稽核。設定只影響主機下一次開機，程式不會重新啟動主機。Clear boot once 可取消。BMC 已設定永久開機覆寫時不變更。需要設定權限。
 3. Open in browser 開啟外部 HTML5 展示頁。模擬器只在回送介面提供此頁，鍵盤與滑鼠事件只在分頁內顯示，沒有遠端影像串流或主機控制。關閉 Demo 後請一併關閉分頁。
 4. Mount rescue.iso 或 Mount boot.img → Confirm change。模擬器只記錄唯讀範例映像的掛載狀態，不下載檔案。切換前先 Eject 並確認。Cancel 取消尚未送出的操作。

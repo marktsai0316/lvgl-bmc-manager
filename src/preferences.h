@@ -95,7 +95,7 @@ inline bool saveRange(const string& text){
     filesystem::remove(tmp,ec);return false;
 }
 inline double temperature(double c){return saved[Temp]?c*1.8+32:c;}
-inline string unit(){return saved[Temp]?"F":"C";}
+inline string unit(){return saved[Temp]?"\u00b0F":"\u00b0C";}
 inline int color(int c){
     if(!saved[Theme])return c;
     switch(c){

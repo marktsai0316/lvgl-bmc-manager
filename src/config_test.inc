@@ -314,7 +314,7 @@ capture06("accounts.bmp");
             support08.target=home;support08.ready=false;powerMessage.clear();inspect(id+" remote checking");
             support08.ready=true;support08.at=1798549200;
             for(auto state:{"Supported","Disabled on the BMC","Options not listed","No standard insert action","No permission or license","Read failed","Not reported"}){
-                support08.found={{state,"KVMIP"},{state,"CD, DVD, USBStick / HTTPS, NFS"},{state,""}};inspect(id+" remote support "+state);
+                support08.found={{state,"KVMIP"},{state,"CD, DVD, USBStick / HTTPS, NFS"},{state,""},{},{state,"SSH 2200, IPMI, Telnet"},"SSH 22, IPMI 623, Telnet 23"};inspect(id+" remote support "+state);
             }
             powerMessage="The BMC denied access: HTTP 401";inspect(id+" remote denied");
             if(id!="en-US"&&say06(powerMessage)==powerMessage)return 306;
@@ -328,7 +328,7 @@ capture06("accounts.bmp");
             support08.found.once={"/redfish/v1/Systems/Host","Continuous","Pxe","UEFI",rc::choices};inspect(id+" boot permanent");
             support08.found.once.enabled="Once";
             for(auto& choice:rc::choices){support08.found.once.target=support08.review=choice;inspect(id+" boot "+choice);}
-            support08.found={{"Supported","KVMIP"},{"No permission or license",""},{"Supported","Pxe, Cd, Usb, Hdd, BiosSetup"},{"/redfish/v1/Systems/Host","Once","Cd","UEFI",rc::choices}};
+            support08.found={{"Supported","KVMIP"},{"No permission or license",""},{"Supported","Pxe, Cd, Usb, Hdd, BiosSetup"},{"/redfish/v1/Systems/Host","Once","Cd","UEFI",rc::choices},{"Supported","SSH, IPMI"},"SSH 22, IPMI 623"};
             support08.review="Pxe";powerMessage="Review the target and change before confirming.";
             inspect(id+" remote support");capture06(("remote-"+id+"-support.bmp").c_str());leaveSupport08();
             scope.lab=true;powerMessage="Choose a signed-in device.";
@@ -593,6 +593,9 @@ if(powerMessage!="Verified by readback."||clockGap06(snapshot06.rows.at(0).info)
             if(!drawn||support08.ready||!support08.target.uuid.empty())return 300;
             if(a.console.state!="Supported"||a.console.detail!="KVMIP"||a.media.state!="Supported"||a.media.detail!="CD, DVD / HTTPS, NFS"||a.boot.state!="Supported"||a.boot.detail!="Cd, Usb, Pxe")return 301;
             if(b.console.state!="Supported"||b.media.state!="No standard insert action"||b.media.detail!="CD, DVD"||b.boot.state!="Supported")return 302;
+            // 序列主控台：第 1 台由 Manager 列出，第 2 台由 System 逐項列出，只顯示啟用的方式。
+            if(a.serial.state!="Supported"||a.serial.detail!="SSH, IPMI"||a.services!="SSH 22, IPMI 623")return 334;
+            if(b.serial.state!="Supported"||b.serial.detail!="SSH 2200"||b.services!="SSH 22")return 335;
             if(powerLogs(0).size()!=logs||powerLogs(0)[0]!=last)return 303; // 只讀取，不留下操作紀錄
             for(auto n:report.nodes){
                 auto port=n.endpoint.substr(n.endpoint.size()-5);
@@ -600,6 +603,8 @@ if(powerMessage!="Verified by readback."||clockGap06(snapshot06.rows.at(0).info)
                 atomic_bool halt{false};
                 auto r=authenticate(n,true,"Lab","operator",labCode(),false).remoteSupport(halt);
                 if(port=="18443"&&(r.console.state!="Disabled on the BMC"||r.media.state!="No permission or license"||r.boot.state!="Supported"||r.boot.detail!="Pxe, Cd, Usb, Hdd, BiosSetup, UefiBootNext"))return 304;
+                if(port=="18443"&&(r.serial.state!="Disabled on the BMC"||r.serial.detail!="SSH, IPMI"))return 336;
+                if(port=="18444"&&(r.serial.state!="Not reported"||!r.serial.detail.empty()||r.services!="SSH 22"))return 337; // 只開放 SSH 不算支援
                 if(port=="18444"&&(r.console.state!="Not reported"||r.media.state!="Not reported"||r.boot.state!="Options not listed"||!r.once.options.empty()))return 305;
             }
             // 單次開機：未確認不送出，成功後讀回，再清除。

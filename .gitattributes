@@ -1,0 +1,2 @@
+# 授權原文維持原樣，不轉換換行也不檢查空白
+resources/licenses/** -text -whitespace

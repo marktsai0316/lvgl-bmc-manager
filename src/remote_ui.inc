@@ -173,17 +173,19 @@ bool renderSupport08(){
     line04(22,112,956,displayName(it->second)+" / "+v.target.endpoint+(v.ready?" / "+dateText(v.at):""),teal);
     if(!v.ready){label(p,22,175,"Checking remote functions...",ink,20);return true;}
     act(336,690,170,"Check again",[]{check08(support08.target);});
-    const pair<const char*,const rc::Feature*> rows[]={{"Remote console",&v.found.console},{"Virtual media",&v.found.media},{"Boot once",&v.found.boot}};
-    int y=146;
+    auto serial=v.found.serial;
+    if(!v.found.services.empty())serial.detail+=(serial.detail.empty()?"":"   /   ")+tr("BMC services on")+": "+v.found.services;
+    const pair<const char*,const rc::Feature*> rows[]={{"Remote console",&v.found.console},{"Serial console (SOL)",&serial},{"Virtual media",&v.found.media},{"Boot once",&v.found.boot}};
+    int y=140;
     for(auto& [name,f]:rows){
-        auto row=box(p,22,y,956,54,0x192e45,6);
-        label(row,16,14,name,ink,20);
+        auto row=box(p,22,y,956,44,0x192e45,6);
+        label(row,16,9,name,ink,20);
         bool good=f->state=="Supported",none=f->state=="Not reported";
-        auto state=label(row,300,6,tr(f->state),good?teal:none?muted:0xffbb76);
+        auto state=label(row,300,2,tr(f->state),good?teal:none?muted:0xffbb76);
         lv_obj_set_size(state,630,20);lv_label_set_long_mode(state,LV_LABEL_LONG_MODE_DOTS);
-        auto detail=label(row,300,28,f->detail.empty()?string("-"):f->detail,f->detail.empty()?muted:ink);
+        auto detail=label(row,300,22,f->detail.empty()?string("-"):f->detail,f->detail.empty()?muted:ink);
         lv_obj_set_size(detail,630,20);lv_label_set_long_mode(detail,LV_LABEL_LONG_MODE_DOTS);
-        y+=60;
+        y+=48;
     }
     renderBoot08();
     line04(22,622,956,tr("Not reported means the BMC does not list it through Redfish. Its web page may still offer it."),muted);

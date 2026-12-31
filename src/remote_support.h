@@ -17,6 +17,8 @@ struct Boot {
 struct Report {
     Feature console,media,boot;
     Boot once;
+    Feature serial; // 序列主控台（SOL）
+    std::string services; // BMC 已啟用的連線服務與埠號，不代表能連到主機的序列主控台
 };
 using Read=std::function<Report(const std::atomic_bool&)>;
 struct BootResult {

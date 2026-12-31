@@ -1,6 +1,10 @@
 #include "preferences.h"
 #define SDL_MAIN_HANDLED
 #include "language.h"
+#include "open_external.h"
+#include <atomic>
+#include <memory>
+#include <thread>
 #include <iostream>
 #include <codecvt>
 #include <locale>
@@ -168,10 +172,65 @@ int main(int argc,char** argv){
             lv_refr_now(display);
             check(about::current==i);
             bounds(bounds,pane);
+#ifdef _WIN32
+            if(i==3&&filesystem::exists(base()/"licenses")){
+                // 開啟資料夾時畫面不等待，給 Windows 的是路徑而不是 file:// 網址。
+                static vector<string> asked;static atomic<bool> release;
+                auto kept=opener10;
+                auto press=[]{lv_obj_send_event(lv_obj_get_child(about::body,-1),LV_EVENT_CLICKED,nullptr);};
+                auto finish=[]{release=true;while(opening10){pollOpen10();SDL_Delay(1);}};
+                asked.clear();release=false;
+                opener10=[](const string& t){asked.push_back(t);while(!release)SDL_Delay(1);return true;};
+                auto begin=SDL_GetTicks();press();
+                check(SDL_GetTicks()-begin<200&&opening10&&string(lv_label_get_text(feedback10))==tr("Opening..."));
+                press();pollOpen10();check(opening10!=nullptr);
+                bounds(bounds,pane);finish();
+                check(asked.size()==1&&asked[0]==(base()/"licenses").make_preferred().u8string()&&asked[0].find("file:")==string::npos);
+                check(string(lv_label_get_text(feedback10)).empty());
+                opener10=[](const string&){return false;};
+                press();finish();
+                check(string(lv_label_get_text(feedback10))==tr("Cannot open link"));
+                opener10=kept;
+            }
+#endif
             if(i==4){
                 auto list=lv_obj_get_child(about::body,3);
                 bool bundled=filesystem::exists(base()/"sbom.cdx.json");
                 check(lv_obj_get_child_count(list)>=(bundled?3u:1u));
+                if(bundled){
+                    auto shows=[&](const char* part){
+                        for(uint32_t n=0;n<lv_obj_get_child_count(list);n++)
+                            if(string(lv_label_get_text(lv_obj_get_child(list,n))).find(part)!=string::npos)return true;
+                        return false;
+                    };
+                    check(shows("LVGL   9.")&&shows("OFL-1.1")&&shows("FontAwesome"));
+                    // 捲軸可拖曳與滾輪捲動，並停在清單兩端。
+                    using namespace about;
+                    check(bomTrack&&bomRoom()>0&&lv_obj_get_y(bomThumb)==0);
+                    static lv_point_t mouse;static bool down;
+                    auto pointer=lv_indev_create();
+                    lv_indev_set_type(pointer,LV_INDEV_TYPE_POINTER);lv_indev_set_display(pointer,display);
+                    lv_indev_set_read_cb(pointer,[](lv_indev_t*,lv_indev_data_t* d){d->point=mouse;d->state=down?LV_INDEV_STATE_PRESSED:LV_INDEV_STATE_RELEASED;});
+                    lv_area_t bar;lv_obj_get_coords(bomTrack,&bar);
+                    auto at=[&](int y,bool press){mouse={bar.x1+4,y};down=press;lv_indev_read(pointer);};
+                    auto place=[]{lv_obj_update_layout(bomTrack);return int(lv_obj_get_y(bomThumb));};
+                    const int free=lv_obj_get_height(bomTrack)-lv_obj_get_height(bomThumb);
+                    at(bar.y1+2,true);check(lv_obj_get_scroll_top(list)==0);
+                    at(bar.y1+2+free/2,true);
+                    check(abs(lv_obj_get_scroll_top(list)-bomRoom()/2)<=bomRoom()/free+1&&abs(place()-free/2)<=1);
+                    at(5000,true);check(lv_obj_get_scroll_bottom(list)==0&&place()==free);
+                    at(5000,false);wheelBom(1);check(lv_obj_get_scroll_bottom(list)==72);
+                    wheelBom(-9);check(lv_obj_get_scroll_bottom(list)==0);
+                    scrollBom(-50);check(lv_obj_get_scroll_top(list)==0&&place()==0);
+                    lv_indev_delete(pointer);
+                    scrollBom(bomRoom()/3);
+                    if(argc==2&&string(argv[1])=="--preview"&&id=="zh-TW"){
+                        lv_refr_now(display);
+                        auto image=SDL_CreateRGBSurfaceWithFormatFrom(&screen[80][160],960,640,32,1440*4,SDL_PIXELFORMAT_RGB888);
+                        check(image&&SDL_SaveBMP(image,"sbom-zh-TW.bmp")==0);
+                        SDL_FreeSurface(image);
+                    }
+                }
             }
         }
         lv_obj_send_event(about::closeButton,LV_EVENT_CLICKED,nullptr);

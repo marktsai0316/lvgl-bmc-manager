@@ -6,13 +6,17 @@
 #include <SDL.h>
 #include <lvgl.h>
 #include "language.h"
+#include "open_external.h"
 #include "build_info.h"
 using lang10::tr;
 extern "C" const char* OpenSSL_version(int);
 #include "manage.h"
 #include "access.h"
 #include "cJSON.h"
+#include <atomic>
 #include <future>
+#include <memory>
+#include <thread>
 #include <mutex>
 #include <filesystem>
 #include <fstream>
@@ -587,11 +591,12 @@ int runGui(bool smoke){
             powerDirty=true;
         }
         arrange11();
-        pollTrust();pollLogin();pollRename();pollLed();pollAccount06();pollIp();tickClock();
+        pollTrust();pollLogin();pollRename();pollLed();pollAccount06();pollIp();tickClock();pollOpen10();
         int turns=wheelTurns.exchange(0);
         bool deviceList=dash11::listTrack&&!dash11::menuOpen()&&!detail&&!powerPanel&&!settings::overlay&&!about10&&!trustDialog::shade;
         bool eventList=listBar::events&&powerPanel&&!menuOpen05()&&openedEvent.empty()&&!clearOpen05()&&!about10&&!trustDialog::shade&&!settings::overlay;
         if(turns&&powerPanel&&menuOpen05())scrollMenu05(turns);
+        if(turns&&about10&&!exitDialog::shade&&!trustDialog::shade)about::wheelBom(turns);
         if(turns&&((monitor&&rowBox)||deviceList||eventList)&&!exitDialog::shade&&!listBar::held)
             listBar::move(listBar::top-turns*(deviceList&&dash11::view==dash11::Home?1:3)); // 儀表板只顯示 3 台，一次捲一台
         pollStreams();tickFeeds();tickPower();

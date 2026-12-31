@@ -178,7 +178,7 @@ void testDashboard11(){
     expect(unknown.link=="Unknown"&&unknown.health=="Unknown"&&unknown.cpu=="-"&&unknown.power=="-");
     auto critical=summarize({"Y","Test","",false},"","",true,false,"OK",
         {{"Fan","Fan","RPM",400,800,500,true},{"CPU","CPU","C",85,80,90}},1);
-    expect(critical.health=="Critical"&&critical.fan=="400"&&critical.cpu=="85 C");
+    expect(critical.health=="Critical"&&critical.fan=="400"&&critical.cpu=="85 \u00b0C");
     Sensor cpu{"CPU","CPU","C",50,80,90},slot{"Slot","CPU slot","RPM"},silent{"Silent","Silent","C"};
     Sensor code{"Log","Fan log","",128},rail{"Rail","Rail","V",2.95,3.6,3.7,false,3,2.9};
     slot.fixed="Absent";code.fixed="Code";

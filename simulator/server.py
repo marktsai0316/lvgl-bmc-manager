@@ -132,7 +132,9 @@ def hardware(n):
 def console_links(n,parent):
     """遠端功能：第 1 台在 Manager，第 2 台在 System 且沒有標準插入動作，第 3 台停用主控台並拒絕讀取媒體，第 4 台起不提供。"""
     if n>3 or parent!=(system_uri if n==2 else manager_uri):return {}
-    return {'GraphicalConsole':{'ServiceEnabled':n!=3,'MaxConcurrentSessions':2,'ConnectTypesSupported':['KVMIP']},'VirtualMedia':{'@odata.id':parent+'/VirtualMedia'}}
+    serial={'ServiceEnabled':n!=3,'MaxConcurrentSessions':1,'ConnectTypesSupported':['SSH','IPMI']}
+    if n==2:serial={'MaxConcurrentSessions':1,'SSH':{'ServiceEnabled':True,'Port':2200},'IPMI':{'ServiceEnabled':False,'Port':623}}
+    return {'SerialConsole':serial,'GraphicalConsole':{'ServiceEnabled':n!=3,'MaxConcurrentSessions':2,'ConnectTypesSupported':['KVMIP']},'VirtualMedia':{'@odata.id':parent+'/VirtualMedia'}}
 def hardware_links(n,parent):
     """資源底下第一層的連結。"""
     found={}
@@ -524,7 +526,7 @@ class Service(http.server.BaseHTTPRequestHandler):
             if found is not None:return found
         net=manager_uri+'/EthernetInterfaces'
         if self.path==manager_uri+'/NetworkProtocol':
-            return {'Id':'NetworkProtocol','NTP':{'ProtocolEnabled':self.server.config['ntp'],'NTPServers':self.server.config['servers'],'Port':123}}
+            return {'Id':'NetworkProtocol','SSH':{'ProtocolEnabled':True,'Port':22},'IPMI':{'ProtocolEnabled':self.server.server_port-cfg['base']==1,'Port':623},'NTP':{'ProtocolEnabled':self.server.config['ntp'],'NTPServers':self.server.config['servers'],'Port':123}}
         accounts='/redfish/v1/AccountService/Accounts'
         registry='/redfish/v1/Registries'
         def members(items):

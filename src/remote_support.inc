@@ -1,4 +1,4 @@
-// 唯讀偵測遠端主控台、虛擬媒體與單次開機，只送出 GET。
+// 唯讀偵測遠端主控台、序列主控台、虛擬媒體與單次開機，只送出 GET。
 static rc::Report readRemoteSupport(Client& c,const Node& node,const string& host,const atomic_bool& stop){
     if(!verifyRoot(node,c.lab))throw runtime_error("Device identity or TLS changed");
     rc::Report out;
@@ -56,6 +56,40 @@ static rc::Report readRemoteSupport(Client& c,const Node& node,const string& hos
         if(cJSON_IsFalse(enabled))keep(out.console,"Disabled on the BMC",join(types));
         else if(cJSON_IsTrue(enabled)||!types.empty())keep(out.console,"Supported",join(types));
     };
+    // 序列主控台：Manager 列出連線方式，System 逐項列出是否啟用與埠號。
+    const vector<string> methods={"SSH","IPMI","Telnet","WebSocket"};
+    auto port=[&](cJSON* o){
+        auto v=item(o,"Port");
+        return cJSON_IsNumber(v)&&v->valuedouble>=1&&v->valuedouble<=65535?" "+to_string(int(v->valuedouble)):string();
+    };
+    auto serial=[&](cJSON* parent){
+        auto s=item(parent,"SerialConsole");
+        if(!cJSON_IsObject(s))return;
+        vector<string> types,on,off;names(item(s,"ConnectTypesSupported"),types);
+        for(auto& name:methods){
+            auto one=item(s,name.c_str());
+            if(cJSON_IsObject(one))(cJSON_IsFalse(item(one,"ServiceEnabled"))?off:on).push_back(name+port(one));
+        }
+        // 兩種寫法都有時，以逐項列出的啟用狀態與埠號為準。
+        for(auto& name:types)if(!cJSON_IsObject(item(s,name.c_str())))on.push_back(name);
+        auto enabled=item(s,"ServiceEnabled");
+        if(cJSON_IsFalse(enabled)||(on.empty()&&!off.empty())){
+            on.insert(on.end(),off.begin(),off.end());
+            keep(out.serial,"Disabled on the BMC",join(on));
+        }else if(cJSON_IsTrue(enabled)||!on.empty())keep(out.serial,"Supported",join(on));
+    };
+    auto services=[&](cJSON* manager){
+        auto path=link(manager,"NetworkProtocol");
+        if(path.empty()||!out.services.empty())return;
+        attempt({},[&]{
+            auto doc=c.get(path);vector<string> open;
+            for(auto name:{"SSH","IPMI","Telnet"}){
+                auto one=item(doc.get(),name);
+                if(cJSON_IsTrue(item(one,"ProtocolEnabled")))open.push_back(name+port(one));
+            }
+            out.services=join(open);
+        });
+    };
     vector<string> kinds,protocols;
     auto media=[&](cJSON* parent){
         members(link(parent,"VirtualMedia"),{&out.media},[&](cJSON* o){
@@ -67,9 +101,9 @@ static rc::Report readRemoteSupport(Client& c,const Node& node,const string& hos
     };
     try{
         auto root=c.get("/redfish/v1/");
-        members(link(root.get(),"Managers"),{&out.console,&out.media},[&](cJSON* m){console(m);media(m);});
-        members(link(root.get(),"Systems"),{&out.console,&out.media,&out.boot},[&](cJSON* s){
-            console(s);media(s);
+        members(link(root.get(),"Managers"),{&out.console,&out.media,&out.serial},[&](cJSON* m){console(m);serial(m);media(m);services(m);});
+        members(link(root.get(),"Systems"),{&out.console,&out.media,&out.boot,&out.serial},[&](cJSON* s){
+            console(s);serial(s);media(s);
             auto boot=item(s,"Boot");
             vector<string> targets;names(item(boot,"BootSourceOverrideTarget@Redfish.AllowableValues"),targets);
             if(!targets.empty())keep(out.boot,"Supported",join(targets));
