@@ -115,13 +115,13 @@ std::string imeComposition(){
 #endif
     return out;
 }
-std::shared_ptr<FilePick> chooseFile(){
+std::shared_ptr<FilePick> chooseFile(bool folder,const std::filesystem::path& start){
 #ifdef _WIN32
     auto window=SDL_GetWindowFromID(windowId);
     SDL_SysWMinfo info{};SDL_VERSION(&info.version);
     if(!window||!SDL_GetWindowWMInfo(window,&info)||info.subsystem!=SDL_SYSWM_WINDOWS)return nullptr;
     auto pick=std::make_shared<FilePick>();
-    std::thread([pick,owner=info.info.win.window]{
+    std::thread([pick,folder,start,owner=info.info.win.window]{
         CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED|COINIT_DISABLE_OLE1DDE);
         // GetOpenFileName 在瀏覽資料夾時會改變整個程式的工作目錄，使相對路徑的憑證檔無法讀取，因此不使用。
         IFileOpenDialog* ask=nullptr;
@@ -129,8 +129,14 @@ std::shared_ptr<FilePick> chooseFile(){
             FILEOPENDIALOGOPTIONS options=0;
             IShellItem* item=nullptr;
             PWSTR path=nullptr;
+            IShellItem* from=nullptr;
+            if(!start.empty()&&SUCCEEDED(SHCreateItemFromParsingName(start.c_str(),nullptr,IID_PPV_ARGS(&from)))){
+                ask->SetFolder(from);
+                from->Release();
+            }
+            const auto kind=folder?FOS_PICKFOLDERS|FOS_PATHMUSTEXIST:FOS_FILEMUSTEXIST;
             if(SUCCEEDED(ask->GetOptions(&options))&&
-               SUCCEEDED(ask->SetOptions(options|FOS_NOCHANGEDIR|FOS_FORCEFILESYSTEM|FOS_FILEMUSTEXIST|FOS_DONTADDTORECENT))&&
+               SUCCEEDED(ask->SetOptions(options|FOS_NOCHANGEDIR|FOS_FORCEFILESYSTEM|FOS_DONTADDTORECENT|kind))&&
                SUCCEEDED(ask->Show(owner))&&SUCCEEDED(ask->GetResult(&item))&&
                SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH,&path)))pick->path=std::filesystem::path(path);
             CoTaskMemFree(path);
@@ -142,6 +148,7 @@ std::shared_ptr<FilePick> chooseFile(){
     }).detach();
     return pick;
 #else
+    (void)folder;(void)start;
     return nullptr;
 #endif
 }

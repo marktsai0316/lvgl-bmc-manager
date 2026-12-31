@@ -3,6 +3,13 @@
 namespace access09 {string osIdentity(){return "os:offline";}}
 namespace fixture113 {
 string exportDir,local09;
+// 代替系統的選擇資料夾視窗。
+struct FilePick {atomic_bool done{false};filesystem::path path;};
+filesystem::path picked;
+shared_ptr<FilePick> chooseFile(bool folder,const filesystem::path&){
+    if(!folder)throw runtime_error("Unexpected file dialog");
+    auto pick=make_shared<FilePick>();pick->path=picked;pick->done=true;return pick;
+}
 bool testing=false,finished=false,desktop05=true,sound05=false,quitting=false;
 atomic_bool minimized113{false},wantExit{false};
 atomic<Uint32> activity113{0};
@@ -91,6 +98,33 @@ void testSettingsRuntime(const filesystem::path& tmp){
     check(text.find(APP_VERSION)!=string::npos&&text.find("os:offline")==string::npos);
     in.close();settings::close();lv_obj_clean(lv_screen_active());
 
+    {
+        // 儲存資料夾：選擇、取消、套用、重新載入、恢復預設，以及資料夾不存在。
+        auto place=filesystem::absolute(tmp/filesystem::u8path(u8"匯出 files"));
+        filesystem::create_directory(place);
+        auto run=[&](settings::Request r){settings::request=r;tickSettings113(w);tickSettings113(w);};
+        auto shown=[]{return string(lv_label_get_text(settings::folderText));};
+        ui();openSettings113();
+        check(prefs::savedFolder.empty()&&prefs::exportFile("base/","a.csv")=="base/a.csv"&&!shown().empty());
+        picked.clear();run(settings::PickFolder);check(!prefs::edited());
+        picked=place;run(settings::PickFolder);
+        check(prefs::folderDraft==place.u8string()&&prefs::edited()&&prefs::savedFolder.empty()&&lv_obj_is_clickable(lv_obj_get_parent(settings::apply)));
+        run(settings::Apply);
+        check(settings::overlay&&prefs::savedFolder==place.u8string()&&!prefs::edited()&&filesystem::is_empty(place));
+        run(settings::Diagnostic);check(filesystem::exists(place/"diagnostics.txt"));
+        check(string(lv_label_get_text(settings::message)).find("diagnostics.txt")!=string::npos);
+        settings::close();prefs::savedFolder.clear();initSettings113(w);check(prefs::savedFolder==place.u8string());
+        // 資料夾被移除後不改存到別處，新選的資料夾無法使用時也不套用。
+        filesystem::remove_all(place);
+        try{prefs::exportFile("base/","a.csv");check(false);}catch(const runtime_error& e){check(string(e.what()).find("Save folder not found")==0);}
+        openSettings113();picked=place/"none";run(settings::PickFolder);run(settings::Apply);
+        check(prefs::savedFolder==place.u8string()&&tr("Cannot write to the save folder.")==lv_label_get_text(settings::message));
+        prefs::reset();check(prefs::folderDraft.empty());prefs::revert();
+        prefs::folderDraft.clear();run(settings::Accept);
+        check(!settings::overlay&&prefs::savedFolder.empty()&&!filesystem::exists(prefs::folderFile()));
+        for(auto bad:{"relative/path\n","","..\n"}){ofstream(prefs::folderFile())<<bad;prefs::loadFolder();check(prefs::savedFolder.empty());}
+        filesystem::remove(prefs::folderFile());lv_obj_clean(lv_screen_active());
+    }
     check(!prefs::rangeAllowed&&!filesystem::exists(prefs::rangeFile()));
     // 預設掃描範圍：儲存、重新載入、拒絕無效內容，啟動參數優先。
     auto before=rangeName;

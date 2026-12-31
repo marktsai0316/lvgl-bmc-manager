@@ -3,12 +3,12 @@ namespace settings {
 using namespace prefs;
 const char* names[]={"General","Display","Discovery","Monitoring","Notifications","Security","User management","Database","Advanced"};
 const char* icons[]={LV_SYMBOL_SETTINGS,LV_SYMBOL_IMAGE,LV_SYMBOL_REFRESH,LV_SYMBOL_CHARGE,LV_SYMBOL_BELL,LV_SYMBOL_KEYBOARD,LV_SYMBOL_LIST,LV_SYMBOL_SAVE,LV_SYMBOL_EDIT};
-lv_obj_t *overlay=nullptr,*page,*nav[9],*apply,*ok,*cancel,*resetButton,*message,*controls[Count],*interval,*rangeField=nullptr;
+lv_obj_t *overlay=nullptr,*page,*nav[9],*apply,*ok,*cancel,*resetButton,*message,*controls[Count],*interval,*rangeField=nullptr,*folderText=nullptr;
 int tab=0;
 bool dirty=false;
-enum Request {None,Apply,Accept,BackupNow,Diagnostic,ToDevices,ToSensors};
+enum Request {None,Apply,Accept,BackupNow,Diagnostic,PickFolder,ToDevices,ToSensors};
 Request request=None;
-string range,identity,role,group;
+string range,identity,role,group,dataFolder;
 bool simulation=true;
 vector<string> users;
 int userPage=0;
@@ -62,7 +62,7 @@ void setting(int k,int y){
     }else{
         o=lv_switch_create(page);lv_obj_set_pos(o,586,y+6);lv_obj_set_size(o,56,28);
         lv_obj_set_style_bg_color(o,lv_color_hex(color(teal)),LV_PART_INDICATOR|LV_STATE_CHECKED);
-        lv_obj_set_style_bg_color(o,lv_color_hex(0x456581),0);
+        lv_obj_set_style_bg_color(o,lv_color_hex(color(0x456581)),0);
         if(changes[k])lv_obj_add_state(o,LV_STATE_CHECKED);
     }
     controls[k]=o;
@@ -89,6 +89,15 @@ void rangeSetting(int y){
     lv_textarea_set_text(rangeField,rangeDraft.c_str());
     if(!rangeAllowed)lv_obj_add_state(rangeField,LV_STATE_DISABLED);
 }
+// 事件、感測器、BIOS 與診斷資訊的匯出位置。備份仍在資料目錄，還原時才找得到。
+void folderSetting(int y){
+    label(page,12,y+10,"Save folder",ink);
+    button(page,380,y,152,"Choose folder",[](lv_event_t*){request=PickFolder;});
+    button(page,540,y,102,"Use default",[](lv_event_t*){folderDraft.clear();dirty=true;feedback("");});
+    folderText=label(page,12,y+48,folderDraft.empty()?dataFolder:folderDraft,folderDraft.empty()?muted:teal);
+    lv_obj_set_size(folderText,630,20);
+    lv_label_set_long_mode(folderText,LV_LABEL_LONG_MODE_DOTS);
+}
 // 點選欄位後才接收文字。Esc 還原為已儲存的範圍，按「套用」或「確定」才會存檔。
 void key(const SDL_Event& e){
     if(!rangeField||!rangeAllowed||request!=None||!lv_obj_has_state(rangeField,LV_STATE_FOCUSED))return;
@@ -111,10 +120,11 @@ void render(){
     }
     label(page,12,8,names[tab],ink,28);
     int y=78;
-    for(int k=0;k<Count;k++)if(fields[k].tab==tab){setting(k,y);y+=56;}
+    for(int k=0;k<Count;k++)if(fields[k].tab==tab){setting(k,y);y+=tab?56:50;}
     auto note=[&](string s){
         auto t=label(page,12,y+6,tr(s),muted);lv_obj_set_width(t,633);y+=56;
     };
+    if(tab==0)folderSetting(y);
     if(tab==2){
         rangeSetting(y);y+=56;
         note(tr("Current scan range")+"   /   "+tr(range));

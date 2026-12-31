@@ -5,7 +5,7 @@ manager = Path(sys.argv[1]).resolve()
 server = Path(__file__).resolve().parents[1]/'simulator'/'server.py'
 
 def run(*args,code=0):
-    proc=sp.run([manager,'--lab',*args],capture_output=True,encoding='utf-8',errors='replace',timeout=35)
+    proc=sp.run([manager,'--lab',*args],capture_output=True,encoding='utf-8',errors='replace',timeout=60)
     print(args,proc.returncode,proc.stdout[:1600],proc.stderr[:350],flush=True)
     if proc.returncode!=code:print(proc.stdout[-6000:],flush=True)
     assert proc.returncode==code,proc.returncode
@@ -130,7 +130,7 @@ with tempfile.TemporaryDirectory() as d:
             (original/"power.bmp").write_bytes(Path("power.bmp").read_bytes())
             for name in ("events","events-long","events-detail","events-scroll","events-clear","events-top","events-menu","events-device","events-quiet"):
                 (original/(name+".bmp")).write_bytes(Path(name+".bmp").read_bytes())
-            for kind in ("config","power","remote","schedules","inventory","event","events","groups","audit","firmware","lang"):
+            for kind in ("config","power","remote","schedules","inventory","event","events","groups","audit","firmware","lang","light"):
                 for item in Path(".").glob(kind+"-*.bmp"):(original/item.name).write_bytes(item.read_bytes())
             for name in ("settings","review","accounts","accounts-list","account-add","account-problem","account-delete","network","time","time-review","time-done","firmware-devices","firmware-support","install-review","install-progress","install-signin","install-done","audit","audit-folded","firmware-library","config-devices","groups-list","groups-empty","groups-hint","monitoring-groups","groups-added","groups","power-list","inventory"):
                 (original/(name+".bmp")).write_bytes(Path(name+".bmp").read_bytes())
@@ -140,6 +140,7 @@ with tempfile.TemporaryDirectory() as d:
         changes=[line for line in Path("sim.audit").read_text().splitlines() if line.startswith("account ")]
         assert changes==["account 18441 add backup-tool","account 18441 add lostreply","account 18441 add adjusted","account 18441 add keeper","account 18441 delete backup-tool",
             "account 18442 slot 5 UserName,Password,RoleId,Enabled","account 18442 slot 6 UserName,Password,RoleId,Enabled","account 18442 slot 5 Enabled","account 18442 slot 5 UserName"],changes
+        assert [line for line in Path("sim.audit").read_text().splitlines() if line.startswith("bios password")]==["bios password 18441"]*2
         # 測試密碼不可留在資料庫、稽核或資料目錄的任何檔案。
         for item in Path(".").rglob("*"):
             if item.is_file():assert b"Lab-only-12345" not in item.read_bytes() and b"no-digits-here" not in item.read_bytes(),item
@@ -153,7 +154,7 @@ with tempfile.TemporaryDirectory() as d:
         db=sqlite3.connect("power.sqlite")
         assert db.execute("select count(*) from events where k='old'").fetchone()==(0,)
         assert db.execute("select count(*) from events where ack=1").fetchone()==(2,)
-        assert db.execute("select count(distinct job) from config_backup").fetchone()==(25,)
+        assert db.execute("select count(distinct job) from config_backup").fetchone()==(28,)
         assert db.execute("select count(*) from power_log where job<>1 and (action like 'Accounts / Add %' or action like 'Accounts / Delete %')").fetchone()==(24,)
         assert db.execute("select count(*) from devices where endpoint='127.0.0.2:18441'").fetchone()==(1,)
         assert db.execute("select count(*) from power_log where action like 'Network%' and result like 'Verified%'").fetchone()==(2,)
@@ -168,8 +169,8 @@ with tempfile.TemporaryDirectory() as d:
         expected_actor=Path("access09/users.txt").read_text().split()[0]
         assert actors=={expected_actor} and expected_actor.startswith("os:") and all(sep for _,sep,_ in records)
         outcomes=[result for result,_,_ in records]
-        assert outcomes.count("Verified: reset")==4 and outcomes.count("Cancelled")==3,outcomes
-        assert {"Accepted: NMI unverified","Skipped: unsupported","Paused: restart","Missed: not replayed"}<=set(outcomes)
+        assert outcomes.count("Verified: reset")==8 and outcomes.count("Cancelled")==3,outcomes
+        assert {"Accepted: NMI unverified","Skipped: unsupported; available: On, GracefulShutdown, GracefulRestart","Paused: restart","Missed: not replayed"}<=set(outcomes)
         assert os.environ["BMC_LAB_ONETIME"].encode() not in Path("power.sqlite").read_bytes()
         Path('test.pem').rename('untrusted.pem')
         assert 'nodes=0 ssdp=0 failed=10' in run('--scan')

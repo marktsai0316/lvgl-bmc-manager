@@ -38,6 +38,17 @@ string lastLevel(const string& uuid,const string& origin){
     auto r=query("SELECT level FROM events WHERE uuid=? AND origin=? ORDER BY seq DESC LIMIT 1",{uuid,origin},1);
     return r.empty()?"":r[0][0];
 }
+string newestLog(const string& uuid){
+    return query("SELECT coalesce(max(created),'') FROM events WHERE uuid=? AND source='Log'",{uuid},1)[0][0];
+}
+// 部分 BMC 沒有 LastResetTime。先有關機或重置紀錄，之後又有開機自檢上傳 SMBIOS 的紀錄，才算重新開機。
+// 只比對 BMC 自己的時間，兩邊時鐘不同也不受影響。
+bool restartLogged(const string& uuid,const string& after){
+    if(after.empty())return false;
+    return stoi(query("SELECT count(*) FROM events a JOIN events b ON b.uuid=a.uuid AND b.source='Log' AND b.created>a.created "
+        "WHERE a.uuid=? AND a.source='Log' AND a.created>? AND a.origin LIKE '%.SystemPowerAction' AND a.message NOT LIKE '%power on%' "
+        "AND b.origin LIKE '%.FileUploaded' AND b.message LIKE '%smbios%'",{uuid,after},1)[0][0])>0;
+}
 // 事件發生的時間（秒）。裝置沒有提供或格式無法辨識時改用接收時間。
 static const string eventTime="coalesce(CAST(strftime('%s',e.created) AS INTEGER),e.ms/1000) ";
 // ack 為 2 表示已從清單清除。紀錄保留到期滿，BMC 的舊日誌才不會在下次登入時重新匯入。

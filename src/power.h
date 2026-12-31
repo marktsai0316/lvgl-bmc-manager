@@ -7,6 +7,7 @@
 #include <cstdint>
 struct PowerResult {
     std::string result, state;
+    std::string mark={}; // LastResetTime，用於確認重新啟動。BMC 不一定提供
 };
 using PowerCall=std::function<PowerResult(const std::string&)>;
 struct Assignment {std::string group,tags;};
@@ -30,6 +31,11 @@ Plans loadPlans();
 void savePlan(const Schedule&);
 void removePlan(long long);
 void logPower(long long,const Target&,const std::string&,const std::string&);
-LogRows powerLogs(int);
-int powerLogCount();
+// 稽核清單的篩選條件，空白或 0 表示不限。outcome 為結果分類，since 為秒。
+struct AuditFilter {
+    std::string device,group,outcome;
+    long long since=0;
+};
+LogRows powerLogs(int offset,const AuditFilter& ={},int count=9); // count 為 -1 時讀取全部
+int powerLogCount(const AuditFilter& ={});
 inline const std::vector<std::string> actions={"On","GracefulShutdown","GracefulRestart","ForceOff","ForceRestart","PowerCycle","Nmi","BMC Reset"};

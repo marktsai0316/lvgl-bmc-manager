@@ -34,6 +34,7 @@ void readRules06(Client&,Accounts06&);
 Config06 addAccount06(Client&,const string&,const Option06&,const string&);
 Config06 deleteAccount06(Client&,const string&,const Option06&,const string&);
 Config06 readBios06(Client&);
+Config06 changeSecret06(Client&,const Option06&,const string&);
 void settleBios(Client&,const Option06&,const string&);
 Config06 readTime06(Client&);
 Config06 writeTime06(Client&,const Option06&,const string&);
@@ -83,6 +84,7 @@ Config06 configure06(Client& c,Node node,string user,int area,const Option06& se
     if(area==3&&!value.empty())return writeTime06(c,selectedRow,value);
     if(area==2&&selectedRow.property=="Create")return addAccount06(c,user,selectedRow,value);
     if(area==2&&selectedRow.property=="Delete")return deleteAccount06(c,user,selectedRow,value);
+    if(area==0&&selectedRow.secret&&!value.empty())return changeSecret06(c,selectedRow,value);
     auto out=readConfig06(c,user,area);
     if(value.empty())return out;
     auto it=find_if(out.rows.begin(),out.rows.end(),[&](auto& r){
@@ -90,12 +92,13 @@ Config06 configure06(Client& c,Node node,string user,int area,const Option06& se
     });
     if(it==out.rows.end()||it->etag.empty()||it->etag!=selectedRow.etag||it->current!=selectedRow.current||
         it->pending!=selectedRow.pending||it->info!=selectedRow.info||it->choices!=selectedRow.choices||
-        it->number!=selectedRow.number||it->logical!=selectedRow.logical||it->low!=selectedRow.low||it->high!=selectedRow.high||it->step!=selectedRow.step)
+        it->number!=selectedRow.number||it->logical!=selectedRow.logical||it->low!=selectedRow.low||it->high!=selectedRow.high||it->step!=selectedRow.step||
+        it->text!=selectedRow.text||it->pattern!=selectedRow.pattern)
         throw runtime_error("Settings changed or ETag unavailable. Reload.");
     auto r=*it;
     if(value==(r.pending.empty()?r.current:r.pending))throw runtime_error("No change");
-    if(r.number){
-        auto problem=numberProblem06(r,value);
+    if(r.number||r.text){
+        auto problem=valueProblem06(r,value);
         if(!problem.empty())throw runtime_error(problem);
     }else if(area!=1&&find(r.choices.begin(),r.choices.end(),value)==r.choices.end())
         throw runtime_error(area==2?"Protected account or no other active administrator":"Not allowed by BIOS registry");

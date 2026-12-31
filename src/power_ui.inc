@@ -1,4 +1,7 @@
 extern string eventStatus,eventTerm,imeText;
+string auditTerm,auditDevice,auditGroup; // 稽核頁的篩選條件
+int auditKind=0,auditAge=0;
+bool freeText04(const string* v){return v==&eventTerm||v==&auditTerm;} // 搜尋欄可輸入中文等文字
 extern vector<string> openedEvent;
 bool clearOpen05();
 void closeClear05();
@@ -29,7 +32,7 @@ void navigate04(int n){
 void closePower04(){
     if(!powerPanel)return;
     lv_obj_delete(powerPanel);powerPanel=host04=nullptr;raised04=false;
-    editing=nullptr;openedEvent.clear();closeClear05();listBar::events=false;
+    editing=nullptr;openedEvent.clear();closeClear05();listBar::events=groupBar::events=groupBar::held=false;
 }
 void openPower(){
     raised04=false;
@@ -49,7 +52,7 @@ void powerKey(SDL_Event& e){
         return;
     }
     if(!editing)return;
-    if(section==4)offset04=0;
+    if(section==3||section==4)offset04=0;
     if(e.type==SDL_KEYDOWN&&e.key.keysym.sym==SDLK_v&&(e.key.keysym.mod&KMOD_CTRL)&&editing==pasteField07()){
         if(auto text=SDL_GetClipboardText()){
             auto hash=fw::cleanHash(text);SDL_free(text);
@@ -63,26 +66,29 @@ void powerKey(SDL_Event& e){
         if(e.key.keysym.sym==SDLK_RETURN)editing=nullptr;
         if(editing&&e.key.keysym.sym==SDLK_a&&(e.key.keysym.mod&KMOD_CTRL))editing->clear();
     }
-    if(e.type==SDL_TEXTINPUT&&editing==&eventTerm){
+    if(e.type==SDL_TEXTINPUT&&freeText04(editing)){
         if(editing->size()+strlen(e.text.text)<=120)*editing+=e.text.text;
     }else if(e.type==SDL_TEXTINPUT)for(unsigned char c:string(e.text.text))
         if(c>=32&&c<127&&editing->size()<(editing==&proposed06||editing==pasteField07()?120:40))*editing+=char(c);
     powerDirty=true;
 }
 string failure04; // 最近一次操作失敗的訊息，以不同顏色顯示
-lv_obj_t* act(int x,int y,int w,string text,function<void()> fn,bool highlight=false,bool translate=true){
+void onClick04(lv_obj_t* o,function<void()> fn){
     handlers.push_back(move(fn));
-    auto t=button(host04,x,y,w,text,[](lv_event_t*){},highlight,translate);
-    lv_obj_add_event_cb(lv_obj_get_parent(t),[](lv_event_t* e){
+    lv_obj_add_event_cb(o,[](lv_event_t* e){
         editing=nullptr;powerDirty=true;failure04.clear();closeMenus05();
         try{(*static_cast<function<void()>*>(lv_event_get_user_data(e)))();}
         catch(const exception& ex){(section==4?eventStatus:powerMessage)=failure04=ex.what();}
     },LV_EVENT_CLICKED,&handlers.back());
+}
+lv_obj_t* act(int x,int y,int w,string text,function<void()> fn,bool highlight=false,bool translate=true){
+    auto t=button(host04,x,y,w,text,[](lv_event_t*){},highlight,translate);
+    onClick04(lv_obj_get_parent(t),move(fn));
     return t;
 }
 void edit04(int x,int y,int w,string& v,string hint){
     auto shown=v+(editing==&v?imeText:"");
-    string s=shown.empty()?tr(hint):lang10::tail(shown,max(1,w/(&v==&eventTerm?16:10)-3));
+    string s=shown.empty()?tr(hint):lang10::tail(shown,max(1,w/(freeText04(&v)?16:10)-3));
     auto t=act(x,y,w,s+(editing==&v?" |":""),[&v]{editing=&v;},editing==&v,false);
     if(shown.empty())lv_obj_set_style_text_opa(t,LV_OPA_50,0); // 提示文字較淡，避免誤認為已填入
 }
@@ -90,13 +96,6 @@ void line04(int x,int y,int width,string s,int color=ink,int height=0){
     auto l=label(host04,x,y,s,color);
     lv_obj_set_width(l,width);lv_label_set_long_mode(l,LV_LABEL_LONG_MODE_DOTS);
     if(height)lv_obj_set_height(l,height);
-}
-void pages04(int count){
-    if(offset04>=count)offset04=count?((count-1)/9)*9:0;
-    const int x=753;
-    act(x,690,58,LV_SYMBOL_LEFT,[]{offset04=max(0,offset04-9);});
-    label(host04,x+81,702,to_string(offset04/9+1)+" / "+to_string(max(1,(count+8)/9)),muted);
-    act(x+183,690,64,LV_SYMBOL_RIGHT,[count]{if(offset04+9<count)offset04+=9;});
 }
 void review04(){
     if(draft.targets.empty()||draft.action.empty())throw runtime_error("Choose devices and an action first.");
@@ -134,9 +133,9 @@ string deviceName04(const string& uuid){
     auto it=devices.find(uuid);
     return it==devices.end()?"-":displayName(it->second);
 }
-// 上行為裝置名稱，下行為端點。
-void deviceCell04(lv_obj_t* row,int x,int y,int width,const string& uuid,const string& endpoint){
-    const string lines[]={deviceName04(uuid),endpoint};
+// 上行為裝置名稱，下行為端點與登入帳號。
+void deviceCell04(lv_obj_t* row,int x,int y,int width,const string& uuid,const string& endpoint,const string& account=""){
+    const string lines[]={deviceName04(uuid),endpoint+(account.empty()?"":" / "+account)};
     for(int i=0;i<2;i++){
         auto t=label(row,x,y+18*i,lines[i],i?muted:ink);
         lv_obj_set_size(t,width,20);lv_label_set_long_mode(t,LV_LABEL_LONG_MODE_DOTS);
@@ -190,26 +189,57 @@ string outcome04(const string& raw){
     }
 }
 // 稽核清單以捲軸瀏覽，offset04 是第一列的索引。捲動時只重畫看得到的列。
-const int auditLines=10,auditX[]={8,158,276,432,532,706,962};
+const int auditLines=9,auditX[]={8,158,276,500,676,962};
 lv_obj_t *auditBox=nullptr,*auditPager=nullptr;
 LogRows shownAudit;
 int totalAudit=0;
+AuditFilter auditFilter;
+LogRows foundAudit; // 有搜尋文字時符合的紀錄
+// 畫面上的動作與結果是翻譯後的文字，原文與譯文都可搜尋。
+bool matchAudit(const vector<string>& r){
+    auto lower=[](string s){for(char& c:s)if(c>='A'&&c<='Z')c+=32;return s;};
+    string all;
+    for(auto& part:{deviceName04(r[6]),r[1],r[2],r[3],r[4],action04(r[4]),r[5],outcome04(r[5])})all+=part+"\n";
+    return lower(all).find(lower(auditTerm))!=string::npos;
+}
+// 重畫時沿用上次的搜尋結果，條件或筆數改變才重新比對。
+void findAudit(){
+    static string prior;
+    totalAudit=powerLogCount(auditFilter);
+    if(auditTerm.empty()){foundAudit.clear();prior.clear();return;}
+    auto newest=powerLogs(0,{},1);
+    auto& f=auditFilter;
+    string key=auditTerm+"\n"+f.device+"\n"+f.group+"\n"+f.outcome+"\n"+to_string(auditAge)+"\n"+to_string(totalAudit)+"\n"+
+        to_string(powerLogCount())+"\n"+(newest.empty()?"":newest[0][0]+newest[0][5])+"\n"+tr("All outcomes");
+    if(key!=prior){
+        foundAudit=powerLogs(0,f,-1);
+        foundAudit.erase(remove_if(foundAudit.begin(),foundAudit.end(),[](auto& r){return !matchAudit(r);}),foundAudit.end());
+        prior=key;
+    }
+    totalAudit=int(foundAudit.size());
+}
 void drawAudit(){
-    try{shownAudit=powerLogs(offset04);}
+    try{
+        if(auditTerm.empty())shownAudit=powerLogs(offset04,auditFilter,auditLines);
+        else{
+            int from=min(offset04,int(foundAudit.size())),to=min(from+auditLines,int(foundAudit.size()));
+            shownAudit.assign(foundAudit.begin()+from,foundAudit.begin()+to);
+        }
+    }
     catch(const exception& ex){powerMessage=ex.what();return;}
     lv_obj_clean(auditBox);
     for(int n=0;n<int(shownAudit.size());n++){
         auto& cells=shownAudit[n];
-        auto row=box(auditBox,0,52*n,964,50,n%2?panel:0x192e45,6);
-        deviceCell04(row,auditX[2],7,148,cells[6],cells[2]);
-        const string texts[]={dateText(stoll(cells[0])),cells[1],"",cells[3],action04(cells[4]),outcome04(cells[5])};
-        for(int i=0;i<6;i++){
+        auto row=box(auditBox,0,50*n,964,48,n%2?panel:0x192e45,6);
+        deviceCell04(row,auditX[2],7,218,cells[6],cells[2],cells[3]);
+        const string texts[]={dateText(stoll(cells[0])),cells[1],"",action04(cells[4]),outcome04(cells[5])};
+        for(int i=0;i<5;i++){
             if(i==2)continue;
-            auto t=label(row,auditX[i],7,texts[i],i==5?teal:ink);
+            auto t=label(row,auditX[i],7,texts[i],i==4?teal:ink);
             lv_obj_set_size(t,auditX[i+1]-auditX[i]-6,36);lv_label_set_long_mode(t,LV_LABEL_LONG_MODE_DOTS);
         }
         // 結果常比欄位長，點選後在下方顯示全文。
-        auto hit=box(row,auditX[5]-8,0,auditX[6]-auditX[5]+8,46,0,0);
+        auto hit=box(row,auditX[4]-8,0,auditX[5]-auditX[4]+8,46,0,0);
         lv_obj_set_style_bg_opa(hit,LV_OPA_TRANSP,0);
         lv_obj_set_clickable(hit,true);
         lv_obj_add_event_cb(hit,[](lv_event_t* e){
@@ -238,10 +268,31 @@ void listGroups04(){
     folders04.assign(found.begin(),found.end());
 }
 vector<Target> managed04();
+int page11();
 // 連線狀態的文字，各頁一致。
 string session04(const Target& t){
     auto status=checkTarget(t);
     return tr(status.empty()?"Ready":status);
+}
+// 開啟該裝置的登入畫面，登入成功或按返回後回到原頁。
+void signIn04(const Target& t){
+    auto it=devices.find(t.uuid);
+    if(it==devices.end()||it->second.node.endpoint!=t.endpoint)throw runtime_error("Skipped: target changed");
+    if(detail||pending.valid())return;
+    auto node=it->second.node;
+    int page=page11();
+    lv_obj_delete_async(powerPanel);powerPanel=host04=nullptr;listBar::events=groupBar::events=groupBar::held=false;
+    openDetail(node);
+    returnPage=max(0,page);
+}
+// 尚未登入的裝置點選該列時進入登入畫面。
+struct SignInSpot {int x,width;};
+const SignInSpot wideSpot{14,964},sharedSpot{14,770},pickSpot{74,532};
+void signInRow04(const Target& t,int y,const SignInSpot& s=wideSpot){
+    if(checkTarget(t)!="Skipped: sign in required"||!permitted09('m',t.uuid))return;
+    auto row=box(host04,s.x,y-4,s.width,48,0x192e45,6);
+    lv_obj_set_clickable(row,true);
+    onClick04(row,[t]{signIn04(t);});
 }
 #include "event_ui.inc"
 #include "config_ui.inc"
@@ -249,23 +300,38 @@ string session04(const Target& t){
 #include "firmware_install_ui.inc"
 bool installOpen07(){return install07.open;}
 string* pasteField07(){return &install07.hash;}
+// 群組與標籤分成兩行，沒有群組時顯示「-」。
+void groupCell04(int x,int y,int width,const string& uuid){
+    auto it=groups.find(uuid);
+    auto a=it==groups.end()?Assignment{}:it->second;
+    line04(x,y+2,width,a.group.empty()?"-":a.group,a.group.empty()?muted:ink,20);
+    line04(x,y+20,width,a.tags,muted,20);
+}
 // 選擇一台裝置，供需要單一裝置的頁面使用。always 表示未登入也能選，second 是登入後才有的第二個按鈕。
 void chooseDevice04(const char* verb,function<void(const Target&)> pick,bool always=false,const char* second=nullptr,function<void(const Target&)> other={}){
     auto p=host04;
     label(p,22,112,"Choose a device",ink,20);
-    label(p,22,165,"DEVICE",muted);label(p,340,165,"ACCOUNT",muted);label(p,540,165,"SESSION",muted);
+    label(p,22,165,"DEVICE",muted);
+    // 硬體清單頁另有群組與標籤欄。
+    const bool grouped=section==8;
+    const int at=grouped?560:340;
+    if(grouped)label(p,340,165,"GROUP / TAGS",muted);
+    label(p,at,165,"SESSION",muted);
     auto items=managed04();
     items.erase(remove_if(items.begin(),items.end(),[](auto& t){return !permitted09('v',t.uuid);}),items.end());
-    pages04(int(items.size()));
-    if(items.empty())label(p,22,211,"Sign in from Discovery first.",teal);
-    for(int i=offset04;i<min(offset04+9,int(items.size()));i++){
-        const Target t=items[i];int y=192+51*(i-offset04);
-        deviceCell04(p,22,y+2,300,t.uuid,t.endpoint);line04(340,y+11,184,t.account);
+    const bool two=second!=nullptr;
+    const string action=verb,extra=second?second:"";
+    scrollList06(188,51,int(items.size()),[=](int i,int y){
+        const Target t=items[i];y+=4;
         auto status=checkTarget(t);
-        line04(540,y+11,second&&status.empty()?100:236,session04(t),status.empty()?teal:muted);
-        if(second&&status.empty())act(648,y,136,second,[t,other]{other(t);});
-        if(always||status.empty())act(792,y,186,verb,[t,pick]{pick(t);},true);
-    }
+        signInRow04(t,y,always?sharedSpot:wideSpot);
+        deviceCell04(host04,22,y+2,300,t.uuid,t.endpoint,t.account);
+        if(grouped)groupCell04(340,y,204,t.uuid);
+        line04(at,y+11,grouped?status.empty()?220:418:always||two?296:440,session04(t),status.empty()?teal:muted);
+        if(two&&status.empty())act(648,y,136,extra,[t,other]{other(t);});
+        if(always||status.empty())act(792,y,186,action,[t,pick]{pick(t);},true);
+    });
+    if(items.empty())label(p,22,211,"Sign in from Discovery first.",teal);
 }
 #include "remote_ui.inc"
 #include "hardware_ui.inc"
@@ -274,14 +340,24 @@ void renderAudit(){
     act(780,34,220,"Backup inventory",[]{
         sensitive09('a',[]{powerMessage="Backup created: "+save09(false);});
     });
-    const char* names[]={"TIME","JOB","DEVICE","ACCOUNT","ACTION","OUTCOME"};
-    for(int i=0;i<6;i++)label(p,14+auditX[i],108,names[i],muted);
-    totalAudit=powerLogCount();
-    auditBox=box(p,14,136,964,518,panel,0);
+    const char* names[]={"TIME","JOB","DEVICE","ACTION","OUTCOME"};
+    edit04(14,104,200,auditTerm,"Search record / device");
+    deviceMenus05(auditGroup,auditDevice);
+    const char* kinds[]={"All outcomes","Succeeded","Not confirmed","Failed or stopped","Skipped","Other"};
+    vector<string> options;
+    for(auto name:kinds)options.push_back(tr(name));
+    menu05(1,598,150,options,auditKind);
+    menu05(2,756,130,{tr("All time"),tr("24 hours"),tr("1 hour")},auditAge);
+    act(894,104,92,"Reset",[]{auditTerm.clear();auditDevice.clear();auditGroup.clear();auditKind=auditAge=offset04=0;});
+    for(int i=0;i<5;i++)label(p,14+auditX[i],169,names[i],muted);
+    auditFilter={auditDevice,auditGroup,auditKind?kinds[auditKind]:"",auditAge?(nowMs()-ageMs05[auditAge])/1000:0};
+    findAudit();
+    if(!totalAudit)label(p,22,236,"No matching records. Reset the filters.",muted);
+    auditBox=box(p,14,195,964,454,panel,0);
     auditPager=label(p,698,701,"",muted);
     lv_obj_set_width(auditPager,302);lv_obj_set_style_text_align(auditPager,LV_TEXT_ALIGN_RIGHT,0);
     listBar::top=offset04;
-    listBar::create(p,985,136,518,totalAudit,auditLines,[]{offset04=listBar::top;drawAudit();});
+    listBar::create(p,985,195,448,totalAudit,auditLines,[]{offset04=listBar::top;drawAudit();});
     offset04=listBar::top;listBar::events=listBar::track!=nullptr;
     drawAudit();
 }
@@ -306,30 +382,34 @@ void pick04(int x,int y,int w,const Target& t){
 void deviceList04(){
     auto p=host04;
     auto items=managed04();
-    pages04(int(items.size()));
     label(p,22,112,tr("Managed devices")+"   /   "+to_string(draft.targets.size())+" "+tr("selected"),ink,20);
     act(484,102,104,"Clear",[]{draft.targets.clear();});
-    label(p,22,165,"ORDER",muted);label(p,94,165,"DEVICE",muted);label(p,284,165,"GROUP / TAGS",muted);label(p,484,165,"SESSION",muted);
-    if(items.empty())label(p,22,220,"Sign in from Discovery to add a managed device.",teal);
-    for(int i=offset04;i<min(offset04+9,int(items.size()));i++){
-        auto& t=items[i];int y=192+51*(i-offset04);
-        pick04(22,y,56,t);
-        deviceCell04(p,94,y+2,180,t.uuid,t.endpoint);
-        auto a=groups[t.uuid];
-        line04(284,y+2,190,a.group.empty()?"-":a.group,a.group.empty()?muted:ink,20);
-        line04(284,y+20,190,a.tags,muted,20);
+    label(p,22,165,"ORDER",muted);label(p,82,165,"DEVICE",muted);label(p,260,165,"GROUP / TAGS",muted);label(p,380,165,"SESSION",muted);
+    // 右側是電源動作或群組，清單只占左半部。電源控制頁另有主機電源欄。
+    const bool column=section==0;
+    if(column)label(p,516,165,"HOST POWER",muted);
+    scrollList06(188,51,int(items.size()),[items,column](int i,int y){
+        auto& t=items[i];y+=4;
+        pick04(22,y,48,t);
+        const int width=column?130:220;
+        signInRow04(t,y,pickSpot);
+        deviceCell04(host04,82,y+2,176,t.uuid,t.endpoint,t.account);
+        groupCell04(260,y,114,t.uuid);
         bool ok=checkTarget(t).empty();
         auto status=session04(t);
-        auto power=ok?tr(lastPower[t.uuid]):"";
+        auto state=ok?lastPower[t.uuid]:"";
+        auto power=column?"":tr(state);
+        // 未登入時無法得知目前的電源狀態，不顯示先前的結果。
+        if(column)line04(516,y+11,84,ok?tr(state.empty()?"Unknown":state):"-",state=="On"?teal:state=="Off"?ink:muted,20);
         lv_point_t size;
         lv_text_get_size(&size,status.c_str(),lang10::font(14),0,0,LV_COORD_MAX,LV_TEXT_FLAG_NONE);
         // 原因較長時分成兩行。可用時第二行為電源狀態。
-        bool tall=!ok&&size.x>130;
-        line04(484,tall||!power.empty()?y+2:y+11,130,status,ok?teal:muted,tall?40:20);
-        if(!power.empty())line04(484,y+20,130,power,muted,20);
-    }
+        bool tall=!ok&&size.x>width;
+        line04(380,tall||!power.empty()?y+2:y+11,width,status,ok?teal:muted,tall?40:20);
+        if(!power.empty())line04(380,y+20,width,power,muted,20);
+    },606);
 }
-const int groupLines=5;
+const int groupLines=4;
 int groupTop=0;
 lv_obj_t* groupBox=nullptr;
 void drawGroups04(){
@@ -350,24 +430,49 @@ void drawGroups04(){
         },LV_EVENT_CLICKED,reinterpret_cast<void*>(uintptr_t(n)));
     }
 }
+// 輸入欄用深色底、外框與靠左的文字，和按鈕區分。
+void field04(int x,int y,int w,string& v,string hint){
+    edit04(x,y,w,v,hint);
+    auto o=lv_obj_get_child(host04,-1);auto t=lv_obj_get_child(o,0);
+    bool active=editing==&v;
+    lv_obj_set_style_bg_color(o,lv_color_hex(prefs::color(0x0a1525)),0);
+    lv_obj_set_style_border_width(o,1,0);
+    lv_obj_set_style_border_color(o,lv_color_hex(prefs::color(active?teal:0x385875)),0);
+    lv_obj_set_style_text_color(t,lv_color_hex(prefs::color(ink)),0);
+    lv_obj_set_width(t,w-24);lv_obj_set_style_text_align(t,LV_TEXT_ALIGN_LEFT,0);
+    lv_label_set_long_mode(t,LV_LABEL_LONG_MODE_DOTS);lv_obj_center(t);
+}
+// 滑鼠停在既有群組上時，滾輪捲動該清單。
+bool overGroups04(){
+    if(!powerPanel||section!=1||!groupBar::events)return false;
+    lv_indev_t* in=nullptr;
+    while((in=lv_indev_get_next(in)))if(lv_indev_get_type(in)==LV_INDEV_TYPE_POINTER){
+        lv_point_t p;lv_area_t a;
+        lv_indev_get_point(in,&p);lv_obj_get_coords(groupBox,&a);
+        if(p.x>=a.x1&&p.x<=a.x2+16&&p.y>=a.y1&&p.y<=a.y2)return true;
+    }
+    return false;
+}
 void renderGroups(){
     auto p=host04;
     deviceList04();
     const int x=622,w=356,half=172;
     label(p,x,112,"Existing groups",ink,20);
-    auto total=label(p,x+w-126,117,"Devices",muted);
+    auto total=label(p,x+w-126,117,"DEVICES",muted);
     lv_obj_set_width(total,100);lv_obj_set_style_text_align(total,LV_TEXT_ALIGN_RIGHT,0);
     listGroups04();
-    groupBox=box(p,x,144,340,170,panel,0);
-    listBar::top=groupTop;
-    listBar::create(p,x+w-8,144,168,int(folders04.size()),groupLines,[]{groupTop=listBar::top;drawGroups04();});
-    groupTop=listBar::top;listBar::events=listBar::track!=nullptr;
+    groupBox=box(p,x,144,340,136,panel,0);
+    groupBar::top=groupTop;
+    groupBar::create(p,x+w-8,144,134,int(folders04.size()),groupLines,[]{groupTop=groupBar::top;drawGroups04();});
+    groupTop=groupBar::top;groupBar::events=groupBar::track!=nullptr;
     drawGroups04();
     if(folders04.empty())lv_obj_set_width(label(p,x,152,"No groups yet. Enter a path below and assign devices.",muted),w);
-    line04(x,322,w,tr("Select devices with +. Type a new path or pick a group above, then press Add to group."),muted,36);
-    edit04(x,362,w,groupPath,"Group path, e.g. Lab/Rack1");
-    edit04(x,406,w,tags04,"Tags, optional");
-    act(x,450,half,"Add to group",[]{
+    // 上半部指派選取的裝置，下半部管理整個群組。
+    box(p,x,292,w,1,0x36546c,0);
+    line04(x,304,w,tr("Select devices with +, then assign"));
+    field04(x,332,w,groupPath,"Group path, e.g. Lab/Rack1");
+    field04(x,378,w,tags04,"Tags, optional");
+    act(x,424,half,"Add to group",[]{
         if(draft.targets.empty())throw runtime_error(tr("Select devices with + on the left first."));
         if(groupPath.empty())throw runtime_error(tr("Enter a group path, for example Lab/Rack1."));
         if(!access09::pathOK(groupPath))throw runtime_error(tr("Group paths use letters, numbers, spaces and _ - . with / between levels."));
@@ -378,7 +483,7 @@ void renderGroups(){
         groups=getGroups();
         powerMessage=tr(fresh?"Group created":"Added to group")+"   "+groupPath+"   /   "+to_string(count);
     },true);
-    act(x+w-half,450,half,"Remove from group",[]{
+    act(x+w-half,424,half,"Remove from group",[]{
         if(draft.targets.empty())throw runtime_error(tr("Select devices with + on the left first."));
         int count=0;
         for(auto& t:draft.targets){
@@ -388,7 +493,7 @@ void renderGroups(){
         }
         groups=getGroups();powerMessage=tr("Removed from group")+"   /   "+to_string(count);
     });
-    act(x,494,half,"Select matching",[]{
+    act(x,470,w,"Select matching",[]{
         draft.targets.clear();
         for(auto& t:managed04()){
             auto a=groups[t.uuid];
@@ -397,31 +502,43 @@ void renderGroups(){
         }
         navigate04(0);
     });
-    act(x+w-half,494,half,"Detach group",[]{moveGroup(groupPath,"");groups=getGroups();});
-    edit04(x,546,236,newName,"New path");
-    act(x+244,546,112,"Rename",[]{
+    box(p,x,522,w,1,0x36546c,0);
+    line04(x,534,w,tr("Manage the path above"));
+    field04(x,562,208,newName,"New path");
+    act(x+216,562,140,"Rename",[]{
         if(newName.empty())throw runtime_error("Enter a new group path.");
         moveGroup(groupPath,newName);groups=getGroups();groupPath=newName;
     });
-    line04(x,598,w,tr("Rename and detach apply to the path above and its subgroups. Devices and tags are kept."),muted,36);
+    line04(x,612,208,tr("Subgroups are included. Devices and tags are kept."),muted,38);
+    act(x+216,608,140,"Detach group",[]{moveGroup(groupPath,"");groups=getGroups();});
     line04(0,702,740,tr("Select devices in order, then open Power control. Ctrl+A clears a field."),muted);
 }
 // 狀態訊息的顏色，操作失敗時改用警示色。
-int tone04(const string& text){return !text.empty()&&text==failure04?0xffbb76:teal;}
+int tone04(const string& text){
+    for(const char* start:{"Skipped","Rejected","Unknown"})if(text.find("   /   "+string(start)+": ")!=string::npos)return 0xffbb76;
+    return !text.empty()&&text==failure04?0xffbb76:teal;
+}
+// 立即執行時，依目前的電源狀態提醒會被略過的動作。
+string mismatch04(const Target& t){
+    auto it=lastPower.find(t.uuid);
+    if(mode04||it==lastPower.end()||draft.action=="BMC Reset")return "";
+    if(it->second=="Off"&&draft.action!="On")return "Host is off, so this will be skipped. Choose On instead.";
+    return it->second=="On"&&draft.action=="On"?"Host is already on, so this will be skipped.":"";
+}
 void renderPower(){
     auto p=host04;
     if(reviewing){
         line04(22,108,956,tr("Review")+"   /   "+tr(draft.action)+"   /   "+tr(modes[mode04])+(draft.due?"   /   "+dateText(draft.due):""));
         line04(22,138,956,tr("May interrupt service or cause data loss.")+"   "+tr("Gap between devices (seconds)")+": "+gap04+"   /   "+tr("DEVICES")+": "+to_string(draft.targets.size()),0xffbb76);
-        label(p,22,165,"ORDER",muted);label(p,94,165,"DEVICE",muted);label(p,390,165,"ACCOUNT",muted);label(p,590,165,"STATUS",muted);
-        pages04(int(draft.targets.size()));
-        for(int i=offset04;i<min(offset04+9,int(draft.targets.size()));i++){
-            auto& t=draft.targets[i];int y=192+51*(i-offset04);
+        label(p,22,165,"ORDER",muted);label(p,94,165,"DEVICE",muted);label(p,390,165,"STATUS",muted);
+        scrollList06(188,51,int(draft.targets.size()),[all=draft.targets](int i,int y){
+            auto& t=all[i];y+=4;
             line04(22,y+11,60,to_string(i+1));
-            deviceCell04(p,94,y+2,280,t.uuid,t.endpoint);line04(390,y+11,190,t.account);
+            deviceCell04(host04,94,y+2,280,t.uuid,t.endpoint,t.account);
             auto problem=checkTarget(t);
-            line04(590,y+11,388,tr(problem.empty()?"Check capabilities at dispatch":problem),muted);
-        }
+            auto skipped=problem.empty()?mismatch04(t):"";
+            line04(390,y+11,588,tr(!skipped.empty()?skipped:problem.empty()?"Check capabilities at dispatch":problem),skipped.empty()?muted:0xffbb76);
+        });
         act(0,690,120,"Edit",[]{navigate04(0);});
         edit04(132,690,200,confirm04,"Type YES");
         act(344,690,260,draft.due?"Confirm schedule":"Confirm and run",[]{sensitive09('p',approve04);},true);
@@ -442,6 +559,7 @@ void renderPower(){
     edit04(x+w-90,470,90,gap04,"0");
     act(x,540,100,"New",[]{draft={};mode04=0;gap04="5";when04.clear();});
     act(x+112,540,w-112,"Review targets",review04,true);
+    line04(x,592,w,tr("Choosing an action does not run it. Press Review targets, then type YES."),muted,66);
     line04(0,702,740,tr("Select devices in execution order. Ctrl+A clears the active field."),muted);
 }
 bool canSchedule04(){return access09::user.can('p')&&access09::user.global();}
@@ -452,12 +570,12 @@ void renderSchedules(){
     const char* heads[]={"TIME","REPEAT","ACTION","DEVICES","STATUS"};
     const int x[]={22,200,300,460,560},w[]={170,90,150,90,106};
     for(int i=0;i<5;i++)label(p,x[i],165,heads[i],muted);
-    pages04(int(plans.size()));
     if(plans.empty())label(p,22,211,"No schedules. Create one in Power control by choosing devices, an action and a time.",teal);
-    int i=0;
-    for(auto& [id,j]:plans){
-        if(i++<offset04||i>offset04+9)continue;
-        int y=192+(i-offset04-1)*51;
+    vector<Schedule> items;
+    for(auto& [id,j]:plans)items.push_back(j);
+    if(!items.empty())scrollList06(188,51,int(items.size()),[items](int i,int y){
+        const int x[]={22,200,300,460,560},w[]={170,90,150,90,106};
+        auto j=items[i];y+=4;
         const string cells[]={dateText(j.due),tr(modes[j.repeat+1]),tr(j.action),to_string(j.targets.size()),tr(j.enabled?"Active":"Paused")};
         for(int k=0;k<5;k++)line04(x[k],y+11,w[k],cells[k],k<4?ink:j.enabled?teal:muted);
         act(676,y,166,j.enabled?"Pause":"Edit / enable",[j]()mutable{
@@ -468,7 +586,7 @@ void renderSchedules(){
             removePlan(j.id);plans.erase(j.id);if(draft.id==j.id){draft={};mode04=0;}
             stamp(j,"Deleted");
         });
-    }
+    });
 }
 void renderPage04(){
     const bool power=section==0,planning=section==2,remote=section==7,inventory=section==8;
@@ -500,10 +618,17 @@ void renderPage04(){
     host04=page;
 }
 void render04(){
-    powerDirty=false;listBar::events=false;lv_obj_clean(powerPanel);handlers.clear();
+    powerDirty=false;listBar::events=groupBar::events=false;lv_obj_clean(powerPanel);handlers.clear();listBox06=nullptr;
     host04=powerPanel;
     arrange11();
     renderPage04();
+}
+// 滑鼠按住時不重畫，否則按鈕被換掉，放開後就收不到點擊。
+bool pointerDown04(){
+    lv_indev_t* in=nullptr;
+    while((in=lv_indev_get_next(in)))
+        if(lv_indev_get_type(in)==LV_INDEV_TYPE_POINTER&&lv_indev_get_state(in)==LV_INDEV_STATE_PRESSED)return true;
+    return false;
 }
 void tickPower(){
     static time_t last=0;
@@ -518,7 +643,7 @@ void tickPower(){
             if(powerPanel&&section<2&&!reviewing){
                 static string prior;
                 string next;
-                for(auto& [id,d]:devices)next+=id+checkTarget({id,d.node.endpoint,d.user});
+                for(auto& [id,d]:devices)next+=id+checkTarget({id,d.node.endpoint,d.user})+lastPower[id];
                 if(next!=prior){prior=next;powerDirty=true;}
             }
         }
@@ -526,7 +651,8 @@ void tickPower(){
         static int side=0;
         if(side!=railWidth11()){side=railWidth11();powerDirty=true;}
         poll06();tick07();pollSupport07();poll15();tickInstall07();poll08();pollSupport08();pollBoot08();if(!update07.id&&!work06.valid()&&!remotePanel.work.valid()&&!support08.write.valid())pumpPower();
-        if(powerPanel&&powerDirty&&!(listBar::events&&listBar::held)&&!menuOpen05())render04();
+        followPower();
+        if(powerPanel&&powerDirty&&!(listBar::events&&listBar::held)&&!groupBar::held&&!menuOpen05()&&!pointerDown04())render04();
     }catch(const exception& e){
         for(auto& r:runs)r.cancel=true;
         powerMessage=e.what();powerDirty=true;

@@ -63,9 +63,18 @@ void logPower(long long id,const Target& t,const string& action,const string& ou
     query("INSERT INTO power_log(stamp,job,uuid,endpoint,account,action,result) VALUES(?,?,?,?,?,?,?)",
         {to_string(time(nullptr)),to_string(id),t.uuid,t.endpoint,t.account,action,outcome+" / "+access09::user.principal});
 }
-int powerLogCount(){
-    return stoi(query("SELECT count(*) FROM power_log",{},1)[0][0]);
+// 結果開頭是固定文字，依此分類。改名的結果是新舊名稱，另以動作判斷。
+static const string auditMatch="FROM power_log l LEFT JOIN membership m ON m.uuid=l.uuid WHERE (?='' OR l.uuid=?) "
+    "AND (?='' OR m.folder=? OR instr(m.folder,?||'/')=1) AND l.stamp>=CAST(? AS INTEGER) AND (?='' OR ?=CASE "
+    "WHEN l.action IN ('Rename device','Clear events') OR l.result LIKE 'Verified%' OR l.result LIKE 'Installed%' OR l.result LIKE 'Confirmed:%' "
+    "OR l.result LIKE 'Removed:%' OR l.result LIKE 'Sent to browser%' OR l.result LIKE 'editable %' OR l.result LIKE 'read only%' THEN 'Succeeded' "
+    "WHEN l.result LIKE 'Accepted%' OR l.result LIKE 'Unknown%' OR l.result LIKE 'Unverified%' THEN 'Not confirmed' "
+    "WHEN l.result LIKE 'Failed%' OR l.result LIKE 'Rejected%' OR l.result LIKE 'Stopped%' OR l.result LIKE 'Cannot %' THEN 'Failed or stopped' "
+    "WHEN l.result LIKE 'Skipped%' OR l.result LIKE 'Missed%' OR l.result LIKE 'Cancelled%' THEN 'Skipped' ELSE 'Other' END) ";
+int powerLogCount(const AuditFilter& f){
+    return stoi(query(("SELECT count(*) "+auditMatch).c_str(),{f.device,f.device,f.group,f.group,f.group,to_string(f.since),f.outcome,f.outcome},1)[0][0]);
 }
-LogRows powerLogs(int offset){
-    return query("SELECT stamp,job,endpoint,account,action,result,uuid FROM power_log ORDER BY id DESC LIMIT 10 OFFSET ?",{to_string(offset)},7);
+LogRows powerLogs(int offset,const AuditFilter& f,int count){
+    return query(("SELECT l.stamp,l.job,l.endpoint,l.account,l.action,l.result,l.uuid "+auditMatch+"ORDER BY l.id DESC LIMIT ? OFFSET ?").c_str(),
+        {f.device,f.device,f.group,f.group,f.group,to_string(f.since),f.outcome,f.outcome,to_string(count),to_string(offset)},7);
 }

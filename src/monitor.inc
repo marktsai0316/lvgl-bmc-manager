@@ -72,9 +72,8 @@ void exportSensor(){
         auto& s=streams.at(selected.uuid).latest.at(focusIndex);
         auto series=rangeFor(s);
         if(series.empty()) throw runtime_error("No samples in this time range");
-        string file=exportDir+"sensors-"+to_string(nowMs())+".csv";
-        ofstream out(filesystem::u8path(file));
-        out.exceptions(ios::failbit|ios::badbit);
+        auto file=prefs::exportFile(exportDir,"sensors-"+to_string(nowMs())+".csv");
+        auto out=prefs::openExport(file);
         out<<"unix_ms,uuid,sensor_id,name,value,unit,state\n";
         for(auto& p:series) out<<p.ms<<','<<csvText(selected.uuid)<<','<<csvText(s.id)<<','
             <<csvText(s.name)<<','<<(isfinite(p.value)?fmt(p.value):"")<<','<<csvText(s.unit)<<','<<p.state<<"\n";
@@ -161,7 +160,7 @@ void renderSensors(){
             resumeSensors=true;
             lv_obj_delete_async(monitor);monitor=nullptr;
             lv_label_set_text(note,tr("Sign in to resume monitoring").c_str());
-            focusLoginField(passwordInput);
+            showLogin();
             return;
         }
         if(!devices.count(selected.uuid)){dirty=true;return;}
@@ -228,10 +227,10 @@ void renderSensors(){
     if(!data.empty()&&scale.n){
         auto chart=lv_chart_create(area);
         lv_obj_set_pos(chart,82,113);lv_obj_set_size(chart,640,252);
-        lv_obj_set_style_bg_color(chart,lv_color_hex(0x0d1b2c),0);
+        lv_obj_set_style_bg_color(chart,lv_color_hex(prefs::color(0x0d1b2c)),0);
         lv_obj_set_style_border_width(chart,0,0);
         lv_obj_set_style_pad_all(chart,0,0);
-        lv_obj_set_style_line_color(chart,lv_color_hex(0x314460),LV_PART_MAIN);
+        lv_obj_set_style_line_color(chart,lv_color_hex(prefs::color(0x314460)),LV_PART_MAIN);
         lv_obj_set_style_size(chart,0,0,LV_PART_INDICATOR);
         lv_chart_set_type(chart,LV_CHART_TYPE_LINE);
         int count=clamp(int(data.size()),2,320);
@@ -241,7 +240,7 @@ void renderSensors(){
         lv_chart_set_axis_range(chart,LV_CHART_AXIS_PRIMARY_Y,0,10000);
         auto scaled=[&](double v){return int(10000*(v-lower)/(upper-lower));};
         auto line=[&](int color,const Series& points,double constant){
-            auto series=lv_chart_add_series(chart,lv_color_hex(color),LV_CHART_AXIS_PRIMARY_Y);
+            auto series=lv_chart_add_series(chart,lv_color_hex(prefs::color(color)),LV_CHART_AXIS_PRIMARY_Y);
             vector<double> bins(count,NAN);
             auto span=max(1LL,data.back().ms-data.front().ms);
             for(auto& p:points) if(p.ms>=data.front().ms&&p.ms<=data.back().ms)
@@ -313,7 +312,7 @@ string powerText(const string& id){
 string summaryShown;
 string summaryState(const string& id){
     auto d=devices.find(id);
-    return powerText(id)+"\n"+(d==devices.end()?"":d->second.led)+(powerLive(id)?"\n1":"\n0");
+    return powerText(id)+"\n"+(d==devices.end()?"":d->second.led)+(powerLive(id)?"\n1":"\n0")+(d!=devices.end()&&d->second.power?"1":"0");
 }
 void showSummary();
 // 剛登入時改與上次保存的風扇狀態比較，找出程式未連線期間消失或恢復的風扇。
@@ -326,6 +325,9 @@ Samples savedFans(const string& id){
     }
     return out;
 }
+bool changing04(const string&);
+void notePower(const string&,const string&);
+bool installing07(const string&);
 void pollStreams(){
     bool refresh=false;
     int busy=0;
@@ -341,16 +343,23 @@ void pollStreams(){
                 if(before.empty())before=savedFans(entry.first);
                 record(entry.first,batch,sampleTime);
                 sensorEvents05(entry.first,before,batch,sampleTime);
-                lastPower[entry.first]=batch.power;d.led=batch.led;
+                notePower(entry.first,batch.power);d.led=batch.led;
                 st.latest=move(batch);st.count++;st.skipped=0;st.error.clear();st.offline=false;st.sampled=sampleTime;
             }catch(const Unreachable11& e){
-                st.offline=true;st.error=e.what();st.reason=e.detail;
-                try{observe112(entry.first,nowMs(),false);}
-                catch(const exception& err){st.error+=" / "+string(err.what());}
+                // 開關機時 BMC 可能短暫沒有回應。連續三輪都沒有回應才視為離線並結束登入。
+                if(changing04(entry.first)){st.skipped=0;logSampling(entry.first,"Skipped: "+e.detail+"; host power changing");}
+                else if(++st.skipped<3)logSampling(entry.first,"Skipped: "+e.detail);
+                else{
+                    st.offline=true;st.error=e.what();st.reason=e.detail;
+                    try{observe112(entry.first,nowMs(),false);}
+                    catch(const exception& err){st.error+=" / "+string(err.what());}
+                }
             }catch(const SampleHalted&){ // 登入已由使用者或其他操作結束
             }catch(const SampleError& e){
-                // 登入仍有效時略過這一輪。連續三輪被拒則停止，避免持續送出不被允許的請求。
-                if(e.retry&&++st.skipped<3)logSampling(entry.first,"Skipped: "+e.detail);
+                // 登入失效但已自動重新登入時，略過這一輪，從下一輪繼續。
+                if(e.renewed){st.skipped=0;logSampling(entry.first,"Skipped: "+e.detail);}
+                // 平常登入仍有效時略過這一輪。連續三輪被拒則停止，避免持續送出不被允許的請求。
+                else if(e.retry&&++st.skipped<3)logSampling(entry.first,"Skipped: "+e.detail);
                 else{st.error=e.what();st.reason=e.detail;}
             }catch(const exception& e){st.error=e.what();st.reason.clear();}
             if(!st.error.empty()&&d.sample)logSampling(entry.first,"Stopped: "+(st.reason.empty()?st.error:st.reason));
@@ -363,6 +372,8 @@ void pollStreams(){
         if(!d.sample)continue;
         if(busy<4&&!st.job.valid()&&(!st.due||SDL_TICKS_PASSED(SDL_GetTicks(),st.due))&&(!testing||st.count<16)){
             if(!st.started)st.started=nowMs();
+            // 與手動登入相同的條件：需要管理權限，且不在韌體更新途中。
+            if(d.renew)*d.renew=permitted09('m',entry.first)&&!installing07(entry.first);
             st.job=async(launch::async,d.sample);busy++;
         }
     }

@@ -105,12 +105,15 @@ string rejectedField(const string& reply,const char* payload){
     return "";
 }
 struct UploadBody;
+const char* const signInPath="/redfish/v1/SessionService/Sessions";
 struct Client {
     Reply upload(const string& path,const string& type,UploadBody& body,unsigned long long length);
     string base;
     string pin; // 已確認的公鑰，存在時取代憑證鏈與名稱檢查
     bool lab;
     string token,location;
+    mutex keys; // 自動重新登入會更換權杖，其他執行緒可能同時送出要求
+    string key(){lock_guard<mutex> guard(keys);return token;}
     // 分頁查詢字串只接受這些字元，避免夾帶其他路徑或標頭。
     static bool pageQuery(const string& q){
         return regex_match(q,regex("[A-Za-z0-9$%&=_.~,:+-]{1,256}"));
@@ -131,8 +134,9 @@ struct Client {
             if(!next){curl_slist_free_all(list);throw bad_alloc();}
             list=next;
         }
-        if(!token.empty()){
-            auto next=curl_slist_append(list,("X-Auth-Token: "+token).c_str());
+        // 登入時不附上舊的權杖，避免因權杖失效而被拒。
+        if(auto now=key();!now.empty()&&!(method=="POST"&&path==signInPath)){
+            auto next=curl_slist_append(list,("X-Auth-Token: "+now).c_str());
             if(!next){curl_slist_free_all(list);throw bad_alloc();}
             list=next;
         }
@@ -182,6 +186,7 @@ struct Client {
     void logout(){
         string path=move(location);location.clear();
         request(path,"DELETE");
+        lock_guard<mutex> guard(keys);
         token.clear();
     }
     // 只查詢目前的工作階段，不重送密碼，不會增加登入失敗次數。
@@ -192,6 +197,21 @@ struct Client {
         catch(const Unreachable11&){note="session check unreachable";}
         catch(const runtime_error&){note="session check failed";}
         return false;
+    }
+    // 建立工作階段並記下權杖。失敗時保留原本的內容。
+    void signIn(const string& user,const string& password){
+        Json auth(cJSON_CreateObject(),cJSON_Delete);
+        cJSON_AddStringToObject(auth.get(),"UserName",user.c_str());
+        cJSON_AddStringToObject(auth.get(),"Password",password.c_str());
+        unique_ptr<char,decltype(&cJSON_free)> payload(cJSON_PrintUnformatted(auth.get()),cJSON_free);
+        if(!payload) throw bad_alloc();
+        auto login=request(signInPath,"POST",payload.get());
+        if(login.location.find(base+"/")==0) login.location.erase(0,base.size());
+        if(login.token.empty() || login.token.find_first_of("\r\n")!=string::npos ||
+           !regex_match(login.location,regex("/redfish/v1/SessionService/Sessions/[A-Za-z0-9._~-]+/?")))
+            throw runtime_error("Session headers missing or invalid");
+        lock_guard<mutex> guard(keys);
+        location=login.location;token=login.token;
     }
     ~Client(){if(!location.empty()) try{logout();}catch(...){}}
 };
@@ -212,27 +232,28 @@ struct Client {
 #include "firmware_upload.inc"
 #include "remote_reader.inc"
 #include "login_password.h"
-static Device verifyLogin(Node node,bool lab,string profile,string user,const string& password){
+// 以已儲存的密碼重新登入。先核對裝置身分與憑證，才送出密碼。空字串表示成功，逾時另外拋出。
+static string signInAgain(Client& c,const Node& node,bool lab,const string& profile,const string& user){
+    auto problem=rootProblem(node,lab);
+    if(problem=="connection 28"||problem=="connection 7")throw Unreachable11("Endpoint unreachable or timed out");
+    if(!problem.empty())return problem;
+    try{c.signIn(user,vault(profile,user,""));return "";}
+    catch(const Unreachable11&){throw;}
+    catch(const Denied& e){return e.detail;}
+    catch(const RequestError& e){return e.detail;}
+    catch(const exception& e){return e.what();}
+}
+// stored 表示這次登入使用已儲存的密碼，或已選擇儲存。
+static Device verifyLogin(Node node,bool lab,string profile,string user,const string& password,bool stored){
     if(profile.empty() || user.empty()) throw runtime_error("Enter profile and username");
     if(!verifyRoot(node,lab)) throw runtime_error("Certificate, connection or device identity changed");
     auto session=make_shared<Client>();
     auto& c=*session; c.pin=trust::find(node.endpoint).pin; c.base="https://"+node.endpoint; c.lab=lab;
-    Json auth(cJSON_CreateObject(),cJSON_Delete);
-    cJSON_AddStringToObject(auth.get(),"UserName",user.c_str());
-    cJSON_AddStringToObject(auth.get(),"Password",password.c_str());
-    unique_ptr<char,decltype(&cJSON_free)> payload(cJSON_PrintUnformatted(auth.get()),cJSON_free);
-    if(!payload) throw bad_alloc();
-    Reply login;
-    try{login=c.request("/redfish/v1/SessionService/Sessions","POST",payload.get());}
+    try{c.signIn(user,password);}
     catch(const Denied& e){
         throw runtime_error(e.detail.rfind("HTTP 401",0)==0?"The BMC rejected the username or password.":
             "The BMC refused the sign-in (HTTP 403). Check the account, or wait a few minutes and try again.");
     }
-    if(login.location.find(c.base+"/")==0) login.location.erase(0,c.base.size());
-    if(login.token.empty() || login.token.find_first_of("\r\n")!=string::npos ||
-       !regex_match(login.location,regex("/redfish/v1/SessionService/Sessions/[A-Za-z0-9._~-]+/?")))
-        throw runtime_error("Session headers missing or invalid");
-    c.location=login.location; c.token=login.token;
     auto root=c.get("/redfish/v1/");
     auto managers=c.get(field(cJSON_GetObjectItem(root.get(),"Managers"),"@odata.id"));
     auto first=cJSON_GetArrayItem(cJSON_GetObjectItem(managers.get(),"Members"),0);
@@ -291,6 +312,10 @@ static Device verifyLogin(Node node,bool lab,string profile,string user,const st
                 field(system.get(),"BiosVersion")};
         }
     }catch(const runtime_error&){}
+    if(!host.empty())d.powerState=[session,host]{
+        auto system=session->get(host);
+        return PowerResult{"",dashboardPower::power(system.get()),field(system.get(),"LastResetTime")};
+    };
     d.hostRead=d.biosRead=true;
     d.indicate=[session,node,gate,host](const string& state){lock_guard<mutex> guard(*gate);return ledRequest(*session,node,host,state);};
     // MAC 位址同樣選讀。單一介面讀取失敗時略過，端點沒有回應時不再逐一嘗試。
@@ -303,7 +328,9 @@ static Device verifyLogin(Node node,bool lab,string profile,string user,const st
     }catch(const runtime_error&){}
     d.macRead=true;
     d.halt=make_shared<atomic_bool>(false);
-    if(!chassis.empty()) d.sample=[session,chassis,gate,host,fetch,lab,halt=d.halt]{
+    d.renew=make_shared<atomic_bool>(true);
+    auto renewals=make_shared<int>(0); // 上次完整讀取後自動登入的次數
+    if(!chassis.empty()) d.sample=[session,chassis,gate,host,fetch,lab,node,profile,user,stored,renewals,halt=d.halt,renew=d.renew]{
         unique_lock<mutex> guard(*gate);
         // 等待時讓出工作階段，電源等操作不必等到確認結束。模擬器縮短為五十分之一。
         auto rest=[&](int ms){
@@ -315,7 +342,7 @@ static Device verifyLogin(Node node,bool lab,string profile,string user,const st
             if(*halt)throw SampleHalted();
         };
         Samples out;
-        try{out=collectSensors(*session,chassis);}
+        try{out=collectSensors(*session,chassis);*renewals=0;}
         catch(const RequestError& e){throw SampleError(e.what(),e.detail+" at "+e.path,false);}
         catch(const Denied& e){
             // BMC 可能在忙碌時誤拒單一請求。稍候確認登入是否仍有效，再決定略過這一輪或停止。
@@ -332,7 +359,22 @@ static Device verifyLogin(Node node,bool lab,string profile,string user,const st
             }
             if(waited>1)note+=" after "+to_string(waited)+" s";
             bool ended=!valid&&note.rfind("session check HTTP 40",0)==0;
-            throw SampleError(ended?cutOff:e.what(),e.detail+" at "+e.path+"; "+note,valid);
+            auto detail=e.detail+" at "+e.path+"; "+note;
+            // 登入已不存在時，用已儲存的密碼重新登入一次。連續三次登入後仍無法讀完一輪就停止。
+            if(!valid&&note.rfind("session check HTTP 401",0)==0&&*renew){
+                if(*halt)throw SampleHalted();
+                if(!stored)detail+="; password not saved";
+                else if(*renewals<3){
+                    ++*renewals;
+                    string why;
+                    // 沒有回應時密碼未被判斷，視為逾時處理。
+                    try{why=signInAgain(*session,node,lab,profile,user);}
+                    catch(const Unreachable11& lost){throw Unreachable11(lost.what(),detail+"; automatic sign-in timed out");}
+                    if(why.empty())throw SampleError(e.what(),detail+"; signed in again",true,true);
+                    detail+="; automatic sign-in failed; "+why;
+                }
+            }
+            throw SampleError(ended?cutOff:e.what(),detail,valid);
         }
         // 主機資源讀取失敗時電源視為未知，不影響這一輪的感測器讀值。主機沒有指示燈時沿用機箱的。
         if(!host.empty())try{
@@ -351,8 +393,9 @@ static Device verifyLogin(Node node,bool lab,string profile,string user,const st
     return d;
 }
 Device authenticate(Node node,bool lab,string profile,string user,string password,bool remember){
+    const bool stored=remember||password.empty();
     return withPassword(profile,user,move(password),remember,vault,[&](const string& value){
-        try{return verifyLogin(node,lab,profile,user,value);}
+        try{return verifyLogin(node,lab,profile,user,value,stored);}
         catch(const Denied&){throw runtime_error(cutOff);}
     });
 }

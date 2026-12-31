@@ -1,6 +1,6 @@
 // 與主視窗共用 LVGL 元件。背景登入只傳回資料，不直接操作畫面。
 Inventory devices;
-extern map<string,string> lastPower;
+extern map<string,string> lastPower,knownPower;
 vector<Node> rows;
 Node selected;
 map<string,string> customNames; // 依 UUID 保存的自訂名稱，已納管的裝置另存於 alias
@@ -18,6 +18,11 @@ future<Device> pending;
 void draw();
 void configure113();
 void removeTrust(const string& endpoint);
+void navigate11(int);
+extern string powerMessage;
+bool toSensors=false; // 從監控清單進入登入畫面，登入成功後直接開啟感測器
+int returnPage=0; // 從側欄頁面的裝置清單進入登入畫面，關閉後回到該頁。0 表示不是
+void showLogin();
 #include "monitor.inc"
 #include "controller_ui.inc"
 #include "rename_ui.inc"
@@ -27,6 +32,7 @@ void closeDetail(){
     lv_textarea_set_text(passwordInput,"");
     lv_obj_delete_async(detail);detail=nullptr;
     draw();
+    if(int page=returnPage){returnPage=0;if(page!=4)navigate11(page);} // 4 表示清單就在下層
 }
 // 移除前的提示。取消憑證確認限管理員，其他帳號移除時保留。
 const char* removalHint(bool pinned,bool admin){
@@ -63,6 +69,37 @@ bool canRename(const Node& n){
     return permitted09('m',n.uuid)&&(!trust::find(n.endpoint).pin.empty()||
         any_of(report.nodes.begin(),report.nodes.end(),[&](auto& x){return x.uuid==n.uuid&&x.endpoint==n.endpoint;}));
 }
+// 已登入時以登入資訊蓋住登入表單，按「更換帳號或密碼」或登入結束後才顯示表單。
+lv_obj_t* signedCard=nullptr;
+bool formOpen=false;
+bool signedIn(){
+    auto it=devices.find(selected.uuid);
+    return it!=devices.end()&&it->second.node.endpoint==selected.endpoint&&it->second.power;
+}
+bool formCovered(){return detail&&signedCard&&!lv_obj_is_hidden(signedCard);}
+void showLogin(){
+    formOpen=true;
+    if(signedCard)lv_obj_set_hidden(signedCard,true);
+    focusLoginField(passwordInput);
+}
+void coverForm(){
+    if(!signedCard)return;
+    if(!signedIn())formOpen=false; // 下次登入成功後再蓋住
+    const bool covered=signedIn()&&!formOpen;
+    if(!covered){lv_obj_set_hidden(signedCard,true);return;}
+    auto& d=devices.at(selected.uuid);
+    lv_obj_clean(signedCard);
+    label(signedCard,41,24,"Signed in",teal,20);
+    label(signedCard,41,80,"Credential profile",muted);label(signedCard,41,104,d.profile,ink);
+    label(signedCard,41,146,"Username",muted);label(signedCard,41,170,d.user,ink);
+    button(signedCard,41,226,330,"Change account or password",[](lv_event_t*){
+        if(pending.valid())return;
+        lv_textarea_set_text(passwordInput,"");
+        lv_label_set_text(note,tr("Use a trusted BMC only. Saving replaces the same profile and account.").c_str());
+        showLogin();
+    });
+    lv_obj_set_hidden(signedCard,false);
+}
 void showSummary(){
     auto it=devices.find(selected.uuid);
     powerShown=powerText(selected.uuid);summaryShown=summaryState(selected.uuid);
@@ -77,6 +114,7 @@ void showSummary(){
     bool trusted=access09::user.can('a')&&!trust::find(selected.endpoint).pin.empty();
     lv_obj_set_hidden(trustBtn,!trusted);
     lv_obj_set_width(nameLabel,trusted?660:920);
+    coverForm();
 }
 lv_obj_t *savedLabel,*credentialDialog=nullptr;
 void notice(const string& text){lv_label_set_text(note,lang10::say(text).c_str());}
@@ -139,7 +177,9 @@ void reviewPassword(bool remove){
     if(!remove)names+=tr("Sign in to: ")+selected.endpoint;
     auto list=lv_obj_create(credentialDialog);
     lv_obj_set_pos(list,80,210);lv_obj_set_size(list,1100,410);
-    label(list,0,0,names.empty()?tr("No known devices"):names,0x203851);
+    lv_obj_set_style_bg_color(list,lv_color_hex(prefs::color(panel)),0);
+    lv_obj_set_style_border_color(list,lv_color_hex(prefs::color(0x36546c)),0);
+    label(list,0,0,names.empty()?tr("No known devices"):names,ink);
     button(credentialDialog,80,665,180,"Cancel",[](lv_event_t*){
         lv_obj_delete_async(credentialDialog);credentialDialog=nullptr;
     });
@@ -177,11 +217,14 @@ void pollLogin(){
         else if(customNames.count(d.node.uuid))d.alias=customNames.at(d.node.uuid); // 沿用納管前的命名
         if(devices.count(d.node.uuid))haltSampling(devices.at(d.node.uuid));
         streams.erase(d.node.uuid);
-        lastPower[d.node.uuid]=d.hostPower;
+        lastPower[d.node.uuid]=knownPower[d.node.uuid]=d.hostPower;
         devices[d.node.uuid]=d;
+        formOpen=false;
         showSummary();
         notice("Managed. Open Sensors for readings and history. Turn Live off to end polling.");
-        if(resumeSensors)openSensors();
+        if(toSensors){toSensors=false;fromList=true;openSensors();} // 返回時回到監控清單
+        else if(resumeSensors)openSensors();
+        else if(returnPage){closeDetail();powerMessage="Signed in";return;}
     }catch(const exception& e){notice(e.what());}
     refreshSaved();
 }
@@ -243,7 +286,8 @@ void pollLed(){
 }
 void openDetail(Node n){
     if(detail) return;
-    selected=n;reportedName=n.name;resumeSensors=fromList=false;saveSwitch=nullptr;confirmRemove=false;
+    selected=n;reportedName=n.name;resumeSensors=fromList=toSensors=false;returnPage=0;saveSwitch=nullptr;confirmRemove=false;
+    signedCard=nullptr;formOpen=false;
     detail=box(lv_screen_active(),0,0,lv_pct(100),lv_pct(100),0x0a1525,0);
     button(detail,60,40,162,LV_SYMBOL_LEFT "   "+tr("Back"),[](lv_event_t*){closeDetail();},false,false);
     button(detail,1010,40,210,"Sensors & history",[](lv_event_t*){fromList=false;openSensors();},true);
@@ -319,5 +363,10 @@ void openDetail(Node n){
         },LV_EVENT_VALUE_CHANGED,nullptr);
     refreshSaved();
     note=label(detail,60,708,scope.lab?tr("Simulation only")+"   /   operator   /   "+labCode():tr("Use a trusted BMC only. Saving replaces the same profile and account."),teal);
-    focusLoginField(scope.lab||(!d.profile.empty()&&!d.user.empty())?passwordInput:profileInput);
+    signedCard=box(detail,625,230,595,460,panel);
+    lv_obj_set_clickable(signedCard,true); // 擋住下方的欄位
+    lv_obj_set_hidden(signedCard,true);
+    coverForm();
+    if(formCovered())lv_label_set_text(note,"");
+    else focusLoginField(scope.lab||(!d.profile.empty()&&!d.user.empty())?passwordInput:profileInput);
 }

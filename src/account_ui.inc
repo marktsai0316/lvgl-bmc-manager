@@ -3,14 +3,14 @@ string roleText06(const string& info){
     auto at=info.find(" / Locked");
     return at==string::npos?info:info.substr(0,at)+" / "+tr("Locked");
 }
-// 新增或刪除 BMC 本機帳號的視窗。送出前的檢查與關閉由主迴圈處理。
+// 新增或刪除 BMC 本機帳號，以及變更 BIOS 密碼的視窗。送出前的檢查與關閉由主迴圈處理。
 namespace accountDialog {
-lv_obj_t *shade=nullptr,*nameField=nullptr,*passwordField=nullptr,*repeatField=nullptr,*roleList=nullptr,*problem=nullptr,*cancelButton=nullptr,*saveButton=nullptr;
+lv_obj_t *shade=nullptr,*nameField=nullptr,*passwordField=nullptr,*repeatField=nullptr,*oldField=nullptr,*roleList=nullptr,*problem=nullptr,*cancelButton=nullptr,*saveButton=nullptr;
 lv_group_t* fields=nullptr;
 enum Choice { Waiting, Cancel, Save };
 Choice choice=Waiting;
-bool removing=false;
-Option06 chosen; // 要刪除的帳號
+bool removing=false,bios=false;
+Option06 chosen; // 要刪除的帳號，或要變更的 BIOS 密碼
 vector<string> roles;
 lv_obj_t* frame(int height,const char* title,const string& device,bool danger){
     choice=Waiting;
@@ -50,11 +50,11 @@ void finish(lv_obj_t* card,int y,const char* action,bool danger){
     box(card,36,y+48,548,1,0x36546c,0);
     cancelButton=lv_obj_get_parent(button(card,232,y+66,150,"Cancel",[](lv_event_t*){choice=Cancel;}));
     saveButton=lv_obj_get_parent(button(card,398,y+66,186,action,[](lv_event_t*){choice=Save;},true));
-    if(danger)lv_obj_set_style_bg_color(saveButton,lv_color_hex(0xff818a),0);
+    if(danger)lv_obj_set_style_bg_color(saveButton,lv_color_hex(prefs::color(0xff818a)),0);
 }
 void openAdd(const string& device,const Accounts06& rules){
     if(shade)return;
-    removing=false;chosen={};roles=rules.roles;
+    removing=bios=false;chosen={};roles=rules.roles;
     auto card=frame(484,"Add BMC account",device,false);
     nameField=input(card,36,100,"Username",16,false);
     label(card,318,100,"Role",muted);
@@ -86,7 +86,7 @@ void openAdd(const string& device,const Accounts06& rules){
 }
 void openRemove(const string& device,const Option06& row){
     if(shade)return;
-    removing=true;chosen=row;
+    removing=true;bios=false;chosen=row;
     auto card=frame(412,"Delete BMC account?",device,true);
     auto line=label(card,36,96,row.name+"   /   "+roleText06(row.info)+"   /   "+tr(row.current),ink);
     lv_label_set_long_mode(line,LV_LABEL_LONG_MODE_DOTS);
@@ -97,8 +97,28 @@ void openRemove(const string& device,const Option06& row){
     finish(card,280,"Delete account",true);
     focusLoginField(nameField);
 }
+void openBios(const string& device,const Option06& row){
+    if(shade)return;
+    removing=false;bios=true;chosen=row;
+    const bool ask=!row.action.empty(); // 寫入待生效設定時無法核對目前密碼
+    auto card=frame(ask?484:400,"Change BIOS password",device,false);
+    auto line=label(card,36,ask?124:96,row.title.empty()?row.name:row.title,ink);
+    lv_label_set_long_mode(line,LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_size(line,ask?266:548,20);
+    int y=130;
+    if(ask){oldField=input(card,318,100,"Current password",128,true);y=184;}
+    passwordField=input(card,36,y,"New password",128,true);
+    repeatField=input(card,318,y,"Confirm password",128,true);
+    label(card,36,y+80,tr("Password length")+"   "+to_string(row.low)+" - "+to_string(row.high),muted);
+    label(card,36,y+102,"The password is sent only to this BMC and is not saved on this computer.",muted);
+    if(ask)label(card,36,y+124,"Leave the current password empty if none is set.",muted);
+    label(card,36,y+(ask?146:124),"If this password is lost, you may not be able to enter BIOS setup.",0xffbe68);
+    finish(card,y+(ask?174:148),"Change password",false);
+    focusLoginField(ask?oldField:passwordField);
+}
 string name(){return lv_textarea_get_text(nameField);}
 string password(){return lv_textarea_get_text(passwordField);}
+string oldPassword(){return oldField?lv_textarea_get_text(oldField):"";}
 string role(){
     auto n=lv_dropdown_get_selected(roleList);
     return n<roles.size()?roles[n]:"";
@@ -108,10 +128,10 @@ void fail(const string& text){lv_label_set_text(problem,tr(text).c_str());}
 bool matches(){return string(lv_textarea_get_text(passwordField))==lv_textarea_get_text(repeatField);}
 void close(){
     if(!shade)return;
-    for(auto f:{passwordField,repeatField})if(f)lv_textarea_set_text(f,"");
+    for(auto f:{passwordField,repeatField,oldField})if(f)lv_textarea_set_text(f,"");
     lv_obj_delete(shade);lv_group_delete(fields);
-    shade=nameField=passwordField=repeatField=roleList=problem=cancelButton=saveButton=nullptr;
-    fields=nullptr;choice=Waiting;
+    shade=nameField=passwordField=repeatField=oldField=roleList=problem=cancelButton=saveButton=nullptr;
+    fields=nullptr;choice=Waiting;bios=false;
 }
 void key(const SDL_Event& ev){
     if(ev.type==SDL_KEYDOWN&&ev.key.keysym.sym==SDLK_ESCAPE){choice=Cancel;return;}

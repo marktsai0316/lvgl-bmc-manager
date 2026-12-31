@@ -33,6 +33,7 @@ struct Device {
     std::string profile,user,model,firmware,health;
     Reader sample;
     PowerCall power,indicate; // indicate 設定主機指示燈
+    std::function<PowerResult()> powerState; // 只讀取主機電源狀態與 LastResetTime
     EventReader events;
     Configure configure;
     fw::Call firmwareCall;
@@ -50,12 +51,13 @@ struct Device {
     bool hostRead=false; // 舊版納管的裝置要重新登入才會讀取
     bool macRead=false,biosRead=false;
     std::shared_ptr<std::atomic_bool> halt; // 每次登入各自一個，設為 true 時取樣不再等待
+    std::shared_ptr<std::atomic_bool> renew; // 為 true 時，登入失效後可用已儲存的密碼自動重新登入
 };
 inline void haltSampling(const Device& d){if(d.halt)*d.halt=true;}
 // 登入結束後停用所有需要工作階段的功能，保留已儲存的裝置資料。
 inline void endSession(Device& d){
     haltSampling(d);
-    d.sample={};d.power={};d.indicate={};d.events={};d.configure={};d.firmwareCall={};d.remote={};
+    d.sample={};d.power={};d.powerState={};d.indicate={};d.events={};d.configure={};d.firmwareCall={};d.remote={};
     d.detect={};d.hardware={};d.remoteSupport={};d.setBoot={};d.install={};d.partVersion={};
 }
 // 有自訂名稱時優先顯示，node.name 保留裝置回報的名稱。
@@ -74,4 +76,6 @@ void snapshot09(const std::string& path);
 void restore09(const std::string& path);
 Device authenticate(Node node,bool lab,std::string profile,std::string user,std::string password,bool remember);
 bool verifyRoot(const Node&,bool);
+// 空字串表示身分相符。身分或憑證不符時為 "identity or TLS"，其他為連線原因。
+std::string rootProblem(const Node&,bool);
 void storeDevice(const Device&);

@@ -52,18 +52,16 @@ void renderSupport07(){
     if(it==devices.end()||it->second.node.endpoint!=v.target.endpoint||!permitted09('f',v.target.uuid)){
         label(p,22,112,"Firmware update support",ink,20);
         if(scope.lab)act(818,100,160,"Lab packages",[]{leave07();support07.open=false;});
-        label(p,22,165,"DEVICE",muted);label(p,340,165,"ACCOUNT",muted);label(p,540,165,"SESSION",muted);
-        pages04(int(devices.size()));
-        int i=0;
-        for(auto& [id,d]:devices){
-            if(i++<offset04||i>offset04+9)continue;
-            int y=192+51*(i-offset04-1);
-            Target t{id,d.node.endpoint,d.user};
-            deviceCell04(p,22,y+2,300,id,t.endpoint);line04(340,y+11,184,t.account);
+        label(p,22,165,"DEVICE",muted);label(p,340,165,"SESSION",muted);
+        auto items=managed04();
+        scrollList06(188,51,int(items.size()),[items](int i,int y){
+            const Target t=items[i];y+=4;
+            signInRow04(t,y);
+            deviceCell04(host04,22,y+2,300,t.uuid,t.endpoint,t.account);
             auto status=checkTarget(t);
-            line04(540,y+11,236,session04(t),status.empty()?teal:muted);
+            line04(340,y+11,440,session04(t),status.empty()?teal:muted);
             if(status.empty())act(792,y,186,"Check support",[t]{check07(t);},true);
-        }
+        });
         if(devices.empty())label(p,22,211,"Sign in from Discovery first.",teal);
         return;
     }
@@ -85,14 +83,14 @@ void renderSupport07(){
         int x[]={22,326,580,700};
         for(int i=0;i<4;i++)label(p,x[i],247,head[i],muted);
         if(s.parts.empty())label(p,22,281,s.partial?"The firmware list could not be read.":"The BMC lists no firmware.",muted);
-        else pages04(int(s.parts.size()));
-        for(int i=offset04;i<min(offset04+9,int(s.parts.size()));i++){
-            auto& part=s.parts[i];int y=278+42*(i-offset04);
+        else scrollList06(268,42,int(s.parts.size()),[shown,parts=s.parts](int i,int y){
+            const int x[]={22,326,580,700};
+            const auto part=parts[i];y+=10;
             line04(x[0],y,290,part.name,ink,22);line04(x[1],y,240,shown(part.version),ink,22);
             line04(x[2],y,110,part.updateable.empty()?"-":tr(part.updateable),part.updateable=="Yes"?teal:muted,22);
             line04(x[3],y,130,part.id,muted,22);
             if(canInstall07(part))act(838,y-10,140,"Update",[part]{openInstall07(part);},true);
-        }
+        });
     }
     if(s.partial&&!s.parts.empty())line04(308,702,430,tr("The firmware list is incomplete."),0xffbb76);
 }
@@ -202,11 +200,10 @@ void render07(){
     line04(22,160,956,j.image.model+"    /    "+j.image.component+" "+j.image.version+"    /    "+j.image.notes);
     line04(22,193,956,tr("RSA signature verified")+"     SHA-256   "+j.image.digest,teal);
     if(j.targets.empty()){label(p,22,245,"No targets. Select devices on Power and choose the package again.");return;}
-    pages04(int(j.targets.size()));
-    for(int i=offset04;i<min(int(j.targets.size()),offset04+9);++i){
-        auto& t=j.targets[i];
-        line04(22,240+44*(i-offset04),956,to_string(i+1)+"     "+t.account+" @ "+t.endpoint+"     "+t.uuid);
-    }
+    scrollList06(230,44,int(j.targets.size()),[all=j.targets](int i,int y){
+        auto& t=all[i];
+        line04(22,y+10,956,to_string(i+1)+"     "+t.account+" @ "+t.endpoint+"     "+t.uuid);
+    });
     if(j.id)label(p,0,702,tr(j.checking?"Checking":"Updating")+" "+to_string(j.next+1)+" / "+to_string(j.targets.size()),teal);
     else{
         label(p,0,702,"Type UPDATE to confirm this lab batch",muted);

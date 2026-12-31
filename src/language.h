@@ -166,7 +166,8 @@ struct Fonts {
         vector<filesystem::path> paths;
 #ifdef _WIN32
         filesystem::path dir="C:/Windows/Fonts";
-        paths={dir/("NotoSans"+region+"-VF.ttf"),dir/(region=="JP"?"YuGothM.ttc":region=="KR"?"malgun.ttf":region=="SC"?"msyh.ttc":"msjh.ttc")};
+        // Noto 的可變字型只能載入最細的字重，因此只在缺少系統字型時使用。
+        paths={dir/(region=="JP"?"YuGothM.ttc":region=="KR"?"malgun.ttf":region=="SC"?"msyh.ttc":"msjh.ttc"),dir/("NotoSans"+region+"-VF.ttf")};
 #else
         paths={"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc","/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc"};
 #endif

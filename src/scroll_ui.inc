@@ -1,25 +1,25 @@
-// 可拖曳的清單捲軸。以整列捲動，由 changed 重畫看得到的列。
-namespace listBar {
-lv_obj_t *track=nullptr,*thumb=nullptr;
-int top=0,total=0,shown=0,length=0,size=0,grab=0;
-bool held=false;
-bool events=false; // 事件頁或稽核頁正在使用捲軸，主畫面的清單要延後重畫
-function<void()> changed;
-int last(){return max(0,total-shown);}
-void place(){if(thumb)lv_obj_set_y(thumb,last()?(length-size)*top/last():0);}
-void move(int to){
+// 可拖曳的清單捲軸。以整列捲動，由 changed 重畫看得到的列。同一頁有兩份清單時各用一個編號，狀態互不影響。
+template<int> struct ScrollBar {
+static inline lv_obj_t *track=nullptr,*thumb=nullptr;
+static inline int top=0,total=0,shown=0,length=0,size=0,grab=0;
+static inline bool held=false;
+static inline bool events=false; // 事件頁或稽核頁正在使用捲軸，主畫面的清單要延後重畫
+static inline function<void()> changed;
+static int last(){return max(0,total-shown);}
+static void place(){if(thumb)lv_obj_set_y(thumb,last()?(length-size)*top/last():0);}
+static void move(int to){
     to=clamp(to,0,last());
     if(to==top)return;
     top=to;place();
     if(changed)changed();
 }
 // 讓指定的列進入可見範圍，不重畫。
-void reveal(int row){
+static void reveal(int row){
     if(row<top)top=row;
     if(row>=top+shown)top=row-shown+1;
     top=clamp(top,0,last());
 }
-void create(lv_obj_t* parent,int x,int y,int height,int count,int visibleRows,function<void()> redraw){
+static void create(lv_obj_t* parent,int x,int y,int height,int count,int visibleRows,function<void()> redraw){
     track=thumb=nullptr;held=false;
     total=count;shown=visibleRows;length=height;changed=redraw;
     top=clamp(top,0,last());
@@ -47,4 +47,6 @@ void create(lv_obj_t* parent,int x,int y,int height,int count,int visibleRows,fu
     },LV_EVENT_ALL,nullptr);
     place();
 }
-}
+};
+using listBar=ScrollBar<0>;
+using groupBar=ScrollBar<1>; // 群組頁的既有群組

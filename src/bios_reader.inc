@@ -102,23 +102,63 @@ Config06 readBios06(Client& c){
     bool editable=false;
     // 整頁都不能改時，各列只標示唯讀。
     const bool writable=standard&&staged&&!tag.empty();
+    // 標準的變更密碼動作。BMC 有列出可用的密碼名稱時，只用於清單中的項目。
+    string changer;
+    set<string> changeable;
+    if(linked&&systems.size()==1&&path==sys+"/Bios"){
+        auto action=prop06(prop06(bios.get(),"Actions"),"#Bios.ChangePassword");
+        if(field(action,"target")==path+"/Actions/Bios.ChangePassword")changer=field(action,"target");
+        cJSON* name=nullptr;
+        cJSON_ArrayForEach(name,prop06(action,"PasswordName@Redfish.AllowableValues"))
+            if(cJSON_IsString(name))changeable.insert(name->valuestring);
+    }
     map<string,int> locked;
     auto add=[&](const string& key,cJSON* attr){
         auto value=prop06(values,key.c_str());
-        if(!value||key.empty()||key.size()>128||!known.insert(key).second)return;
+        // 密碼可能沒有列在目前值中。
+        if((!value&&field(attr,"Type")!="Password")||key.empty()||key.size()>128||!known.insert(key).second)return;
         if(cJSON_IsTrue(prop06(attr,"Hidden")))return;
         Option06 r{key,biosText(value),biosText(prop06(pending,key.c_str())),settings,tag,key,"Pending until host restart"};
         r.title=biosText(prop06(attr,"DisplayName"));
-        // 密碼欄位即使有值也不顯示。
-        if(field(attr,"Type")=="Password"||(!attr&&key.find("assword")!=string::npos))r.current=r.pending="";
+        // 密碼欄位即使有值也不顯示。有些 BMC 把密碼列為一般文字，依名稱判斷。
         auto type=field(attr,"Type");
+        static const regex hiddenName("password",regex::icase);
+        if((type=="String"||!attr)&&(regex_search(key,hiddenName)||regex_search(r.title,hiddenName)))type="Password";
+        if(type=="Password")r.current=r.pending="";
         auto on=[&](const char* flag){return cJSON_IsTrue(prop06(attr,flag));};
         if(!attr)r.why="Not listed";
         else if(on("ReadOnly")||on("GrayOut")||on("Immutable"))r.why="Locked";
-        else if(type=="Password")r.why="Password";
+        else if(type=="Password"){
+            const bool act=!changer.empty()&&(changeable.count(key)||(changeable.empty()&&field(attr,"Type")=="Password"));
+            auto rule=prop06(attr,"ValueExpression");
+            long long least=0;
+            r.pattern=cJSON_IsString(rule)?rule->valuestring:"";
+            if(!act&&!cJSON_IsFalse(prop06(attr,"ReadOnly")))r.why="Unmarked";
+            else if(!regex_match(key,regex("[A-Za-z0-9_.-]+"))||(!r.pattern.empty()&&!safePattern06(r.pattern)))r.why="Unsupported";
+            else if(!biosWhole(prop06(attr,"MaxLength"),r.high)||r.high<1)r.why="No length";
+            else{
+                r.low=biosWhole(prop06(attr,"MinLength"),least)?max(1LL,least):1;
+                r.high=min(r.high,(long long)textLimit06);
+                if(r.low>r.high)r.why="Unsupported";
+                else if((r.secret=act||writable)&&act)r.action=changer;
+            }
+        }
         else if(!cJSON_IsFalse(prop06(attr,"ReadOnly")))r.why="Unmarked";
-        else if(type=="String")r.why="Text";
         else if(!regex_match(key,regex("[A-Za-z0-9_.-]+")))r.why="Unsupported";
+        else if(type=="String"){
+            // 需有長度上限才能檢查。格式規則無法安全比對時維持唯讀。
+            long long least=0;
+            auto rule=prop06(attr,"ValueExpression");
+            r.pattern=cJSON_IsString(rule)?rule->valuestring:"";
+            if(!biosWhole(prop06(attr,"MaxLength"),r.high)||r.high<1)r.why="No length";
+            else if(!cJSON_IsString(value)||strlen(value->valuestring)>size_t(textLimit06)||(!r.pattern.empty()&&!safePattern06(r.pattern)))r.why="Unsupported";
+            else{
+                r.low=biosWhole(prop06(attr,"MinLength"),least)?max(1LL,least):1;
+                r.high=min(r.high,(long long)textLimit06);
+                if(r.low>r.high)r.why="Unsupported";
+                else r.text=writable;
+            }
+        }
         else if(type=="Integer"){
             long long now=0,step=0;
             auto low=prop06(attr,"LowerBound"),high=prop06(attr,"UpperBound");
@@ -132,6 +172,7 @@ Config06 readBios06(Client& c){
             r.logical=true;
             if(writable)r.choices={"True","False"};
         }
+        if(!value&&!r.secret)return;
         bool open=writable&&r.why.empty()&&type=="Enumeration"&&cJSON_IsString(value)&&!r.current.empty();
         cJSON* v=nullptr;
         cJSON_ArrayForEach(v,prop06(attr,"Value")){

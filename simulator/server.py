@@ -297,8 +297,25 @@ class Service(http.server.BaseHTTPRequestHandler):
         self.send_header('Location',self.path+'/'+key)
         self.send_header('Content-Length','0')
         self.end_headers()
+    def change_bios_password(self):
+        """標準的 BIOS 密碼動作。錯誤回覆附上原值，用來確認管理程式不會記錄。"""
+        if not self.session():return self.send_error(401)
+        n=int(self.headers.get('Content-Length',0))
+        if not 0<n<1024:return self.send_error(400)
+        payload=json.loads(self.rfile.read(n))
+        state=self.server.config
+        with state['lock']:
+            if set(payload)!={'PasswordName','OldPassword','NewPassword'} or payload['PasswordName']!='SetupPassword':return self.send_error(400)
+            if payload['OldPassword']!=state.get('bios_password',''):
+                return self.denied(400,'ActionParameterValueError',[payload['OldPassword'],'OldPassword'])
+            if not 3<=len(payload['NewPassword'])<=20:return self.denied(400,'PropertyValueFormatError',[payload['NewPassword'],'NewPassword'])
+            state['bios_password']=payload['NewPassword']
+            audit('bios password %d'%self.server.server_port)
+        self.send_response(204)
+        self.end_headers()
     def do_POST(self):
         if self.path==account_uri:return self.create_account()
+        if self.path==system_uri+'/Bios/Actions/Bios.ChangePassword' and self.server.server_port-cfg['base'] in (1,2):return self.change_bios_password()
         if self.path=='/redfish/v1/UpdateService/upload':return self.upload_firmware()
         if self.path.startswith(media_uri+'/Actions/VirtualMedia.'):
             if not self.session() or not self.allowed08():return self.send_error(403)
@@ -342,6 +359,7 @@ class Service(http.server.BaseHTTPRequestHandler):
             if not 0<n<200: return self.send_error(400)
             kind=json.loads(self.rfile.read(n)).get('ResetType')
             bmc=self.path==bmc_uri
+            if cfg.get('sensor_cases') and self.server.server_port==cfg['base']+5:return self.denied(400,'ActionParameterNotSupported')
             if kind not in (['GracefulRestart'] if bmc else capabilities(self.server)):
                 return self.send_error(400)
             audit(f'power {self.server.server_port} {kind} {bmc}')
@@ -364,6 +382,11 @@ class Service(http.server.BaseHTTPRequestHandler):
         if cfg.get('sensor_cases') and flag.exists() and flag.read_text()=='login':
             flag.unlink()
             return self.denied(403,'InsufficientPrivilege')
+        if cfg.get('sensor_cases') and flag.exists() and flag.read_text() in ('login:busy','login:slow'):
+            slow=flag.read_text()=='login:slow'
+            flag.unlink()
+            if slow:time.sleep(7)
+            return self.denied(503,'ServiceTemporarilyUnavailable')
         size=int(self.headers.get('Content-Length','0'))
         if not 0<size<4096:
             return self.send_error(400)
@@ -424,7 +447,10 @@ class Service(http.server.BaseHTTPRequestHandler):
         if not self.path.endswith('/Sensors/CPU') or not flag.exists():return False
         mode=flag.read_text()
         if mode!='always':flag.unlink()
-        if mode=='session':del sessions[self.headers['X-Auth-Token']]
+        # session:X 表示登入失效後，下一次登入再依 X 的情境回應。
+        if mode.startswith('session'):
+            del sessions[self.headers['X-Auth-Token']]
+            if mode!='session':flag.write_text(mode[8:])
         # blocked:N 表示接下來 N 次查詢登入狀態也回 403，之後恢復。
         if mode.startswith('blocked:'):
             self.server.blocked=int(mode[8:])
@@ -500,14 +526,14 @@ class Service(http.server.BaseHTTPRequestHandler):
         if n==5 and self.path==bios:return {'Attributes':{},'AttributeRegistry':'LabBios'}
         if n==3 and self.path==bios:return {'Attributes':{'BootMode':'UEFI','Retry':3,'AdminPassword':'hidden-value'}}
         if n!=2:return None
-        values={'ACPI001':'ACPI001Enabled','Retry':3,'Quiet':True,'Secret':'hidden-value','Loose':4,'Note':'Memo','Fixed':False,'Plain':'A','Internal':'x','Extra':'Raw'}
+        values={'ACPI001':'ACPI001Enabled','Retry':3,'Quiet':True,'Secret':'hidden-value','Loose':4,'Note':'Memo','Fixed':False,'Plain':'A','Tag':'TAG-1','Code':'AB12','Odd':'x','UserPassword':'hidden-value','Internal':'x','Extra':'Raw'}
         file=registry+'/LabRegistry.1.0.0.json'
         if self.path==bios:return {'Attributes':values,'AttributeRegistry':'LabRegistry','@Redfish.Settings':{'SettingsObject':{'@odata.id':bios+'/SD'}}}
         if self.path==bios+'/SD':
             # 第一次讀回仍是舊值，用來確認會稍候再讀。
             late=self.server.config.pop('bios_late',None)
             return {'Attributes':{'ACPI001':late or self.server.config['pending'].get('ACPI001','ACPI001Enabled'),
-                **{key:self.server.config['pending'].get(key,values[key]) for key in ('Retry','Quiet')}}}
+                **{key:self.server.config['pending'].get(key,values[key]) for key in ('Retry','Quiet','Tag','Code')}}}
         if self.path==registry:return {'Members':[{'@odata.id':registry+'/Base.1.5.0'},{'@odata.id':file}]}
         if self.path==file:return {'Id':'LabRegistry','Location':[{'Language':'zh','Uri':registry+'/missing'},{'Language':'en-US','Uri':file+'/en'}]}
         if self.path==file+'/en':
@@ -517,6 +543,10 @@ class Service(http.server.BaseHTTPRequestHandler):
                 {'AttributeName':'Quiet','DisplayName':'Quiet Boot','Type':'Boolean','ReadOnly':False},
                 {'AttributeName':'Secret','DisplayName':'Setup Password','Type':'Password'},{'AttributeName':'Loose','Type':'Integer','ReadOnly':False},{'AttributeName':'Note','Type':'String','ReadOnly':False},
                 {'AttributeName':'Fixed','Type':'Boolean','ReadOnly':True},{'AttributeName':'Plain','Type':'Enumeration','Value':[{'ValueName':'A'},{'ValueName':'B'}]},
+                {'AttributeName':'Tag','Type':'String','ReadOnly':False,'MinLength':0,'MaxLength':16},
+                {'AttributeName':'Code','Type':'String','ReadOnly':False,'MinLength':3,'MaxLength':200,'ValueExpression':'^[A-Z]{2}[0-9]+$'},
+                {'AttributeName':'Odd','Type':'String','ReadOnly':False,'MaxLength':16,'ValueExpression':'(a+)+'},
+                {'AttributeName':'UserPassword','Type':'String','ReadOnly':False,'MaxLength':16},
                 {'AttributeName':'Internal','Type':'String','Hidden':True},{'AttributeName':'Absent','Type':'String'}]}}
     def config_resource(self):
         state=self.server.config
@@ -532,8 +562,9 @@ class Service(http.server.BaseHTTPRequestHandler):
         def members(items):
             return {'Members':[{'@odata.id':self.path+'/'+key} for key in items]}
         if self.path==bios:
-            return {'Attributes':{'BootMode':'UEFI','HyperThreading':'Enabled','SerialConsole':'Disabled'},
-                    'AttributeRegistry':'LabBios','@Redfish.Settings':{'SettingsObject':{'@odata.id':bios+'/Settings'}}}
+            return {'Attributes':{'BootMode':'UEFI','HyperThreading':'Enabled','SerialConsole':'Disabled','AssetTag':'LAB-001'},
+                    'AttributeRegistry':'LabBios','@Redfish.Settings':{'SettingsObject':{'@odata.id':bios+'/Settings'}},
+                    'Actions':{'#Bios.ChangePassword':{'target':bios+'/Actions/Bios.ChangePassword','PasswordName@Redfish.AllowableValues':['SetupPassword']}}}
         if self.path==bios+'/Settings': return {'Attributes':state['pending']}
         if self.path==registry: return members(['LabBios'])
         if self.path==registry+'/LabBios':
@@ -541,7 +572,9 @@ class Service(http.server.BaseHTTPRequestHandler):
         if self.path==registry+'/LabBios/en':
             return {'RegistryEntries':{'Attributes':[{'AttributeName':key,'Type':'Enumeration','ReadOnly':False,
                 'Value':[{'ValueName':v} for v in vals]} for key,vals in
-                [('BootMode',['UEFI','Legacy']),('HyperThreading',['Enabled','Disabled']),('SerialConsole',['Enabled','Disabled'])]]}}
+                [('BootMode',['UEFI','Legacy']),('HyperThreading',['Enabled','Disabled']),('SerialConsole',['Enabled','Disabled'])]]+
+                [{'AttributeName':'AssetTag','DisplayName':'Asset Tag','Type':'String','ReadOnly':False,'MinLength':0,'MaxLength':32},
+                 {'AttributeName':'SetupPassword','DisplayName':'Setup Password','Type':'Password','MinLength':3,'MaxLength':20}]}}
         if self.path==net: return members(['eth0'])
         if self.path==net+'/eth0':
             return {'HostName':state['hostname'],'MACAddress':'02:00:00:00:01:%02x'%(self.server.server_port%256),
@@ -616,7 +649,7 @@ class Service(http.server.BaseHTTPRequestHandler):
                 if set(payload)!={'Attributes'} or len(payload['Attributes'])!=1:return self.send_error(400)
                 key,value=next(iter(payload['Attributes'].items()))
                 # 型別不符時拒絕，數字和布林值不能以文字送出。
-                kind={'ACPI001':str,'Retry':int,'Quiet':bool}.get(key)
+                kind={'ACPI001':str,'Retry':int,'Quiet':bool,'Tag':str,'Code':str,'UserPassword':str}.get(key)
                 if type(value) is not kind:return self.denied(400,'PropertyValueTypeError')
                 flag=Path('deny.txt')
                 if flag.exists() and flag.read_text()=='value':
@@ -626,7 +659,9 @@ class Service(http.server.BaseHTTPRequestHandler):
                 state['pending'][key]=value
             elif self.path==system_uri+'/Bios/Settings':
                 key,value=next(iter(payload['Attributes'].items()))
-                if value not in {'BootMode':['UEFI','Legacy'],'HyperThreading':['Enabled','Disabled'],'SerialConsole':['Enabled','Disabled']}.get(key,[]):return self.send_error(400)
+                if key=='AssetTag':
+                    if type(value) is not str or len(value)>32:return self.send_error(400)
+                elif value not in {'BootMode':['UEFI','Legacy'],'HyperThreading':['Enabled','Disabled'],'SerialConsole':['Enabled','Disabled']}.get(key,[]):return self.send_error(400)
                 state['pending'][key]=value
             elif self.path==manager_uri+'/EthernetInterfaces/eth0':
                 if 'HostName' in payload: state['hostname']=payload['HostName']
@@ -742,6 +777,12 @@ class Service(http.server.BaseHTTPRequestHandler):
             if updateable is not None:data['Updateable']=updateable and case!='locked'
             if case=='locked':data['Updateable']=False
             return self.respond(data)
+        flag=Path('deny.txt')
+        if cfg.get('sensor_cases') and self.path=='/redfish/v1/' and flag.exists() and flag.read_text().startswith('root:'):
+            # 服務根短暫拒絕讀取，次數用完後恢復。
+            left=int(flag.read_text()[5:])-1
+            flag.write_text('root:%d'%left) if left else flag.unlink()
+            return self.denied(403,'InsufficientPrivilege')
         if self.path=='/redfish/v1/' and self.server.server_address[0]!=self.server.config['ip']:
             return self.send_error(404)
         resource=self.config_resource()
@@ -760,6 +801,9 @@ class Service(http.server.BaseHTTPRequestHandler):
             if not self.session():return self.send_error(401)
             if n==3 and self.path.startswith(system_uri+'/Memory'):return self.denied(403,'InsufficientPrivilege')
             return self.respond(found[self.path])
+        if self.path==system_uri+'/ResetActionInfo' and n==2:
+            if not self.session(): return self.send_error(401)
+            return self.respond({'Id':'ResetActionInfo','Parameters':[{'Name':'ResetType','Required':True,'DataType':'String','AllowableValues':capabilities(self.server)}]})
         if self.path in ('/redfish/v1/Systems',system_uri):
             if not self.session(): return self.send_error(401)
             if self.path==system_uri:
@@ -775,10 +819,13 @@ class Service(http.server.BaseHTTPRequestHandler):
                     if n==3:extra['@Redfish.Settings']={'SettingsObject':{'@odata.id':boot_uri}}
                 led={'IndicatorLED':self.led()}
                 if cfg.get('sensor_cases') and self.server.server_port==cfg['base']+5:led={'LocationIndicatorActive':self.led()=='Lit'}
+                reset={'target':reset_uri,'ResetType@Redfish.AllowableValues':capabilities(self.server)}
+                # 第 2 台把可用動作放在 ActionInfo。回歸情境的第 3 台完全沒有列出。
+                if n==2:reset={'target':reset_uri,'@Redfish.ActionInfo':system_uri+'/ResetActionInfo'}
+                if cfg.get('sensor_cases') and n==3:reset={'target':reset_uri}
                 parts={} if cfg.get('sensor_cases') else {**hardware_links(n,system_uri),**console_links(n,system_uri)}
                 return self.respond({**extra,**led,**parts,'Manufacturer':'Lab Systems','Model':'Lab Server','UUID':system_id(self.server.server_port-cfg['base']),'BiosVersion':self.server.config['BIOS'],'Bios':{'@odata.id':system_uri+'/Bios'},'PowerState':self.server.power,'LastResetTime':self.server.host_reset,
-                    'Actions':{'#ComputerSystem.Reset':{'target':reset_uri,
-                    'ResetType@Redfish.AllowableValues':capabilities(self.server)}}},'"%d"'%state['rev'])
+                    'Actions':{'#ComputerSystem.Reset':reset}},'"%d"'%state['rev'])
             return self.respond({'Members':[{'@odata.id':system_uri}]})
         if self.path.startswith('/redfish/v1/Chassis'):
             if not self.session():

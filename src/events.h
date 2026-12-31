@@ -14,6 +14,10 @@ using EventReader=std::function<EventBatch(bool,bool)>;
 void eventTables();
 LogRows recentAlerts111();
 bool saveNotice(const std::string&,const Notice&,long long);
+// 這台裝置最新一筆 BMC 日誌的時間，由 BMC 提供，沒有時為空白。
+std::string newestLog(const std::string& uuid);
+// after 之後的日誌是否顯示主機已重新開機。
+bool restartLogged(const std::string& uuid,const std::string& after);
 std::string lastLevel(const std::string&,const std::string&);
 // 最後的 UUID 只查單一裝置，空白為全部。
 LogRows eventRows(std::string,std::string,std::string,long long,int,int,std::string={});
@@ -23,12 +27,12 @@ long long newestEvent();
 int clearEvents(std::string,std::string,std::string,long long,long long,std::string={});
 void cleanEvents(long long);
 void bindNotificationWindow(unsigned);
-// 系統的開啟檔案視窗。在背景執行，不影響主畫面的輪詢。不支援時回傳空指標。
+// 系統的選擇檔案或資料夾視窗。在背景執行，不影響主畫面的輪詢。不支援時回傳空指標。
 struct FilePick {
     std::atomic_bool done{false};
     std::filesystem::path path; // done 之後才可讀取，取消時為空
 };
-std::shared_ptr<FilePick> chooseFile();
+std::shared_ptr<FilePick> chooseFile(bool folder=false,const std::filesystem::path& start={});
 void desktopNotice(const std::string&,bool);
 // Windows 專注輔助是否開啟。開啟時通知只收進通知中心，不會跳出。
 bool quietNotices();

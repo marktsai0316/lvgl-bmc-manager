@@ -45,7 +45,7 @@ Reply Client::upload(const string& path,const string& type,UploadBody& data,unsi
     Reply r;
     unique_ptr<curl_slist,decltype(&curl_slist_free_all)> list(nullptr,curl_slist_free_all);
     // 部分 BMC 不支援 100-continue，因此不送出 Expect。
-    for(auto& line:{"Content-Type: "+type,string("Expect:"),"X-Auth-Token: "+token}){
+    for(auto& line:{"Content-Type: "+type,string("Expect:"),"X-Auth-Token: "+key()}){
         auto next=curl_slist_append(list.get(),line.c_str());
         if(!next)throw bad_alloc();
         list.release();list.reset(next);

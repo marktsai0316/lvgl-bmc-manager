@@ -78,6 +78,33 @@ template<class Done> Config06 confirmAccounts06(Client& c,const string& user,boo
     out.result=accepted?"Accepted, not verified. Reload before retrying.":"Unknown result. Check device before retrying.";
     return out;
 }
+// 變更 BIOS 密碼。有標準動作時需核對目前密碼，否則寫入待生效設定。結果無法讀回。
+Config06 changeSecret06(Client& c,const Option06& chosen,const string& value){
+    auto out=readBios06(c);
+    auto it=find_if(out.rows.begin(),out.rows.end(),[&](auto& r){return r.path==chosen.path&&r.property==chosen.property;});
+    if(it==out.rows.end()||!it->secret||it->action!=chosen.action||it->low!=chosen.low||it->high!=chosen.high||it->pattern!=chosen.pattern||
+       (it->action.empty()&&(it->etag.empty()||it->etag!=chosen.etag)))throw runtime_error("Settings changed or ETag unavailable. Reload.");
+    auto problem=secretProblem06(chosen,value);
+    if(!problem.empty())throw runtime_error(problem);
+    Json body(cJSON_CreateObject(),cJSON_Delete);
+    const bool act=!it->action.empty();
+    if(act){
+        cJSON_AddStringToObject(body.get(),"PasswordName",it->property.c_str());
+        cJSON_AddStringToObject(body.get(),"OldPassword",chosen.old.c_str());
+        cJSON_AddStringToObject(body.get(),"NewPassword",value.c_str());
+    }else cJSON_AddStringToObject(cJSON_AddObjectToObject(body.get(),"Attributes"),it->property.c_str(),value.c_str());
+    unique_ptr<char,decltype(&cJSON_free)> payload(cJSON_PrintUnformatted(body.get()),cJSON_free);
+    if(!payload)throw bad_alloc();
+    string reason;
+    auto sent=send06(c,act?it->action:it->path,act?"POST":"PATCH",payload.get(),act?"":it->etag,reason);
+    if(unsent06(sent)){out.keep=true;out.result=sent==Sent06::Stale?"Rejected: stale ETag":"Rejected: "+reason;return out;}
+    if(sent==Sent06::Unknown){out.result="Unknown result. Check device before retrying.";return out;}
+    // 寫入後 ETag 可能改變，重新讀取清單才能繼續修改其他項目。
+    Config06 now;
+    try{now=readBios06(c);now.keep=true;}catch(const runtime_error&){now={};}
+    now.note.clear();now.result=secretSent06;
+    return now;
+}
 Config06 addAccount06(Client& c,const string& user,const Option06& wanted,const string& password){
     auto before=readConfig06(c,user,2);
     if(!before.accounts.add)throw runtime_error("Protected account or no other active administrator");

@@ -129,9 +129,8 @@ string quote05(string s,bool json){
 }
 void export05(bool json){
     access09::require('m');
-    string name="events-"+to_string(nowMs())+(json?".json":".csv");
-    ofstream out(filesystem::u8path(exportDir+name),ios::binary);
-    out.exceptions(ios::failbit|ios::badbit);
+    auto name=prefs::exportFile(exportDir,"events-"+to_string(nowMs())+(json?".json":".csv"));
+    auto out=prefs::openExport(name);
     vector<string> names={"id","received_ms","device","severity","source","message","acknowledged","notify","created","origin","uuid"};
     if(json)out<<"[\n";
     else for(size_t i=0;i<names.size();i++)out<<names[i]<<(i+1==names.size()?"\r\n":",");
@@ -267,7 +266,7 @@ void drawEvents(){
 }
 // 選單展開時先不重繪，避免收到新事件時選單被關閉。
 bool menuOpen05(){
-    return (valueMenu06&&lv_dropdown_is_open(valueMenu06))||section==4&&any_of(begin(menus05),end(menus05),[](auto o){return o&&lv_dropdown_is_open(o);});
+    return (valueMenu06&&lv_dropdown_is_open(valueMenu06))||(section==3||section==4)&&any_of(begin(menus05),end(menus05),[](auto o){return o&&lv_dropdown_is_open(o);});
 }
 void closeMenus05(){
     for(auto o:menus05)if(o)lv_dropdown_close(o);
@@ -308,10 +307,11 @@ void menu05(int i,int x,int w,const vector<string>& options,int selected,string 
     lv_obj_add_event_cb(o,[](lv_event_t* e){
         auto j=reinterpret_cast<uintptr_t>(lv_event_get_user_data(e));
         int n=int(lv_dropdown_get_selected(static_cast<lv_obj_t*>(lv_event_get_current_target(e))));
-        if(j==1)level05=n;
-        else if(j==2)age05=n;
-        else if(j==3)eventDevice=n<int(ids05.size())?ids05[n]:"";
-        else eventGroup=n&&n<=int(folders04.size())?folders04[n-1].first:"";
+        const bool audit=section==3;
+        if(j==1)(audit?auditKind:level05)=n;
+        else if(j==2)(audit?auditAge:age05)=n;
+        else if(j==3)(audit?auditDevice:eventDevice)=n<int(ids05.size())?ids05[n]:"";
+        else (audit?auditGroup:eventGroup)=n&&n<=int(folders04.size())?folders04[n-1].first:"";
         offset04=0;powerDirty=true;
     },LV_EVENT_VALUE_CHANGED,data);
     lv_obj_add_event_cb(o,[](lv_event_t* e){
@@ -319,14 +319,13 @@ void menu05(int i,int x,int w,const vector<string>& options,int selected,string 
         if(slot==lv_event_get_current_target(e))slot=nullptr;
     },LV_EVENT_DELETE,data);
 }
-void renderEvents(){
-    auto p=host04;
-    edit04(14,104,200,eventTerm,"Search message / device");
+// 事件與稽核共用的群組與裝置選單。
+void deviceMenus05(string& group,string& device){
     listGroups04();
     vector<string> options{tr("All groups")};
     int chosen=0;
-    for(auto& f:folders04){if(f.first==eventGroup)chosen=int(options.size());options.push_back(f.first);}
-    if(!chosen)eventGroup.clear(); // 群組已不存在
+    for(auto& f:folders04){if(f.first==group)chosen=int(options.size());options.push_back(f.first);}
+    if(!chosen)group.clear(); // 群組已不存在
     // 路徑過長時保留結尾，較容易分辨。
     menu05(0,420,170,options,chosen,options[chosen].size()>15&&chosen?lang10::tail(options[chosen],14):"");
     // 選項依名稱排序並附上端點，同名的裝置也能分辨。
@@ -335,12 +334,17 @@ void renderEvents(){
     sort(named.begin(),named.end());
     options={tr("All devices")};ids05={""};chosen=0;
     for(auto& [text,id]:named){
-        if(id==eventDevice)chosen=int(ids05.size());
+        if(id==device)chosen=int(ids05.size());
         ids05.push_back(id);options.push_back(text);
         for(char& c:options.back())if(static_cast<unsigned char>(c)<32)c=' ';
     }
-    if(!chosen)eventDevice.clear(); // 裝置已移除
-    menu05(3,222,190,options,chosen,chosen?deviceName04(eventDevice):"");
+    if(!chosen)device.clear(); // 裝置已移除
+    menu05(3,222,190,options,chosen,chosen?deviceName04(device):"");
+}
+void renderEvents(){
+    auto p=host04;
+    edit04(14,104,200,eventTerm,"Search message / device");
+    deviceMenus05(eventGroup,eventDevice);
     // OK 與清單的嚴重度欄寫法相同，不翻譯。
     menu05(1,598,150,{tr("All severities"),tr("Critical"),tr("Warning"),"OK",tr("Info")},level05);
     menu05(2,756,130,{tr("All time"),tr("24 hours"),tr("1 hour")},age05);

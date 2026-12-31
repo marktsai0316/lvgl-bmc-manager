@@ -49,6 +49,7 @@ int page=0, filterMode=0;
 string status="Ready";
 lv_obj_t *tableBox,*statusLabel,*actionLabel,*pager,*filterLabel;
 #include "widgets.inc"
+#include "contrast_test.inc"
 #include "trust_ui.inc"
 #include "ime_ui.inc"
 int ssdp(const Report& r){
@@ -151,8 +152,12 @@ void navigate11(int j){
     if(j==12)navigate04(3);
     if(j==13)open06();
 }
-void detail11(Node n,bool history){
+// list 表示從儀表板、已納管裝置或監控的清單開啟。
+void detail11(Node n,bool history,bool list=false){
+    auto it=devices.find(n.uuid);
+    bool ask=list&&it!=devices.end()&&permitted09('m',n.uuid)&&checkTarget({n.uuid,it->second.node.endpoint,it->second.user})=="Skipped: sign in required";
     openDetail(n);
+    if(ask){returnPage=4;toSensors=history;return;} // 登入成功或返回後回到清單，監控則先開啟感測器
     fromList=history;
     if(history)openSensors();
 }
@@ -198,6 +203,8 @@ vector<dash11::Summary> dash11::snapshot11(){
             d.sample&&stream.error.empty(),stream.offline,d.health,stream.latest,stream.sampled));
         auto status=checkTarget({id,d.node.endpoint,d.user});
         result.back().state=status.empty()?"Ready":status;
+        result.back().account=d.user;
+        result.back().signIn=status=="Skipped: sign in required"&&permitted09('m',id);
         if(groups.count(id)){result.back().group=groups.at(id).group;result.back().tags=groups.at(id).tags;}
     }
     return result;
@@ -517,7 +524,7 @@ int runGui(bool smoke){
     while(!quitting){
         vector<SDL_Event> current;
         bool chinese=!exitDialog::shade&&!trustDialog::shade&&!about10&&!settings::overlay&&
-            (renameDialog::shade||(!detail&&(powerPanel?editing==&eventTerm:
+            (renameDialog::shade||(!detail&&(powerPanel?freeText04(editing):
             dash11::view==dash11::InventoryView&&dash11::typing112)));
         allowIme(chinese);
         auto composing=chinese?imeComposition():"";
@@ -559,7 +566,7 @@ int runGui(bool smoke){
             if(accountDialog::shade){accountDialog::key(ev);continue;}
             if(powerPanel){powerKey(ev);continue;}
             if(!detail){dash11::key112(ev);continue;}
-            if(monitor || credentialDialog || pending.valid() || !access09::user.can('m')) continue;
+            if(monitor || credentialDialog || pending.valid() || !access09::user.can('m')||formCovered()) continue;
             auto field=lv_group_get_focused(inputs);
             if(!field) continue;
             if(loginKey(field,ev))signIn();
@@ -594,10 +601,11 @@ int runGui(bool smoke){
         pollTrust();pollLogin();pollRename();pollLed();pollAccount06();pollIp();tickClock();pollOpen10();
         int turns=wheelTurns.exchange(0);
         bool deviceList=dash11::listTrack&&!dash11::menuOpen()&&!detail&&!powerPanel&&!settings::overlay&&!about10&&!trustDialog::shade;
-        bool eventList=listBar::events&&powerPanel&&!menuOpen05()&&openedEvent.empty()&&!clearOpen05()&&!about10&&!trustDialog::shade&&!settings::overlay;
+        bool eventList=(listBar::events||groupBar::events)&&powerPanel&&!menuOpen05()&&openedEvent.empty()&&!clearOpen05()&&!about10&&!trustDialog::shade&&!settings::overlay;
         if(turns&&powerPanel&&menuOpen05())scrollMenu05(turns);
         if(turns&&about10&&!exitDialog::shade&&!trustDialog::shade)about::wheelBom(turns);
-        if(turns&&((monitor&&rowBox)||deviceList||eventList)&&!exitDialog::shade&&!listBar::held)
+        if(turns&&eventList&&!exitDialog::shade&&!groupBar::held&&overGroups04())groupBar::move(groupBar::top-turns);
+        else if(turns&&((monitor&&rowBox)||deviceList||(eventList&&listBar::events))&&!exitDialog::shade&&!listBar::held)
             listBar::move(listBar::top-turns*(deviceList&&dash11::view==dash11::Home?1:3)); // 儀表板只顯示 3 台，一次捲一台
         pollStreams();tickFeeds();tickPower();
         if(dash11::view==dash11::Home&&nowMs()>=trendDeadline112)summaryDirty111=true;
@@ -810,11 +818,20 @@ int runGui(bool smoke){
                         if(surface&&!SDL_RenderReadPixels(SDL_GetRenderer(window),nullptr,SDL_PIXELFORMAT_ARGB8888,surface->pixels,surface->pitch))SDL_SaveBMP(surface,name.c_str());
                         SDL_FreeSurface(surface);
                     };
-                    auto check=[&](lv_obj_t* o,const string& where){lv_obj_update_layout(o);rawText(o,where,bad);wideText(o,where,bad);};
+                    auto check=[&](lv_obj_t* o,const string& where){lv_obj_update_layout(o);rawText(o,where,bad);wideText(o,where,bad);if(auto poor=lowContrast(o);!poor.empty())bad+=where+" low contrast\n"+poor;};
                     for(auto& code:lang10::codes){
                         kept.push_back(move(lang10::fonts));
                         if(!lang10::load(code))return 329;
-                        openDetail(node);check(detail,code+" detail");shot("lang-"+code+"-detail.bmp");
+                        openDetail(node);showLogin();check(detail,code+" detail");shot("lang-"+code+"-detail.bmp");
+                        {
+                            // 已登入時顯示登入資訊，不顯示登入表單。
+                            auto& now=devices.at(node.uuid);auto kept=now.power;
+                            now.power=[](const string&)->PowerResult{return {};};formOpen=false;
+                            showSummary();check(detail,code+" signed in");shot("lang-"+code+"-signed.bmp");
+                            if(!formCovered())return 363;
+                            now.power=kept;showSummary();
+                            if(formCovered()!=bool(kept))return 363;
+                        }
                         for(string text:{"The BMC rejected the username or password.","Managed. Open Sensors for readings and history. Turn Live off to end polling.","Enter a password to save."}){
                             notice(text);check(note,code+" note");
                             if(lv_obj_get_x(note)+lv_obj_get_width(note)>1250)bad+=code+" note too long: "+text+"\n";
@@ -834,10 +851,25 @@ int runGui(bool smoke){
                             if(step==4)st.latest.clear();
                             renderSensors();check(monitor,code+" sensors "+to_string(step));
                             if(step<2)shot("lang-"+code+"-sensors-"+to_string(step)+".bmp");
+                            if(step==1&&code=="zh-TW"){
+                                auto paint=[](int theme){
+                                    prefs::saved[prefs::Theme]=theme;
+                                    lv_obj_set_style_bg_color(monitor,lv_color_hex(prefs::color(0x0a1525)),0);renderSensors();
+                                };
+                                paint(1);check(monitor,code+" light sensors");shot("light-sensors.bmp");paint(0);
+                            }
                             st.latest=values;
                         }
                         comparing=false;frozenEnd=0;feedback.clear();
                         lv_obj_delete(monitor);monitor=nullptr;closeDetail();
+                        {
+                            auto& d=devices.at(id);auto call=d.power;d.power={};
+                            for(auto [view,name]:{pair<dash11::View,string>{dash11::Home,"home"},{dash11::InventoryView,"devices"},{dash11::Monitoring,"monitoring"}}){
+                                dash11::go(view);lv_timer_handler();arrange11();
+                                check(tableBox,code+" "+name+" sign in");shot("lang-"+code+"-"+name+".bmp");
+                            }
+                            d.power=call;
+                        }
                     }
                     kept.push_back(move(lang10::fonts));
                     if(!lang10::load("en-US"))return 329;
@@ -969,7 +1001,7 @@ int runGui(bool smoke){
     if(support08.write.valid()){support08.write.wait();pollBoot08();}
     stopInstall07();
     if(ledWork.valid()){ledWork.wait();pollLed();}
-    stopQueue();feeds.clear();if(sending.valid())sending.wait();closeNotifications();
+    stopQueue();follows.clear();feeds.clear();if(sending.valid())sending.wait();closeNotifications();
     for(auto& entry:devices)haltSampling(entry.second);
     streams.clear();devices.clear();
     closeInventory();

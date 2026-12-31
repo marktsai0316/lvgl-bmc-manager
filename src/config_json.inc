@@ -1,9 +1,8 @@
 // 匯入只形成差異清單，不會自動送出 PATCH。
 string exportBios06(){
     if(area06!=0||snapshot06.rows.empty())throw runtime_error("Read BIOS first");
-    string name="bios-"+to_string(nowMs())+".json";
-    ofstream out(filesystem::u8path(exportDir+name),ios::binary);
-    out.exceptions(ios::failbit|ios::badbit);
+    auto name=prefs::exportFile(exportDir,"bios-"+to_string(nowMs())+".json");
+    auto out=prefs::openExport(name);
     out<<"{\n  \"UUID\": "<<quote05(target06.uuid,true)<<",\n  \"Attributes\": {";
     bool first=true;
     for(auto& row:snapshot06.rows){
@@ -17,13 +16,13 @@ string exportBios06(){
         first=false;
     }
     out<<"\n  }\n}\n";out.close();
-    powerMessage=tr("Saved in the data directory.")+"   /   "+name;
+    powerMessage="Saved: "+name;
     return name;
 }
 void compareBios06(){
     if(area06!=0||snapshot06.rows.empty())throw runtime_error("Read BIOS first");
-    ifstream file(filesystem::u8path(exportDir+"bios-import.json"),ios::binary);
-    if(!file)throw runtime_error("Place bios-import.json in the data directory first.");
+    ifstream file(filesystem::u8path(prefs::exportFile(exportDir,"bios-import.json")),ios::binary);
+    if(!file)throw runtime_error("Place bios-import.json in the save folder first.");
     string raw(262145,'\0');file.read(raw.data(),raw.size());raw.resize(file.gcount());
     if(raw.size()>262144||raw.find('\0')!=string::npos||raw.find("\\u0000")!=string::npos)
         throw runtime_error("Invalid or oversized import");
@@ -39,9 +38,9 @@ void compareBios06(){
         if(!v->string||!cJSON_IsString(v)||seen[v->string])throw runtime_error("Duplicate or malformed setting");
         seen[v->string]=true;
         auto it=find_if(snapshot06.rows.begin(),snapshot06.rows.end(),[&](auto& row){return row.name==v->string;});
-        // 唯讀項目沒有變更時略過，匯出的檔案可以直接用來比對。
-        if(it!=snapshot06.rows.end()&&!editable06(*it)&&it->current==v->valuestring)continue;
-        if(it==snapshot06.rows.end()||(it->number?!numberProblem06(*it,v->valuestring).empty():
+        // 唯讀與密碼項目沒有變更時略過，匯出的檔案可以直接用來比對。
+        if(it!=snapshot06.rows.end()&&(!editable06(*it)||it->secret)&&it->current==v->valuestring)continue;
+        if(it==snapshot06.rows.end()||(it->number||it->text?!valueProblem06(*it,v->valuestring).empty():
             find(it->choices.begin(),it->choices.end(),v->valuestring)==it->choices.end()))
             throw runtime_error("Unknown attribute or value outside the registry");
         if((it->pending.empty()?it->current:it->pending)!=v->valuestring)diff.rows.push_back(*it);

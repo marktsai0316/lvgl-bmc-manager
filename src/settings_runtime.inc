@@ -50,7 +50,7 @@ void initSettings113(SDL_Window* window){
     if(!admin){saved[Mail]=0;saved[Hook]=0;saved[Backup]=0;}
     if(!prefs::discover)saved[AutoScan]=0;
     rangeAllowed=u.global()&&prefs::discover&&!scope.lab;
-    loadRange();
+    loadRange();loadFolder();
     if(rangeAllowed&&!rangeFixed)useRange(savedRange);
     sync113(window,true,false);debug113("Startup");
 }
@@ -70,6 +70,7 @@ void openSettings113(){
             }
         }catch(...){settings::users.clear();}
     }
+    settings::dataFolder=filesystem::u8path(exportDir).make_preferred().u8string();
     settings::open();
 }
 void commit113(SDL_Window* window,bool done){
@@ -83,6 +84,8 @@ void commit113(SDL_Window* window,bool done){
         if(!rangeAllowed||!rangeOK(range))throw runtime_error("Enter one IPv4 address or a range from /24 to /32");
         rangeDraft=range;
     }
+    auto folder=folderDraft;
+    if(folder!=savedFolder&&!folder.empty()&&!folderReady(folder))throw runtime_error("Cannot write to the save folder.");
     if(!edited()){if(done)settings::close();else settings::dirty=true;return;}
     if(range!=savedRange){
         if(!saveRange(range))throw runtime_error("Cannot save preference");
@@ -90,6 +93,10 @@ void commit113(SDL_Window* window,bool done){
         // 啟動參數優先，否則後續探索立即改用新的預設範圍。
         if(!rangeFixed)useRange(range);
         settings::range=rangeName;
+    }
+    if(folder!=savedFolder){
+        if(!saveFolder(folder))throw runtime_error("Cannot save preference");
+        savedFolder=folder;
     }
     auto before=saved;
     auto next=changes;
@@ -123,6 +130,7 @@ void commit113(SDL_Window* window,bool done){
 }
 // 有不能中斷的工作時回傳 true。asked 表示使用者正要關閉程式，否則為閒置自動關閉。
 bool (*busy113)(bool asked)=nullptr;
+shared_ptr<FilePick> folderPick; // 選擇資料夾視窗，開啟時不自動關閉程式
 void tickSettings113(SDL_Window* window){
     using namespace settings;
     if(minimized113.exchange(false)&&saved[Tray])minimize113();
@@ -134,16 +142,25 @@ void tickSettings113(SDL_Window* window){
     }
     if(exitDialog::poll()==exitDialog::Exit){quitting=true;return;}
     auto limit=prefs::minutes[saved[Idle]];
-    if(limit&&!(busy113&&busy113(false))&&SDL_GetTicks()-activity113.load()>=Uint32(limit)*60000){quitting=true;return;}
+    if(limit&&!folderPick&&!(busy113&&busy113(false))&&SDL_GetTicks()-activity113.load()>=Uint32(limit)*60000){quitting=true;return;}
+    if(folderPick&&folderPick->done){
+        auto path=folderPick->path;folderPick.reset();activity113=SDL_GetTicks();
+        if(overlay&&!path.empty()){folderDraft=path.u8string();settings::dirty=true;settings::feedback("");}
+    }
     if(exitDialog::shade||!overlay)return;
     if(settings::dirty)render();
     auto op=request;request=None;
     try{
         if(op==Diagnostic){
             access09::require('v');
-            ofstream out(filesystem::u8path(exportDir)/"diagnostics.txt");
+            auto path=exportFile(exportDir,"diagnostics.txt");
+            auto out=openExport(path);
             out<<info10()<<"\nLanguage "<<lang10::code<<"\n";out.close();
-            settings::feedback(out?"diagnostics.txt":"Cannot save preference");
+            settings::feedback(tr("Saved: ")+path);
+        }else if(op==PickFolder){
+            if(folderPick)return;
+            folderPick=chooseFile(true,filesystem::u8path(folderDraft.empty()?exportDir:folderDraft).make_preferred());
+            if(!folderPick)throw runtime_error("File selection is not available on this system");
         }else if(op==ToDevices||op==ToSensors){
             if(edited()){settings::feedback("Apply changes first");return;}
             settings::close();leavePage11(0);

@@ -5,9 +5,10 @@ struct Summary {
     Node node;
     string link="Unknown",health="Unknown",cpu="-",fan="-",power="-",fw="-";
     long long sampled=0;
-    string group,tags;
+    string group,tags,account;
     string session="Not signed in"; // 登入狀態，與感測器是否讀得到無關
     string state="Skipped: sign in required"; // 連線狀態，內容與硬體清單相同
+    bool signIn=false; // 尚未登入，且目前的帳號可以登入
 };
 Summary summarize(const Node& n,const string& firmware,const string& power,
                   bool live,bool offline,const string& health,const Samples& samples,long long stamp){
@@ -43,8 +44,9 @@ const char* titles[]={"Total devices","Online","Offline","Warning","Critical","U
 const int colors[]={ink,0x65e3ac,muted,0xffc467,0xff818a,0xb7c5dc};
 const char* navText[]={"Dashboard","Discovery","Devices","Groups","Monitoring","Power control","Firmware","Remote console","Events","Settings","About","Rack View","Audit","Configuration","Schedules","Inventory"};
 const char* symbols[]={LV_SYMBOL_HOME,LV_SYMBOL_REFRESH,LV_SYMBOL_LIST,LV_SYMBOL_DIRECTORY,LV_SYMBOL_CHARGE,LV_SYMBOL_POWER,LV_SYMBOL_DOWNLOAD,LV_SYMBOL_KEYBOARD,LV_SYMBOL_BELL,LV_SYMBOL_SETTINGS,"i",LV_SYMBOL_BARS,LV_SYMBOL_FILE,LV_SYMBOL_EDIT,LV_SYMBOL_LOOP,LV_SYMBOL_DRIVE};
-// 側欄由上到下的項目。
-const int navCount=16,navStep=35,navOrder[navCount]={0,1,2,3,15,4,5,14,13,7,6,8,12,11,9,10};
+// 側欄由上到下的項目，分成裝置、操作、紀錄與系統四組，組間以細線隔開。
+const int navCount=16,navStep=33,navGap=7,navGroups=4,navOrder[navCount]={0,1,2,3,15,4,5,14,13,7,6,8,12,11,9,10};
+int navGroup(int i){return i==9||i==10?3:i==8||i==11||i==12?2:i<4||i==15?0:1;}
 bool match(const Summary& r,int i){
     return i==0||(i<3?r.link:r.health)==titles[i];
 }
@@ -53,7 +55,7 @@ int pages[5]={},filter=0;
 bool folded=false;
 vector<string> picked;
 vector<Summary> visible;
-lv_obj_t *area,*rail,*nav[navCount],*navLabel[navCount],*stats[6],*numbers[6],*heading,*caption,*mode,*head,*clearBtn,*batch,*foldBtn,*brand,*scopeText,*mark,*foot,*environment,*rule,*clockText,*dateLabel,*ipName,*ipText;
+lv_obj_t *area,*rail,*nav[navCount],*navLabel[navCount],*navIcon[navCount],*navRing,*divider[navGroups],*railBase,*stats[6],*numbers[6],*heading,*caption,*mode,*head,*clearBtn,*batch,*foldBtn,*brand,*scopeText,*mark,*foot,*environment,*rule,*clockText,*dateLabel,*ipName,*ipText;
 int currentView(){return view==Rack?11:view==Monitoring?4:int(view);}
 // 事件與稽核頁開啟時，側欄標示該頁。
 int painted=-1;
@@ -62,7 +64,9 @@ void paintNav(){
     painted=currentNav();
     for(int i=0;i<navCount;i++){
         lv_obj_set_style_bg_color(nav[i],lv_color_hex(prefs::color(i==painted?0x193d49:0x101f32)),0);
-        lv_obj_set_style_text_color(navLabel[i],lv_color_hex(prefs::color(i==painted?teal:muted)),0);
+        auto color=lv_color_hex(prefs::color(i==painted?teal:muted));
+        lv_obj_set_style_text_color(navLabel[i],color,0);lv_obj_set_style_text_color(navIcon[i],color,0);
+        if(i==10)lv_obj_set_style_border_color(navRing,color,0);
     }
 }
 void render();
@@ -92,20 +96,23 @@ void showClock(time_t now){
     strftime(text,sizeof text,prefs::saved[prefs::Clock]?"%I:%M:%S %p":"%H:%M:%S",t);
     lv_label_set_text(dateLabel,date);lv_label_set_text(clockText,text);
 }
+const int navIconWidth=24;
 void sidebar(){
     int w=folded?76:220;
     lv_obj_set_width(rail,w);
     lv_obj_align(area,LV_ALIGN_CENTER,w/2,0);
-    for(auto o:{brand,scopeText,eventBadge,mark,foot,rule,clockText,dateLabel,ipName,ipText})lv_obj_set_hidden(o,folded);
+    for(auto o:{brand,mark,foot,railBase})lv_obj_set_hidden(o,folded);
     lv_label_set_text(foldBtn,folded?LV_SYMBOL_RIGHT:LV_SYMBOL_LEFT);
     lv_obj_set_x(lv_obj_get_parent(foldBtn),folded?18:168);
     for(int i=0;i<navCount;i++){
         lv_obj_set_width(nav[i],w-24);
-        string text=symbols[i];
-        if(!folded)text+="   "+tr(navText[i]);
-        lv_label_set_text(navLabel[i],text.c_str());
-        lv_obj_align(navLabel[i],folded?LV_ALIGN_CENTER:LV_ALIGN_LEFT_MID,folded?0:11,0);
+        // 圖示置中於固定寬度的欄位，文字從同一直線開始。
+        lv_obj_align(navIcon[i],LV_ALIGN_LEFT_MID,folded?(w-24-navIconWidth)/2:8,0);
+        lv_obj_align(navLabel[i],LV_ALIGN_LEFT_MID,42,0);
+        lv_obj_set_hidden(navLabel[i],folded);
     }
+    lv_obj_align(navRing,LV_ALIGN_LEFT_MID,(folded?(w-24-navIconWidth)/2:8)+(navIconWidth-16)/2,0);
+    for(auto o:divider)if(o)lv_obj_set_width(o,w-48);
 }
 void cellAt(lv_obj_t* parent,int x,int y,int width,const string& text,int color){
     if(text=="-"){box(parent,x,y+8,14,1,muted,0);return;}
@@ -126,12 +133,13 @@ void selection(){
 lv_obj_t* listTrack=nullptr;
 vector<string> signedIn; // 已納管且目前登入中
 // 裝置清單的欄位，由左到右。id 供排序辨識，7 是連線狀態。
+// 名稱與 IP 位址（含帳號）顯示在同一欄的上下兩行，標題分開以便各自排序。
 struct Column11 {int id,x;const char* title;};
-const Column11 columns11[]={{0,56,"NAME"},{1,240,"IP address"},{7,374,"SESSION"},{2,484,"Host power"},{3,590,"Health"},{4,688,"CPU temp"},{5,780,"Fan RPM"},{6,900,"BMC FW"}};
+const Column11 columns11[]={{0,56,"NAME"},{1,136,"IP address"},{7,262,"SESSION"},{2,400,"Host power"},{3,520,"Health"},{4,630,"CPU temp"},{5,740,"Fan RPM"},{6,872,"BMC FW"}};
 const int columnCount11=8,columnEnd11=994;
 int columnWidth11(int i){return (i+1<columnCount11?columns11[i+1].x:columnEnd11)-columns11[i].x;}
-// 監控清單的裝置欄與 Groups 頁相同：名稱在上、端點在下，旁邊是群組與標籤。
-const int monitorX[]={56,256,440,556,689,800,895,994};
+// 監控清單的裝置欄與 Groups 頁相同：名稱在上、端點與帳號在下，旁邊是群組與標籤。
+const int monitorX[]={56,262,386,500,598,682,768,880,994};
 struct ScanColumns {bool maker;int endpoint,endpointWidth,source,sourceWidth;};
 ScanColumns scanColumns(){return prefs::saved[prefs::Maker]?ScanColumns{true,270,170,670,155}:ScanColumns{false,338,280,628,198};}
 int shownRows(){return view==Home?3:view==Monitoring?8:10;}
@@ -185,9 +193,12 @@ void drawList(){
             string fields[]={n.name,n.endpoint,tr(r.power),tr(r.health),r.cpu,r.fan,r.fw,tr(r.state)};
             // 沒有持續讀取的裝置以灰色顯示電源，表示是最後已知狀態。
             bool wide=view==Monitoring;
+            const bool enter=r.signIn&&view==Home; // 只有儀表板放登入按鈕，其他清單點選該列登入
+            const int device=(wide?monitorX[1]-monitorX[0]:columns11[2].x-columns11[0].x)-6;
+            cellAt(row,56,wide?6:1,device,n.name,ink);
+            cellAt(row,56,wide?25:19,device,n.endpoint+(r.account.empty()?"":" / "+r.account),muted);
             if(wide){
-                const int device=monitorX[1]-monitorX[0]-6,group=monitorX[2]-monitorX[1]-6;
-                cellAt(row,monitorX[0],6,device,n.name,ink);cellAt(row,monitorX[0],25,device,n.endpoint,muted);
+                const int group=monitorX[2]-monitorX[1]-6;
                 cellAt(row,monitorX[1],6,group,r.group.empty()?"-":r.group,ink);
                 if(!r.tags.empty())cellAt(row,monitorX[1],25,group,r.tags,muted);
             }
@@ -195,15 +206,29 @@ void drawList(){
                 if(j==7)return r.state=="Ready"?teal:muted;
                 return j==3?hue(r.health=="Normal"?"OK":r.health):j==2&&r.link!="Online"?muted:ink;
             };
-            if(wide)for(int j=2;j<7;j++)cellAt(row,monitorX[j],17,monitorX[j+1]-monitorX[j]-6,fields[j],shade(j));
-            else for(int i=0;i<columnCount11;i++){
-                int id=columns11[i].id,width=columnWidth11(i)-6;
-                cell(row,columns11[i].x,width,fields[id],shade(id));
-                if(id!=7)continue;
-                // 原因較長時分成兩行。
+            // 連線狀態的原因較長時分成兩行。
+            auto stateCell=[&](int x,int y,int width){
+                cellAt(row,x,y,width,fields[7],shade(7));
                 lv_point_t size;
-                lv_text_get_size(&size,fields[id].c_str(),lang10::font(prefs::saved[prefs::Font]?16:14),0,0,LV_COORD_MAX,LV_TEXT_FLAG_NONE);
-                if(size.x>width){auto t=lv_obj_get_child(row,-1);lv_obj_set_y(t,1);lv_obj_set_height(t,40);}
+                lv_text_get_size(&size,fields[7].c_str(),lang10::font(prefs::saved[prefs::Font]?16:14),0,0,LV_COORD_MAX,LV_TEXT_FLAG_NONE);
+                if(size.x>width){auto t=lv_obj_get_child(row,-1);lv_obj_set_y(t,y-11);lv_obj_set_height(t,40);}
+            };
+            if(wide){
+                stateCell(monitorX[2],17,monitorX[3]-monitorX[2]-6);
+                for(int j=2;j<7;j++)cellAt(row,monitorX[j+1],17,monitorX[j+2]-monitorX[j+1]-6,fields[j],shade(j));
+            }else for(int i=2;i<columnCount11;i++){
+                int id=columns11[i].id,width=columnWidth11(i)-6;
+                if(id==7)stateCell(columns11[i].x,12,width);
+                else if(id!=6||!enter)cell(row,columns11[i].x,width,fields[id],shade(id));
+            }
+            // 尚未登入時，登入按鈕取代韌體版本欄，點選該列也會進入登入畫面。
+            if(enter){
+                auto b=lv_obj_get_parent(button(row,876,4,110,"Sign in",[](lv_event_t*){},true));
+                lv_obj_set_height(b,33);
+                lv_obj_add_event_cb(b,[](lv_event_t* e){
+                    auto k=reinterpret_cast<uintptr_t>(lv_event_get_user_data(e));
+                    if(k<rows.size())detail11(rows[k],false,true);
+                },LV_EVENT_CLICKED,data);
             }
         }
         lv_obj_set_clickable(row,true);
@@ -211,7 +236,7 @@ void drawList(){
             auto k=reinterpret_cast<uintptr_t>(lv_event_get_user_data(e));
             if(k>=rows.size())return;
             if(rows[k].uuid.empty())certificate11(rows[k].endpoint);
-            else detail11(rows[k],view==Monitoring);
+            else detail11(rows[k],view==Monitoring,view!=Scan);
         },LV_EVENT_CLICKED,data);
     }
     int last=min(page+shownRows(),int(rows.size()));
@@ -298,17 +323,17 @@ void render(){
         view==InventoryView?titles[filter]:"Managed devices")+"   /   "+to_string(rows.size());
     lv_label_set_text(mode,title.c_str());
     if(view==InventoryView)lv_label_set_text(caption,(title+"    /    "+scopeName11()).c_str());
-    const char* cols[]={"Device","Group / tags","Host power","Health","CPU temp","Fan RPM","BMC FW"};
+    const char* cols[]={"Device","Group / tags","SESSION","Host power","Health","CPU temp","Fan RPM","BMC FW"};
     if(view==Scan){
         auto at=scanColumns();
         label(head,28,12,"NAME",muted);label(head,at.endpoint,12,"ENDPOINT",muted);
         if(at.maker)label(head,450,12,"MANUFACTURER / MODEL",muted);
         label(head,at.source,12,"SOURCE",muted);label(head,833,12,"STATE",muted);
-    }else if(view==Monitoring)for(int j=0;j<7;j++)cell(head,monitorX[j],monitorX[j+1]-monitorX[j]-6,tr(cols[j]),muted);
+    }else if(view==Monitoring)for(int j=0;j<8;j++)cell(head,monitorX[j],monitorX[j+1]-monitorX[j]-6,tr(cols[j]),muted);
     else for(int i=0;i<columnCount11;i++){
         auto& c=columns11[i];
         if(view==InventoryView)sortable112(c.id,c.x,columnWidth11(i),c.title);
-        else cell(head,c.x,columnWidth11(i)-6,tr(c.title),muted);
+        else if(i!=1)cell(head,c.x,columnWidth11(i)-6,tr(i?c.title:"Device"),muted);
     }
     overview111();
     listBar::top=page;
@@ -333,9 +358,14 @@ void create(){
     brand=label(rail,80,21,"BMC",ink,20);
     foot=label(rail,80,49,"v" APP_VERSION,muted);
     foldBtn=button(rail,168,26,40,LV_SYMBOL_LEFT,[](lv_event_t*){folded=!folded;sidebar();});
-    int slot=0;
+    int y=92,group=-1;
+    for(auto& o:divider)o=nullptr;
     for(int i:navOrder){
-        navLabel[i]=button(rail,12,92+slot*navStep,196,navText[i],[](lv_event_t* e){
+        if(canOpen11(i)){
+            if(group>=0&&navGroup(i)!=group){y+=navGap;divider[navGroup(i)]=box(rail,24,y-5,172,1,0x254058,0);}
+            group=navGroup(i);
+        }
+        navLabel[i]=button(rail,12,y,196,navText[i],[](lv_event_t* e){
             for(int j=0;j<navCount;j++)if(lv_event_get_current_target(e)==nav[j]){
                 if(!leavePage11(j))return;
                 if(j<3)go(View(j));
@@ -347,19 +377,28 @@ void create(){
         });
         nav[i]=lv_obj_get_parent(navLabel[i]);
         lv_obj_set_height(nav[i],navStep-2);
-        if(canOpen11(i))slot++;
+        navIcon[i]=label(nav[i],0,0,string(symbols[i]),muted);
+        lv_obj_set_width(navIcon[i],navIconWidth);lv_obj_set_style_text_align(navIcon[i],LV_TEXT_ALIGN_CENTER,0);
+        if(i==10){
+            navRing=box(nav[i],0,0,16,16,0,8);
+            lv_obj_set_style_bg_opa(navRing,LV_OPA_TRANSP,0);lv_obj_set_style_border_width(navRing,1,0);
+        }
+        if(canOpen11(i))y+=navStep;
         else lv_obj_set_hidden(nav[i],true);
     }
     listBtn=navLabel[2];
-    scopeText=label(rail,24,655,scopeName11(),muted);
-    lv_obj_set_width(scopeText,180);lv_obj_set_height(scopeText,40);
-    eventBadge=label(rail,24,698,"",teal);lv_obj_set_width(eventBadge,182);
+    // 權限範圍、事件提示與時間固定在側欄底部。
+    railBase=box(rail,0,0,220,144,0x101f32,0);
+    lv_obj_align(railBase,LV_ALIGN_BOTTOM_LEFT,0,0);
+    scopeText=label(railBase,24,2,scopeName11(),muted);
+    lv_obj_set_width(scopeText,180);lv_obj_set_height(scopeText,38);
+    eventBadge=label(railBase,24,42,"",teal);lv_obj_set_width(eventBadge,182);
     // 目前時間與本機 IP 排成兩列，右側對齊。
-    rule=box(rail,24,741,182,1,0x254760,0);
-    clockText=label(rail,24,748,"",ink,16);
-    dateLabel=label(rail,0,750,"",muted);
-    ipName=label(rail,24,774,"Local IP",muted);
-    ipText=label(rail,0,774,"",ink);
+    rule=box(railBase,24,85,182,1,0x254058,0);
+    clockText=label(railBase,24,92,"",ink,16);
+    dateLabel=label(railBase,0,94,"",muted);
+    ipName=label(railBase,24,118,"Local IP",muted);
+    ipText=label(railBase,0,118,"",ink);
     for(auto o:{dateLabel,ipText}){
         int y=lv_obj_get_style_y(o,LV_PART_MAIN);
         lv_obj_align(o,LV_ALIGN_TOP_RIGHT,-14,y);

@@ -23,6 +23,7 @@ using SOCKET=int;
 #include <sstream>
 #include <stdexcept>
 #include <system_error>
+#include <thread>
 using namespace std;
 
 bool startNetwork(){
@@ -86,7 +87,7 @@ static size_t makerHeader(char* data,size_t size,size_t n,void* user){
     (name=="x-model"?node.model:node.maker)=value.substr(0,42);
     return size*n;
 }
-static bool readRoot(const string& endpoint,bool lab,Node& node,bool* badCert=nullptr,const string& pin=""){
+static bool readRoot(const string& endpoint,bool lab,Node& node,bool* badCert=nullptr,const string& pin="",string* problem=nullptr){
     // 已確認的公鑰取代憑證鏈與名稱檢查，沒有紀錄時維持一般驗證。
     auto key=pin.empty()?trust::find(endpoint).pin:pin;
     string body,url="https://"+endpoint+"/redfish/v1/";
@@ -105,7 +106,13 @@ static bool readRoot(const string& endpoint,bool lab,Node& node,bool* badCert=nu
         !set("SSL_VERIFYPEER",0L) || !set("SSL_VERIFYHOST",0L))) return false;
     if(int rc=curl_easy_perform(c.get())){
         // 60 憑證未通過，77 沒有可用的 CA 清單，90 公鑰與確認過的不同
-        if(badCert) *badCert=rc==60||rc==77||rc==90;
+        bool bad=rc==60||rc==77||rc==90;
+        if(badCert) *badCert=bad;
+        // 憑證以外的失敗另外說明，不當成裝置身分改變。
+        if(problem&&!bad){
+            long code=0;auto info=curl_easy_getinfo(c.get(),0x200002,&code); // CURLINFO_RESPONSE_CODE
+            *problem=rc==22&&!info?"HTTP "+to_string(code):"connection "+to_string(rc);
+        }
         return false;
     }
     unique_ptr<cJSON,decltype(&cJSON_Delete)> doc(cJSON_Parse(body.c_str()),cJSON_Delete);
@@ -279,7 +286,14 @@ Report recheck(const string& endpoint,bool lab,bool announced){
     }
     return out;
 }
-bool verifyRoot(const Node& node,bool lab){
-    Node fresh;
-    return readRoot(node.endpoint,lab,fresh) && fresh.uuid==node.uuid;
+string rootProblem(const Node& node,bool lab){
+    // 部分 BMC 會短暫拒絕讀取。只有 HTTP 錯誤才重試，憑證或身分不符立即停止。
+    for(int i=0;;i++){
+        Node fresh;string problem;
+        if(readRoot(node.endpoint,lab,fresh,nullptr,"",&problem))return fresh.uuid==node.uuid?"":"identity or TLS";
+        if(problem.empty())return "identity or TLS";
+        if(i==2||problem.rfind("HTTP ",0)!=0)return problem;
+        this_thread::sleep_for(chrono::milliseconds(700));
+    }
 }
+bool verifyRoot(const Node& node,bool lab){return rootProblem(node,lab).empty();}

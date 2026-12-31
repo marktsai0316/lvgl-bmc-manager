@@ -23,7 +23,7 @@ string localIp11(){return ipFixture;}
 string time11(long long t){return t==3?"2026-12-19 10:00:00":t==2?"2026-12-19 09:58:12":"2026-12-19 09:56:41";}
 int inspected=0,staged=0;
 string inspectedId;
-void detail11(Node n,bool){inspected++;inspectedId=n.uuid;}
+void detail11(Node n,bool,bool=false){inspected++;inspectedId=n.uuid;}
 string certificateId;
 void certificate11(const string& endpoint){certificateId=endpoint;}
 void navigate11(int){}
@@ -82,6 +82,7 @@ vector<dash11::Summary> dash11::snapshot11(){
         out.push_back(summarize({n,"Server "+n,"192.0.2."+n,false},"1.0."+n,
             i==3?"Off":i==4?"":"On",i!=4,i==3,"OK",s,i==4?0:3));
         out.back().state=i==3?"Skipped: not discovered":i==4?"Skipped: sign in required":"Ready";
+        out.back().signIn=i==4;out.back().account="operator";
         out.back().group=i<=6?"Lab/A":"Lab/B/West";if(i%2)out.back().tags="web";
     }
     return out;
@@ -129,12 +130,29 @@ function<void(const char*)> scrollPreview;
 void testDashboard11(){
     using namespace dash11;
     auto expect=[](bool v,int line=__builtin_LINE()){if(!v)throw runtime_error("Dashboard check failed "+to_string(line));};
-    // 側欄由上到下的順序：韌體在遠端主控台之後，稽核與機櫃檢視在事件與設定之間，間距一致，不碰到下方文字。
+    // 側欄由上到下的順序：韌體在遠端主控台之後，稽核與機櫃檢視在事件與設定之間，依用途分成四組，組內間距一致，不碰到下方文字。
     const int order[]={0,1,2,3,15,4,5,14,13,7,6,8,12,11,9,10};
     lv_obj_update_layout(rail);
-    for(int k=1;k<navCount;k++)expect(lv_obj_get_y(nav[order[k]])-lv_obj_get_y(nav[order[k-1]])==navStep);
+    auto starts=[](int i){return i==4||i==8||i==9;}; // 各組的第一項
+    for(int k=1;k<navCount;k++)expect(lv_obj_get_y(nav[order[k]])-lv_obj_get_y(nav[order[k-1]])==navStep+(starts(order[k])?navGap:0));
+    // 圖示與文字各自對齊同一直線，收合時只留置中的圖示。
+    for(bool fold:{true,false}){
+        folded=fold;sidebar();lv_obj_update_layout(rail);
+        for(int i=0;i<navCount;i++){
+            expect(lv_obj_get_x(navIcon[i])==lv_obj_get_x(navIcon[0])&&lv_obj_get_width(navIcon[i])==navIconWidth);
+            expect(lv_obj_is_hidden(navLabel[i])==fold);
+            if(fold)expect(lv_obj_get_x(navIcon[i])*2+navIconWidth==lv_obj_get_width(nav[i]));
+            else expect(lv_obj_get_x(navLabel[i])==42&&lv_obj_get_x(navLabel[i])+lv_obj_get_width(navLabel[i])<=lv_obj_get_width(nav[i])-6);
+        }
+        for(int g=1;g<navGroups;g++){
+            int first=g==1?4:g==2?8:9,line=lv_obj_get_y(divider[g]);
+            expect(line<lv_obj_get_y(nav[first])&&line>=lv_obj_get_y(nav[first])-navGap&&lv_obj_get_x(divider[g])*2+lv_obj_get_width(divider[g])==lv_obj_get_width(rail));
+        }
+        expect(lv_obj_is_hidden(railBase)==fold);
+    }
     expect(lv_obj_get_y(nav[0])>=lv_obj_get_y(mark)+lv_obj_get_height(mark));
-    expect(lv_obj_get_y(nav[10])+lv_obj_get_height(nav[10])<=lv_obj_get_y(scopeText));
+    expect(lv_obj_get_y(nav[10])+lv_obj_get_height(nav[10])+8<=lv_obj_get_y(railBase));
+    expect(lv_obj_get_y(railBase)+lv_obj_get_height(railBase)==lv_obj_get_height(rail));
     // 時間與本機 IP 分成兩列，在事件提示下方，不重疊，也不超出側欄。
     lv_label_set_text(eventBadge,"Recovered\n198.51.100.200");lv_obj_update_layout(rail);
     auto below=[&](lv_obj_t* a,lv_obj_t* b){return lv_obj_get_y(a)+lv_obj_get_height(a)<=lv_obj_get_y(b);};
@@ -142,7 +160,7 @@ void testDashboard11(){
     auto shown=[](lv_obj_t* o){return string(lv_label_get_text(o));};
     expect(below(brand,foot)&&below(foot,nav[0])&&apart(foot,lv_obj_get_parent(foldBtn)));
     expect(below(scopeText,eventBadge)&&below(eventBadge,rule)&&below(rule,clockText)&&below(clockText,ipName)&&below(dateLabel,ipText));
-    expect(apart(ipName,ipText)&&lv_obj_get_y(ipText)+lv_obj_get_height(ipText)<=796);
+    expect(apart(ipName,ipText)&&lv_obj_get_y(ipText)+lv_obj_get_height(ipText)<=lv_obj_get_height(railBase)-4);
     expect(lv_obj_get_x(ipText)+lv_obj_get_width(ipText)==lv_obj_get_x(dateLabel)+lv_obj_get_width(dateLabel));
     expect(shown(ipText)=="198.51.100.200");
     {
@@ -163,6 +181,7 @@ void testDashboard11(){
         deniedFixture=denied;lv_obj_delete(rail);lv_obj_delete(area);create();lv_obj_update_layout(rail);
         int y=lv_obj_get_y(nav[0]);
         for(int i:order){
+            if(starts(i))y+=navGap;
             expect(lv_obj_is_hidden(nav[i])==(i==denied));
             if(i!=denied){expect(lv_obj_get_y(nav[i])==y);y+=navStep;}
         }
@@ -314,11 +333,25 @@ void testDashboard11(){
     click(lv_obj_get_parent(clearBtn));expect(picked.empty());
     click(nav[4]);
     {
-        // 監控清單一次顯示 8 列，裝置欄依序為名稱、端點、群組、標籤，捲動後點選的是同一列。
+        // 監控清單一次顯示 8 列，依序為名稱、端點與帳號、群組、標籤，捲動後點選的是同一列。
         auto text=[](int row,int i){return string(lv_label_get_text(lv_obj_get_child(lv_obj_get_child(tableBox,row),i)));};
         expect(rows.size()==12&&lv_obj_get_child_count(tableBox)==8&&string(lv_label_get_text(pager))=="1 - 8   /   12");
-        expect(text(0,1)==rows[0].name&&text(0,2)==rows[0].endpoint&&text(0,3)=="Lab/A"&&text(0,4)=="web");
+        expect(text(0,1)==rows[0].name&&text(0,2)==rows[0].endpoint+" / operator"&&text(0,3)=="Lab/A"&&text(0,4)=="web");
         expect(string(lv_label_get_text(lv_obj_get_child(head,0)))==tr("Device")&&string(lv_label_get_text(lv_obj_get_child(head,1)))==tr("Group / tags"));
+        // 連線狀態與裝置清單顯示相同的內容，標題完整顯示，各欄不重疊。
+        expect(string(lv_label_get_text(lv_obj_get_child(head,2)))==tr("SESSION")&&lv_obj_get_child_count(head)==8);
+        for(int i=0;i<8;i++){
+            auto last=lv_obj_get_child_count(lv_obj_get_child(tableBox,i));int states=0;
+            for(uint32_t n=0;n<last;n++){
+                auto o=lv_obj_get_child(lv_obj_get_child(tableBox,i),n);
+                if(lv_obj_check_type(o,&lv_label_class)&&lv_obj_get_style_x(o,LV_PART_MAIN)==monitorX[2])states+=string(lv_label_get_text(o))==tr(visible[i].state);
+            }
+            expect(states==1);
+            if(!i)continue;
+            auto left=lv_obj_get_child(head,i-1);
+            lv_point_t size;lv_text_get_size(&size,lv_label_get_text(left),lv_obj_get_style_text_font(left,LV_PART_MAIN),0,0,LV_COORD_MAX,LV_TEXT_FLAG_NONE);
+            expect(size.x<=monitorX[i]-monitorX[i-1]-6);
+        }
         lv_obj_update_layout(area);
         expect(listTrack&&lv_obj_get_y(listTrack)>=lv_obj_get_y(tableBox)&&
             lv_obj_get_y(listTrack)+lv_obj_get_height(listTrack)<=lv_obj_get_y(tableBox)+lv_obj_get_height(tableBox));
@@ -333,8 +366,8 @@ void testDashboard11(){
         listBar::move(0);expect(!page);
     }
     inspected=0;click(lv_obj_get_child(tableBox,0));expect(inspected==1);
-    click(lv_obj_get_parent(foldBtn));expect(folded&&lv_obj_is_hidden(ipText)&&lv_obj_is_hidden(clockText));
-    click(lv_obj_get_parent(foldBtn));expect(!folded&&!lv_obj_is_hidden(ipText)&&!lv_obj_is_hidden(clockText));
+    click(lv_obj_get_parent(foldBtn));expect(folded&&!lv_obj_is_visible(ipText)&&!lv_obj_is_visible(clockText));
+    click(lv_obj_get_parent(foldBtn));expect(!folded&&lv_obj_is_visible(ipText)&&lv_obj_is_visible(clockText));
     click(nav[2]);resetQuery112();render();
     auto type=[](const char* s){lv_textarea_set_text(search112,s);render();};
     auto select=[](lv_obj_t* o,int n){
@@ -351,6 +384,15 @@ void testDashboard11(){
     select(group112,3);expect(rows.empty());select(health112,1);expect(rows.size()==6);
     type("192.0.2.1");expect(rows.size()==3);
     click(lv_obj_get_parent(reset112));render();expect(rows.size()==12);
+    // 排序箭頭緊接在自己的欄名後面。
+    lv_obj_update_layout(head);
+    for(int i=0;i<8;i++){
+        auto title=lv_obj_get_child(head,i);
+        auto text=lv_obj_get_child(title,0);
+        lv_point_t size;lv_text_get_size(&size,lv_label_get_text(text),lang10::font(14),0,0,LV_COORD_MAX,LV_TEXT_FLAG_NONE);
+        int gap=lv_obj_get_x(lv_obj_get_child(title,1))-int(size.x);
+        expect(gap>=0&&gap<=6);
+    }
     click(lv_obj_get_child(head,1));render();expect(rows[1].uuid=="2"&&rows[9].uuid=="10");
     click(lv_obj_get_child(head,1));render();expect(rows.front().uuid=="12");
     {
@@ -368,7 +410,7 @@ void testDashboard11(){
     page=1;render();expect(listTrack&&page==1&&lv_obj_get_child_count(tableBox)==10);
     {
         // 排序後捲到底，列的內容、勾選與點選都對應同一台，捲回來勾選仍保留。
-        auto endpoint=[](int i){return string(lv_label_get_text(lv_obj_get_child(lv_obj_get_child(tableBox,i),2)));};
+        auto endpoint=[](int i){string s=lv_label_get_text(lv_obj_get_child(lv_obj_get_child(tableBox,i),2));auto cut=s.find(" / operator");return cut==string::npos?"no account":s.substr(0,cut);};
         auto mark=[](int i){return string(lv_label_get_text(lv_obj_get_child(lv_obj_get_child(lv_obj_get_child(tableBox,i),0),0)));};
         listBar::move(99);expect(page==2&&string(lv_label_get_text(pager))=="3 - 12   /   12");
         for(int i=0;i<10;i++)expect(endpoint(i)==rows[i+2].endpoint);
@@ -386,7 +428,7 @@ void testDashboard11(){
     click(nav[0]);expect(rows.size()==12);
     {
         // 儀表板最下方的清單一次顯示 3 台，捲軸與清單同高，捲動後點選的是同一台。
-        auto endpoint=[](int i){return string(lv_label_get_text(lv_obj_get_child(lv_obj_get_child(tableBox,i),2)));};
+        auto endpoint=[](int i){string s=lv_label_get_text(lv_obj_get_child(lv_obj_get_child(tableBox,i),2));auto cut=s.find(" / operator");return cut==string::npos?"no account":s.substr(0,cut);};
         page=0;render();lv_obj_update_layout(area);
         expect(listTrack&&lv_obj_get_child_count(tableBox)==3);
         expect(string(lv_label_get_text(pager))=="1 - 3   /   12");

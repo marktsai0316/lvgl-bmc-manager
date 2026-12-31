@@ -171,8 +171,11 @@ void groupOptions112(const vector<Summary>& all){
 void sortable112(int j,int x,int w,const char* title){
     auto o=box(head,x,0,w,42,0x1c324a,0);
     bool selected=query112.column==j;
-    cell(o,0,w-16,tr(title),selected?teal:muted);
-    label(o,w-16,12,selected&&query112.descending?LV_SYMBOL_DOWN:LV_SYMBOL_UP,selected?teal:0x52728a);
+    const string text=tr(title);
+    cell(o,0,w-16,text,selected?teal:muted);
+    // 箭頭緊接在欄名後面，才不會看成下一欄的。
+    lv_point_t size;lv_text_get_size(&size,text.c_str(),lang10::font(14),0,0,LV_COORD_MAX,LV_TEXT_FLAG_NONE);
+    label(o,min(w-16,int(size.x)+6),12,selected&&query112.descending?LV_SYMBOL_DOWN:LV_SYMBOL_UP,selected?teal:0x52728a);
     lv_obj_set_clickable(o,true);
     lv_obj_add_event_cb(o,[](lv_event_t* e){
         int k=int(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));

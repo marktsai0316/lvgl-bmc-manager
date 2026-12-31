@@ -30,7 +30,7 @@ void healthChart(lv_obj_t* p,const Distribution& counts,int total){
         lv_obj_set_size(arc,112,112);lv_obj_set_pos(arc,16,55);
         lv_obj_set_style_arc_width(arc,13,LV_PART_MAIN);
         lv_obj_set_style_arc_rounded(arc,false,LV_PART_MAIN);
-        lv_obj_set_style_arc_color(arc,lv_color_hex(total?palette[i]:0x314760),LV_PART_MAIN);
+        lv_obj_set_style_arc_color(arc,lv_color_hex(prefs::color(total?palette[i]:0x314760)),LV_PART_MAIN);
         lv_obj_set_style_arc_opa(arc,LV_OPA_COVER,LV_PART_MAIN);
         lv_obj_set_style_arc_opa(arc,LV_OPA_TRANSP,LV_PART_INDICATOR);
         lv_arc_set_rotation(arc,270);

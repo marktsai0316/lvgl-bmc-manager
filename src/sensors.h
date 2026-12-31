@@ -8,11 +8,13 @@ struct Unreachable11:std::runtime_error {
     std::string detail;
     Unreachable11(const std::string& text,const std::string& more=""):std::runtime_error(text),detail(more){}
 };
-// retry 表示登入仍有效，可以略過這一輪後繼續取樣。
+// retry 表示登入仍有效，可以略過這一輪後繼續取樣。renewed 表示登入已失效，但已自動重新登入。
 struct SampleError:std::runtime_error {
     std::string detail;
     bool retry;
-    SampleError(const std::string& text,const std::string& more,bool again):std::runtime_error(text),detail(more),retry(again){}
+    bool renewed;
+    SampleError(const std::string& text,const std::string& more,bool again,bool fresh=false):
+        std::runtime_error(text),detail(more),retry(again),renewed(fresh){}
 };
 // 登入結束時中止等待中的取樣，不算錯誤。
 struct SampleHalted:std::runtime_error {

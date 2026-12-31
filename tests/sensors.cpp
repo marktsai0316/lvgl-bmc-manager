@@ -7,6 +7,7 @@
 #include <iostream>
 #include <thread>
 using namespace std;
+string vault(string,string,const string&);
 static void check(bool ok,int line=__builtin_LINE()){
     if(!ok)throw runtime_error("Sensor assertion failed at line "+to_string(line));
 }
@@ -59,6 +60,25 @@ int main(int argc,char** argv){
             check(other.power("ForceOff").state=="Off");
             auto off=watcher.sample();check(off.power=="Off"&&off.led=="Off");
             check(other.power("On").state=="On"&&watcher.sample().power=="On");
+            // 可用動作列在 ActionInfo、沒有列出，以及 BMC 拒絕時分開說明。
+            auto act=[&](int i,const char* action){
+                auto device=authenticate(Node{argv[i],"Lab","127.0.0.1:"+to_string(18440+i),false},true,"Sensors","operator",getenv("BMC_LAB_ONETIME"),false);
+                auto result=device.power(action).result;endSession(device);return result;
+            };
+            check(act(2,"GracefulRestart")=="Verified: reset");
+            // 身分檢查遇到短暫的 HTTP 403 會重試，持續被拒時說明原因且不送出指令。
+            check(watcher.powerState().state=="On");
+            {
+                auto mark=watcher.powerState().mark;
+                check(other.power("ForceRestart").result=="Verified: reset"&&watcher.powerState().mark!=mark);
+            }
+            ofstream("deny.txt")<<"root:2";
+            check(other.power("On").result=="Skipped: already on");
+            ofstream("deny.txt")<<"root:3";
+            check(other.power("ForceOff").result=="Skipped: preflight failed; HTTP 403"&&watcher.powerState().state=="On");
+            check(act(2,"ForceOff")=="Skipped: unsupported; available: On, GracefulShutdown, GracefulRestart");
+            check(act(3,"GracefulRestart")=="Skipped: reset options not listed");
+            check(act(5,"GracefulRestart")=="Rejected: HTTP 400 ActionParameterNotSupported");
             // 設定指示燈並讀回，另一個工作階段下一次取樣也要看到。
             for(string state:{"Blinking","Off","Lit"}){
                 auto done=other.indicate(state);
@@ -84,12 +104,14 @@ int main(int argc,char** argv){
         {
             // 單一請求被拒時確認登入是否仍有效，並記下錯誤碼與路徑。
             auto d=authenticate(Node{argv[1],"Lab","127.0.0.1:18441",false},true,"Sensors","operator",getenv("BMC_LAB_ONETIME"),false);
-            auto fail=[&](const string& mode){
+            auto failOn=[](Device& device,const string& mode){
                 ofstream("deny.txt")<<mode;
-                try{d.sample();}
-                catch(const SampleError& e){return string(e.what())+"|"+e.detail+"|"+(e.retry?"retry":"stop");}
+                try{device.sample();}
+                catch(const SampleError& e){return string(e.what())+"|"+e.detail+"|"+(e.renewed?"renewed":e.retry?"retry":"stop");}
+                catch(const Unreachable11& e){return string(e.what())+"|"+e.detail+"|timeout";}
                 return string("no error");
             };
+            auto fail=[&](const string& mode){return failOn(d,mode);};
             const string denied="Authentication denied. No retry.|",cpu=" at /redfish/v1/Chassis/Board/Sensors/CPU";
             check(fail("busy")=="Redfish HTTP 503|HTTP 503 ServiceTemporarilyUnavailable"+cpu+"|stop");
             check(fail("once")==denied+"HTTP 401 NoValidSession"+cpu+"; session still valid|retry");
@@ -134,14 +156,69 @@ int main(int argc,char** argv){
             check(longest==311); // 長訊息不截斷
             check(poll()==72&&seen.size()==322);
             check(poll()==60&&poll()==60);
-            check(fail("session")==cut+"HTTP 401 NoValidSession"+cpu+"; session check HTTP 401 NoValidSession|stop");
+            const string lost="HTTP 401 NoValidSession"+cpu+"; session check HTTP 401 NoValidSession";
+            check(fail("session")==cut+lost+"; password not saved|stop");
+            // 登入失效時，用已儲存的密碼重新登入。測試用的密碼最後一律刪除。
+            struct Saved{
+                string profile="Relogin-"+to_string(chrono::system_clock::now().time_since_epoch().count());
+                ~Saved(){try{forgetPassword(profile,"operator");}catch(...){}}
+            } saved;
+            const string code=getenv("BMC_LAB_ONETIME");
+            auto open=[&](const string& password){return authenticate(Node{argv[1],"Lab","127.0.0.1:18441",false},true,saved.profile,"operator",password,!password.empty());};
+            {
+                auto kept=open(code);
+                const string again=denied+lost+"; signed in again|renewed";
+                check(failOn(kept,"session")==again&&kept.sample().size()==13&&kept.powerState().state=="On");
+                // 連續三次重新登入後仍無法讀完一輪就停止。讀完一輪則重新計算。
+                for(int i=0;i<3;i++)check(failOn(kept,"session")==again);
+                check(failOn(kept,"session")==cut+lost+"|stop");
+            }
+            {
+                auto kept=open(""); // 使用先前儲存的密碼登入，同樣適用
+                check(failOn(kept,"session:login:slow")=="Endpoint unreachable or timed out|"+lost+"; automatic sign-in timed out|timeout");
+                bool renewed=false;
+                try{kept.sample();}catch(const SampleError& e){renewed=e.renewed;} // 下一輪再試一次
+                check(renewed&&kept.sample().size()==13);
+                *kept.renew=false; // 沒有管理權限或正在更新韌體時不重新登入
+                check(failOn(kept,"session")==cut+lost+"|stop");
+            }
+            for(auto& [mode,why]:map<string,string>{{"session:login","HTTP 403 InsufficientPrivilege"},{"session:login:busy","HTTP 503 ServiceTemporarilyUnavailable"}}){
+                auto kept=open("");
+                check(failOn(kept,mode)==cut+lost+"; automatic sign-in failed; "+why+"|stop");
+            }
+            {
+                auto kept=open("");
+                vault(saved.profile,"operator","Lab-wrong-1");
+                check(failOn(kept,"session")==cut+lost+"; automatic sign-in failed; HTTP 401|stop");
+                forgetPassword(saved.profile,"operator");
+            }
         }
         {
             // BIOS 設定：缺少標準的待生效資源或說明資料時仍顯示目前值，但只能讀取。
             auto open=[&](int i){return authenticate(Node{argv[i],"Lab","127.0.0.1:"+to_string(18440+i),false},true,"Sensors","operator",getenv("BMC_LAB_ONETIME"),false);};
             auto lab=open(1).configure(0,{},"");
-            check(lab.rows.size()==3&&lab.rows[0].name=="BootMode"&&lab.rows[0].current=="UEFI"&&lab.rows[0].choices.size()==2&&lab.result.empty());
+            check(lab.rows.size()==5&&lab.rows[3].text&&lab.rows[0].name=="BootMode"&&lab.rows[0].current=="UEFI"&&lab.rows[0].choices.size()==2&&lab.result.empty());
             check(lab.note.empty());
+            {
+                // 有標準動作時以動作變更密碼，需核對目前密碼。結果與錯誤訊息都不含密碼。
+                auto one=open(1);
+                auto lock=lab.rows[4];
+                check(lock.secret&&editable06(lock)&&lock.low==3&&lock.high==20&&lock.current.empty()&&lock.pending.empty());
+                check(lock.action=="/redfish/v1/Systems/Host/Bios/Actions/Bios.ChangePassword");
+                auto blocked=[&](const Option06& row,const string& value){
+                    try{one.configure(0,row,value);}catch(const runtime_error& e){return string(e.what());}
+                    return string();
+                };
+                check(blocked(lock,"ab")=="The password length is outside the allowed range."&&blocked(lock,"\u5bc6\u78bc")!="");
+                auto done=one.configure(0,lock,"Lab-first-1");
+                check(done.result==secretSent06&&done.keep&&done.rows.size()==5&&done.rows[4].current.empty());
+                lock.old="Lab-wrong-1";
+                done=one.configure(0,lock,"Lab-second-1");
+                check(done.result=="Rejected: HTTP 400 ActionParameterValueError OldPassword"&&done.keep);
+                lock.old="Lab-first-1";
+                check(blocked(lock,"Lab-first-1")=="The new password is the same as the current one.");
+                check(one.configure(0,lock,"Lab-second-1").result==secretSent06);
+            }
             ofstream("deny.txt")<<"license";
             string locked;
             try{open(1).configure(0,{},"");}catch(const runtime_error& e){locked=e.what();}
@@ -154,21 +231,27 @@ int main(int argc,char** argv){
             // 待生效資源名稱為 SD 時，只有選項型且未標示唯讀的項目可以修改。
             auto device=open(2);
             auto odd=device.configure(0,{},"");
-            check(odd.rows.size()==9&&odd.result.empty());
-            check(odd.note=="editable 3 of 9, read only: Locked 1, No range 1, Not listed 1, Password 1, Text 1, Unmarked 1");
+            check(odd.rows.size()==13&&odd.result.empty());
+            check(odd.note=="editable 6 of 13, read only: Locked 1, No length 1, No range 1, Not listed 1, Unmarked 2, Unsupported 1");
             auto first=odd.rows[0];
             check(first.title=="ACPI Sleep State"&&first.current=="ACPI001Enabled"&&first.pending=="ACPI001Enabled"&&first.labels.at(first.current)=="Enabled"&&first.choices.size()==2);
             check(odd.rows[1].title=="Retry Count"&&odd.rows[1].current=="3"&&odd.rows[2].current=="True");
-            check(odd.rows[3].title=="Setup Password"&&odd.rows[3].current.empty()&&odd.rows[8].name=="Extra"&&odd.rows[8].current=="Raw");
-            const vector<string> reasons={"","","","Password","No range","Text","Locked","Unmarked","Not listed"};
-            for(size_t i=0;i<odd.rows.size();i++)check(odd.rows[i].why==reasons[i]&&editable06(odd.rows[i])==(i<3));
+            check(odd.rows[3].title=="Setup Password"&&odd.rows[3].current.empty()&&odd.rows[12].name=="Extra"&&odd.rows[12].current=="Raw");
+            const vector<string> reasons={"","","","Unmarked","No range","No length","Locked","Unmarked","","","Unsupported","","Not listed"};
+            for(size_t i=0;i<odd.rows.size();i++)check(odd.rows[i].why==reasons[i]&&editable06(odd.rows[i])==(i<3||i==8||i==9||i==11));
             check(odd.rows[1].number&&odd.rows[1].low==1&&odd.rows[1].high==9&&odd.rows[1].step==2);
+            check(odd.rows[8].text&&odd.rows[8].low==1&&odd.rows[8].high==16&&odd.rows[8].pattern.empty()&&odd.rows[9].low==3&&odd.rows[9].high==textLimit06&&odd.rows[9].pattern=="^[A-Z]{2}[0-9]+$");
+            check(odd.rows[11].name=="UserPassword"&&odd.rows[11].current.empty()&&odd.rows[11].pending.empty()&&odd.rows[11].secret&&odd.rows[11].action.empty()&&odd.rows[11].high==16);
+            // 只接受比對時間有限的格式規則。
+            for(auto good:{"^[A-Z]{2}[0-9]+$","[ -~]*","^[^\\]x]{1,8}$","\\d{4}-\\d{2}","^A\\$$","[a\\]b]+"})check(safePattern06(good));
+            for(auto bad:{"(a+)+$","a|b","(ab){2}","[a-z","a**","\\1","a*b*c*d*","x{2","^\\"})check(!safePattern06(bad));
             check(odd.rows[2].logical&&odd.rows[2].choices==vector<string>({"True","False"}));
             auto fails=[&](const Option06& row,const string& value){
                 try{device.configure(0,row,value);}catch(const runtime_error&){return true;}
                 return false;
             };
             check(fails(first,"ACPI001Other")&&fails(first,"ACPI001Enabled")&&fails(odd.rows[1],"4")&&fails(odd.rows[1],"11")&&fails(odd.rows[1],"05")&&fails(odd.rows[1],"5x")&&fails(odd.rows[2],"true")&&fails(odd.rows[4],"5")&&fails(odd.rows[6],"True")&&fails(odd.rows[3],"x"));
+            check(fails(odd.rows[8],"TAG-1")&&fails(odd.rows[8],"12345678901234567")&&fails(odd.rows[8]," A")&&fails(odd.rows[8],"\u6a5f\u623f")&&fails(odd.rows[9],"ab12")&&fails(odd.rows[9],"AB")&&fails(odd.rows[5],"Other")&&fails(odd.rows[10],"Other"));
             ofstream("deny.txt")<<"value";
             check(device.configure(0,first,"ACPI001Disabled").result=="Rejected: HTTP 400 PropertyValueNotInList");
             auto done=device.configure(0,first,"ACPI001Disabled");
@@ -180,6 +263,17 @@ int main(int argc,char** argv){
             done=device.configure(0,done.rows[2],"False");
             check(done.result=="Verified pending. No reboot sent."&&done.rows[2].pending=="False"&&done.rows[2].current=="True");
             check(done.rows[0].pending=="ACPI001Disabled"&&done.rows[1].pending=="5");
+            // 文字原樣送出並讀回，引號與反斜線不會改變內容。
+            done=device.configure(0,done.rows[8],"A \"1\" \\ {b}");
+            check(done.result=="Verified pending. No reboot sent."&&done.rows[8].pending=="A \"1\" \\ {b}"&&done.rows[8].current=="TAG-1");
+            done=device.configure(0,done.rows[9],"CD34");
+            check(done.rows[9].pending=="CD34"&&done.rows[9].current=="AB12");
+            // 沒有標準動作時寫入待生效設定。讀回的內容不顯示密碼，舊的 ETag 不能再送出。
+            auto stale=done.rows[11];
+            check(fails(stale,"12345678901234567"));
+            done=device.configure(0,stale,"Lab-user-1");
+            check(done.result==secretSent06&&done.keep&&done.rows[11].current.empty()&&done.rows[11].pending.empty()&&done.note.empty());
+            check(fails(stale,"Lab-user-2"));
             check(device.configure(0,done.rows[0],"ACPI001Enabled").rows[0].pending=="ACPI001Enabled");
             auto raw=open(3).configure(0,{},"");
             check(raw.rows.size()==3&&raw.rows[1].current=="3"&&raw.rows[2].name=="AdminPassword"&&raw.rows[2].current.empty());

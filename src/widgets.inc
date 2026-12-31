@@ -37,7 +37,7 @@ lv_obj_t* toggleSwitch(lv_obj_t* parent,int x,int y,bool allowed,bool checked){
     lv_obj_set_pos(sw,x,y);
     if(checked)lv_obj_add_state(sw,LV_STATE_CHECKED);
     lv_obj_set_size(sw,56,28);
-    lv_obj_set_style_bg_color(sw,lv_color_hex(0x456581),0);
+    lv_obj_set_style_bg_color(sw,lv_color_hex(prefs::color(0x456581)),0);
     lv_obj_set_style_bg_color(sw,lv_color_hex(prefs::color(teal)),LV_PART_INDICATOR|LV_STATE_CHECKED);
     if(!allowed)lv_obj_add_state(sw,LV_STATE_DISABLED);
     return sw;

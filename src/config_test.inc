@@ -3,8 +3,17 @@ auto wait06=[]{
     work06.wait();poll06();render04();
     cout<<"Settings: "<<powerMessage<<endl;
 };
-auto capture06=[&](const char* file){
+function<void(const char*)> capture06=[&](const char* file){
+    if(auto poor=lowContrast(lv_screen_active());!poor.empty()){
+        cout<<file<<" low contrast\n"<<poor;
+        throw runtime_error("Low contrast");
+    }
     if(!SDL_getenv("BMC_CAPTURE"))return;
+    // 繁中畫面另存一份淺色主題，供人工檢視。
+    if(!prefs::saved[prefs::Theme]&&string(file).find("zh-TW")!=string::npos){
+        prefs::saved[prefs::Theme]=1;render04();capture06(("light-"+string(file)).c_str());
+        prefs::saved[prefs::Theme]=0;render04();
+    }
     lv_refr_now(disp);
     auto renderer=SDL_GetRenderer(window);
     auto surface=SDL_CreateRGBSurfaceWithFormat(0,1280,800,32,SDL_PIXELFORMAT_ARGB8888);
@@ -26,7 +35,7 @@ auto capture06=[&](const char* file){
     devices.at(target06.uuid).configure=keep;
 }
 load06(0);wait06();
-if(snapshot06.rows.size()!=3)return 70;
+if(snapshot06.rows.size()!=5)return 70;
 auto stale06=snapshot06.rows.front();
 auto conf=devices.at(target06.uuid).configure;
 try{conf(0,stale06,"Invalid");return 71;}catch(const runtime_error&){}
@@ -128,6 +137,29 @@ try{conf(0,stale06,"Invalid");return 71;}catch(const runtime_error&){}
         render04();capture06("config-number-review.bmp");
         if(listBar::events)return 326; // 檢查變更時不能捲動清單
         reviewMode06=false;editing=nullptr;index06=-1;render04();
+        // 文字項目依 BMC 的長度與格式檢查，檢查變更時顯示全文。
+        auto& s=snapshot06.rows.at(13);
+        s.etag=r.etag;s.current=s.pending="Rack A";s.choices.clear();s.text=true;s.low=2;s.high=120;
+        choose06(13);render04();
+        if(valueMenu06||proposed06!="Rack A"||powerMessage.find("2 - 120")==string::npos)return 338;
+        for(auto bad:{string(),string("Rack A"),string("R"),string(" Rack"),string("Rack "),string("機房 A"),string("Ra\nck"),string(121,'x')}){
+            proposed06=bad;
+            try{review06();return 339;}catch(const runtime_error&){}
+            if(reviewMode06)return 339;
+        }
+        s.pattern="^[A-Z]{2}[0-9]+$";proposed06="Rack B";
+        try{review06();return 339;}catch(const runtime_error& e){if(string(e.what())!="The text does not match the format required by the BMC.")return 339;}
+        s.pattern.clear();s.current=s.pending=string(118,'W');proposed06=string(120,'W');render04();capture06("config-text.bmp");
+        review06();render04();capture06("config-text-review.bmp");
+        for(uint32_t i=0,seen=0;;i++){
+            if(i==lv_obj_get_child_count(host04))return 340;
+            auto o=lv_obj_get_child(host04,i);
+            if(!lv_obj_check_type(o,&lv_label_class)||string(lv_label_get_text(o))!=proposed06)continue;
+            lv_point_t size;lv_text_get_size(&size,proposed06.c_str(),lv_obj_get_style_text_font(o,LV_PART_MAIN),0,0,828,LV_TEXT_FLAG_NONE);
+            if(size.y>lv_obj_get_height(o)||++seen!=1)return 340;
+            break;
+        }
+        reviewMode06=false;editing=nullptr;index06=-1;render04();
     }
     listBar::move(99);if(offset04!=31)return 318;
     reset06();snapshot06=keep;render04();if(listBar::events)return 317;
@@ -142,9 +174,66 @@ auto file06=exportBios06();
 filesystem::copy_file(file06,"bios-import.json",filesystem::copy_options::overwrite_existing);
 compareBios06();
 if(snapshot06.rows.size()!=1||imported06.at("BootMode")!="UEFI")return 83;
-choose06(0);if(proposed06!="UEFI"||original06.rows.size()!=3)return 84;
+choose06(0);if(proposed06!="UEFI"||original06.rows.size()!=5)return 84;
+{
+    // 比對檔案中的文字項目也依長度檢查。
+    auto import=[&](const string& tag){
+        ifstream in(file06,ios::binary);string raw((istreambuf_iterator<char>(in)),{});in.close();
+        raw.replace(raw.find("LAB-001"),7,tag);
+        ofstream("bios-import.json",ios::binary)<<raw;
+        load06(0);wait06();compareBios06();
+    };
+    import("LAB-002");
+    if(imported06.size()!=2||imported06.at("AssetTag")!="LAB-002")return 341;
+    try{import(string(33,'x'));return 341;}catch(const runtime_error&){}
+    import("LAB-001");choose06(0);if(imported06.size()!=1||proposed06!="UEFI")return 341;
+}
+{
+    // 指定儲存資料夾後，匯出與比對都改用該資料夾。資料夾不存在時顯示原因，不改存到別處。
+    auto place=filesystem::absolute(filesystem::u8path(u8"匯出 files"));
+    filesystem::create_directory(place);
+    prefs::savedFolder=place.u8string();
+    load06(0);wait06();
+    auto file=exportBios06();
+    if(filesystem::u8path(file).parent_path()!=place||!filesystem::exists(filesystem::u8path(file))||powerMessage!="Saved: "+file)return 393;
+    try{compareBios06();return 393;}catch(const runtime_error& e){if(string(e.what()).find("save folder")==string::npos)return 393;}
+    export05(false);export05(true);
+    if(distance(filesystem::directory_iterator(place),{})!=3||eventStatus.find(place.u8string())==string::npos)return 393;
+    filesystem::remove_all(place);
+    try{export05(false);return 393;}catch(const runtime_error& e){if(string(e.what()).find("Save folder not found")!=0)return 393;}
+    if(filesystem::exists(place))return 393;
+    prefs::savedFolder.clear();
+}
 ofstream("bios-import.json")<<"{}";
 try{compareBios06();return 85;}catch(const runtime_error&){}
+{
+    // BIOS 密碼以視窗輸入兩次，送出後不顯示內容。目前密碼錯誤時說明原因，清單仍可使用。
+    const string first="Lab-only-"+to_string(12345),second=first+"-b";
+    auto typed=[](lv_obj_t* f,const string& text){lv_textarea_set_text(f,text.c_str());};
+    auto press=[]{accountDialog::choice=accountDialog::Save;pollAccount06();};
+    auto told=[](const char* text){return accountDialog::shade&&string(lv_label_get_text(accountDialog::problem))==tr(text);};
+    load06(0);wait06();render04();
+    auto open=[]{lv_obj_send_event(lv_obj_get_child(lv_obj_get_child(biosBox,4),3),LV_EVENT_CLICKED,nullptr);return accountDialog::shade&&accountDialog::bios;};
+    if(snapshot06.rows.size()!=5||!open()||index06>=0)return 352;
+    for(auto f:{accountDialog::oldField,accountDialog::passwordField,accountDialog::repeatField})if(!f||!lv_textarea_get_password_mode(f))return 352;
+    typed(accountDialog::passwordField,first);typed(accountDialog::repeatField,first+"x");press();
+    if(!told("The passwords do not match."))return 353;
+    typed(accountDialog::passwordField,"ab");typed(accountDialog::repeatField,"ab");press();
+    if(!told("The password length is outside the allowed range.")||work06.valid())return 353;
+    typed(accountDialog::passwordField,first);typed(accountDialog::repeatField,first);press();
+    if(accountDialog::shade||!work06.valid())return 354;
+    wait06();
+    if(powerMessage!=secretSent06||snapshot06.rows.size()!=5||!snapshot06.rows[4].current.empty()||!snapshot06.rows[4].pending.empty())return 354;
+    auto logged=powerLogs(0);
+    if(logged.at(0)[4]!="BIOS / SetupPassword"||logged.at(0)[5].rfind(secretSent06,0)!=0||logged.at(1)[5].rfind("Dispatching: Password",0)!=0)return 355;
+    render04();capture06("config-password-sent.bmp");
+    if(!open())return 356;
+    typed(accountDialog::oldField,second);typed(accountDialog::passwordField,second+"c");typed(accountDialog::repeatField,second+"c");press();wait06();
+    if(powerMessage.find(tr("The BMC rejected the current BIOS password."))!=0||failure04!=powerMessage||snapshot06.rows.size()!=5)return 356;
+    render04();if(!open())return 357;
+    typed(accountDialog::oldField,first);typed(accountDialog::passwordField,second);typed(accountDialog::repeatField,second);press();wait06();
+    if(powerMessage!=secretSent06)return 357;
+}
 load06(2);wait06();
 if(snapshot06.rows.size()!=3||!snapshot06.rows.front().choices.empty())return 75;
 choose06(1);review06();confirm06="APPLY";apply06();wait06();
@@ -256,7 +345,7 @@ capture06("accounts.bmp");
         vector<lv_obj_t*> all;
         for(uint32_t i=0;i<lv_obj_get_child_count(host04);i++){
             auto o=lv_obj_get_child(host04,int(i));
-            if(section!=5||reviewMode06||o!=listBox06){all.push_back(o);continue;}
+            if(o!=listBox06){all.push_back(o);continue;}
             for(uint32_t j=0;j<lv_obj_get_child_count(o);j++)all.push_back(lv_obj_get_child(o,int(j)));
         }
         for(auto o:all){
@@ -286,6 +375,10 @@ capture06("accounts.bmp");
         auto home=target06;target06={};reset06();
         powerMessage="Choose a signed-in device. Changes require review and confirmation.";
         inspect(id+" devices");capture06(("config-"+id+"-devices.bmp").c_str());
+        {
+            auto& d=devices.at(home.uuid);auto call=d.power;d.power={};
+            inspect(id+" devices sign in");capture06(("config-"+id+"-signin.bmp").c_str());d.power=call;
+        }
         target06=home;
         for(int area=0;area<4;area++){
             reset06();area06=area;snapshot06=pages[area];powerMessage="Loaded. Select a row to edit.";
@@ -311,6 +404,10 @@ capture06("accounts.bmp");
             remotePanel=RemotePanel{};navigate04(7);powerMessage="Choose a signed-in device.";
             scope.lab=false;powerMessage="Opened in the browser. Sign in there, then start its remote console.";
             inspect(id+" remote live");capture06(("remote-"+id+"-live.bmp").c_str());
+            {
+                auto& d=devices.at(home.uuid);auto call=d.power;d.power={};
+                inspect(id+" remote sign in");capture06(("remote-"+id+"-signin.bmp").c_str());d.power=call;
+            }
             support08.target=home;support08.ready=false;powerMessage.clear();inspect(id+" remote checking");
             support08.ready=true;support08.at=1798549200;
             for(auto state:{"Supported","Disabled on the BMC","Options not listed","No standard insert action","No permission or license","Read failed","Not reported"}){
@@ -349,6 +446,10 @@ capture06("accounts.bmp");
             draft.due=1798549200;confirm04.clear();reviewing=true;powerMessage="Check every target. Unsupported devices will be skipped.";
             inspect(id+" power review");capture06(("power-"+id+"-review.bmp").c_str());
             draft=old;mode04=0;when04.clear();reviewing=false;
+            {
+                auto& d=devices.at(home.uuid);auto call=d.power;auto kept=hardware15.target;d.power={};hardware15.target={};navigate04(8);powerMessage.clear();
+                inspect(id+" inventory sign in");capture06(("inventory-"+id+"-signin.bmp").c_str());d.power=call;hardware15.target=kept;
+            }
             HardwareView shown;shown.target=home;shown.at=1798549200;swap(shown,hardware15);
             navigate04(8);powerMessage.clear();inspect(id+" inventory reading");
             hardware15.ready=hardware15.found.partial=true;inspect(id+" inventory unread");
@@ -364,18 +465,40 @@ capture06("accounts.bmp");
             for(auto level:{"Critical","Warning","OK"})saveNotice(home.uuid,{string("lang")+level,string("lang")+level,level,string("Fan 1   ")+level,"Sensor",""},nowMs());
             navigate04(4);eventStatus="12 events cleared from this list. BMC logs unchanged.";scan(id+" events");capture06(("events-"+id+".bmp").c_str());
             if(id!="en-US"&&lang10::say(eventStatus)==eventStatus)return 329;
-            eventStatus="Records saved: 12   /   events-1.csv";scan(id+" events saved");
+            eventStatus="Records saved: 12   /   D:\\Reports\\events-1.csv";scan(id+" events saved");
             openedEvent=shownEvents.at(0);render04();rawText(powerPanel,id+" event",bad);capture06(("event-"+id+".bmp").c_str());openedEvent.clear();
             openClear05();render04();lv_obj_update_layout(powerPanel);rawText(powerPanel,id+" clear",bad);wideText(powerPanel,id+" clear",bad);closeClear05();
             eventTerm="no such event";scan(id+" events empty");eventTerm.clear();eventStatus=feedState;
+            for(bool ask:{true,false}){
+                Option06 lock;lock.name="SetupPassword";lock.title="Setup Password";lock.secret=true;lock.low=3;lock.high=20;
+                if(ask)lock.action="x";
+                accountDialog::openBios("Lab BMC 01   /   127.0.0.1:18441",lock);
+                accountDialog::fail("Use English letters, digits and symbols only, with no space at either end.");
+                lv_obj_update_layout(accountDialog::shade);
+                rawText(accountDialog::shade,id+" bios password",bad);wideText(accountDialog::shade,id+" bios password",bad);
+                capture06(("config-"+id+(ask?"-password.bmp":"-password-short.bmp")).c_str());accountDialog::close();
+            }
             navigate04(1);powerMessage.clear();scan(id+" groups");capture06(("groups-"+id+".bmp").c_str());
+            {
+                auto& d=devices.at(managed04().front().uuid);auto call=d.power;d.power={};
+                scan(id+" groups sign in");capture06(("groups-"+id+"-signin.bmp").c_str());
+                navigate04(0);scan(id+" power sign in");capture06(("power-"+id+"-signin.bmp").c_str());d.power=call;
+            }
             for(auto& [action,result]:map<string,string>{{"Indicator LED Blinking","Verified: Lit > Blinking"},{"Sensor sampling","Stopped: HTTP 403 at /redfish/v1/Chassis; session check HTTP 403 after 31 s; after 12 rounds, 60 s"},
                 {"Boot once Pxe","Accepted: not verified"},{"Accounts / Add operator2","Verified by readback."},{"PowerCycle","Skipped: already off"},{"Clear events","3 events / All / All time"},{"BIOS / Read","editable 5 of 9, read only: Locked 2, Text 2"},
                 {"Firmware BMC 1.2","Failed: version is still 1.1"},{"Remove certificate trust","Removed: AA:BB"},{"BMC Reset","Unknown: worker error"}})logPower(1,home,action,result);
             navigate04(3);scan(id+" audit");capture06(("audit-"+id+".bmp").c_str());
+            // 以畫面上的譯文搜尋，也找得到紀錄。
+            auditTerm=action04("Remove certificate trust");render04();
+            if(!totalAudit||shownAudit.empty()||shownAudit[0][4]!="Remove certificate trust")return 381;
+            auditTerm="no such record";scan(id+" audit empty");auditTerm.clear();render04();
             if(id!="en-US"&&(outcome04("Verified: Lit > Blinking / me").rfind("Verified",0)==0||action04("Accounts / Add operator2").find("Add")!=string::npos||
                outcome04("Stopped: timeout at /x; after 12 rounds, 60 s / me").find("rounds")!=string::npos))return 329;
             navigate04(6);support07.open=true;leave07();scan(id+" firmware");capture06(("firmware-"+id+".bmp").c_str());
+            {
+                auto& d=devices.at(managed04().front().uuid);auto call=d.power;d.power={};
+                scan(id+" firmware sign in");capture06(("firmware-"+id+"-signin.bmp").c_str());d.power=call;
+            }
             support07.open=false;scan(id+" firmware lab");
             navigate04(5);
         }
@@ -558,8 +681,8 @@ if(powerMessage!="Verified by readback."||clockGap06(snapshot06.rows.at(0).info)
             auto kept=browser08;opened.clear();works=true;
             browser08=[](const string& url){opened=url;return works;};
             auto tap=[]{
-                for(uint32_t i=0;i<lv_obj_get_child_count(host04);i++){
-                    auto o=lv_obj_get_child(host04,int(i));
+                for(uint32_t i=0;i<lv_obj_get_child_count(listBox06);i++){
+                    auto o=lv_obj_get_child(listBox06,int(i));
                     if(lv_obj_check_type(o,&lv_label_class)||!lv_obj_get_child_count(o))continue;
                     auto l=lv_obj_get_child(o,0);
                     if(lv_obj_check_type(l,&lv_label_class)&&string(lv_label_get_text(l))==tr("Open web page")){lv_obj_send_event(o,LV_EVENT_CLICKED,nullptr);return true;}
@@ -577,6 +700,37 @@ if(powerMessage!="Verified by readback."||clockGap06(snapshot06.rows.at(0).info)
             try{openWeb08(wrong);return 299;}catch(const runtime_error&){}
             if(!opened.empty()||webUrl08("192.0.2.9")!="https://192.0.2.9"||!webUrl08("192.0.2.9/x").empty()||!webUrl08("a@192.0.2.9").empty()||!webUrl08("host & calc").empty())return 299;
             browser08=kept;
+            // 點選未登入的裝置會進入登入畫面，返回或登入成功後回到同一頁。
+            auto row=[]{
+                for(uint32_t i=0;i<lv_obj_get_child_count(listBox06);i++){
+                    auto o=lv_obj_get_child(listBox06,int(i));
+                    if(lv_obj_is_clickable(o)&&!lv_obj_get_child_count(o)&&lv_obj_get_y(o)==0){lv_obj_send_event(o,LV_EVENT_CLICKED,nullptr);return true;}
+                }
+                return false;
+            };
+            auto guest=managed04().front();
+            auto& owner=devices.at(guest.uuid);
+            for(bool live:{true,false}){
+                scope.lab=!live;remotePanel=RemotePanel{};offset04=0;render04();lv_obj_update_layout(host04);
+                if(row())return 342; // 已登入時維持原本的按鈕
+                auto call=owner.power;owner.power={};render04();lv_obj_update_layout(host04);
+                bool entered=row()&&detail&&!powerPanel&&selected.uuid==guest.uuid;
+                arrange11();entered=entered&&lv_obj_is_hidden(dash11::rail);
+                owner.power=call;scope.lab=true;
+                if(!entered)return 342;
+                closeDetail();lv_timer_handler();arrange11();
+                if(detail||returnPage||page11()!=7||section!=7||lv_obj_is_hidden(dash11::rail))return 343;
+            }
+            owner.power={};remotePanel=RemotePanel{};render04();
+            if(!owner.remote)return 344;
+            signIn04(guest);
+            lv_textarea_set_text(userInput,"operator");lv_textarea_set_text(passwordInput,"wrong");submit();
+            while(pending.valid()){pollLogin();SDL_Delay(5);}
+            if(!detail||returnPage!=7||powerPanel)return 344; // 登入失敗時留在登入畫面
+            lv_textarea_set_text(passwordInput,labCode().c_str());submit();
+            while(pending.valid()){pollLogin();SDL_Delay(5);}
+            if(detail||page11()!=7||powerMessage!="Signed in"||!checkTarget(guest).empty())return 345;
+            render04();lv_timer_handler(); // 關閉的登入畫面在計時器中刪除
             // 唯讀偵測：各台回報方式不同，沒有權限或沒有提供時分開顯示。
             size_t logs=powerLogs(0).size();auto last=powerLogs(0)[0];
             auto probe=[](const Target& t){
@@ -653,6 +807,106 @@ if(powerMessage!="Verified by readback."||clockGap06(snapshot06.rows.at(0).info)
         auto wait15=[]{while(hardware15.task.valid()){poll15();SDL_Delay(5);}render04();};
         press(15);
         if(page11()!=15||section!=8||dash11::painted!=15||lv_obj_is_hidden(dash11::rail)||!hardware15.target.uuid.empty())return 286;
+        // 儀表板、已納管裝置與監控的清單相同。已登入時仍開啟裝置詳情或感測器歷史。
+        for(auto view:{dash11::Home,dash11::InventoryView,dash11::Monitoring}){
+            press(4);dash11::go(view);arrange11();
+            auto guest=devices.at(managed04().front().uuid).node;
+            auto& owner=devices.at(guest.uuid);
+            auto find=[&]{
+                dash11::render();
+                for(size_t i=0;i<rows.size()&&int(i)<dash11::shownRows();i++)if(rows[i].uuid==guest.uuid)return lv_obj_get_child(tableBox,int(i));
+                return static_cast<lv_obj_t*>(nullptr);
+            };
+            auto o=find();if(!o)return 348;
+            lv_obj_send_event(o,LV_EVENT_CLICKED,nullptr);
+            if(bool(monitor)!=(view==dash11::Monitoring)||!detail||returnPage)return 348;
+            if(!monitor){
+                // 已登入時不顯示登入表單，需要時才開啟。登入結束後自動顯示。
+                if(!formCovered()||*lv_label_get_text(note))return 364;
+                lv_obj_send_event(lv_obj_get_child(signedCard,-1),LV_EVENT_CLICKED,nullptr);
+                if(formCovered()||lv_group_get_focused(inputs)!=passwordInput)return 364;
+                closeDetail();lv_timer_handler();
+                o=find();lv_obj_send_event(o,LV_EVENT_CLICKED,nullptr);
+                if(!formCovered())return 364;
+                auto call=owner.power;owner.power={};pollStreams();
+                if(formCovered())return 365;
+                owner.power=call;pollStreams();
+                if(!formCovered())return 365;
+            }
+            if(monitor)leaveSensors();else closeDetail();
+            const bool sensors=view==dash11::Monitoring;
+            for(int step=0;step<(sensors?4:3);step++){
+                owner.power={};o=find();
+                if(!o)return 349;
+                // 最後一個是登入按鈕。只有儀表板有按鈕，其他清單為韌體版本。
+                auto last=lv_obj_get_child(o,-1);
+                const bool plain=lv_obj_check_type(last,&lv_label_class);
+                if(plain==(view==dash11::Home)||(plain&&string(lv_label_get_text(last))!=owner.firmware))return 349;
+                if(step==1&&!plain)o=last;
+                lv_obj_send_event(o,LV_EVENT_CLICKED,nullptr);
+                if(monitor||!detail||formCovered()||selected.uuid!=guest.uuid||returnPage!=4)return 349;
+                if(step>=2){
+                    auto login=[](const string& password){
+                        lv_textarea_set_text(userInput,"operator");lv_textarea_set_text(passwordInput,password.c_str());submit();
+                        while(pending.valid()){pollLogin();SDL_Delay(5);}
+                    };
+                    // 先離線查看歷史再登入，結果相同。
+                    if(step==3){openSensors();if(!monitor||fromList)return 394;leaveSensors();if(!detail)return 394;}
+                    if(sensors){login("wrong");if(monitor||!detail||returnPage!=4)return 394;}
+                    login(labCode());
+                    if(bool(monitor)!=sensors)return 394;
+                    if(sensors){
+                        // 監控登入後直接進入該裝置的感測器，返回時回到監控清單。
+                        renderSensors();
+                        if(selected.uuid!=guest.uuid||!fromList||string(lv_label_get_text(lv_obj_get_child(lv_obj_get_child(monitor,0),0))).find(tr("Monitoring"))==string::npos)return 394;
+                        leaveSensors();
+                    }
+                }else closeDetail();
+                lv_timer_handler();arrange11();
+                if(detail||powerPanel||returnPage||dash11::view!=view||lv_obj_is_hidden(dash11::rail))return 350;
+            }
+            if(!owner.power||checkTarget({guest.uuid,guest.endpoint,owner.user})!="")return 350;
+        }
+        press(15);
+        // 點選未登入的裝置會進入登入畫面，返回或登入成功後回到原頁。
+        const bool support=support07.open;
+        for(auto [page,part]:{pair<int,int>{3,1},{5,0},{6,6},{13,5},{15,8}}){
+            press(page);
+            if(page==6){leave07();support07.open=true;}
+            auto guest=managed04().front();
+            auto& owner=devices.at(guest.uuid);
+            auto row=[]{
+                render04();lv_obj_update_layout(host04);
+                auto list=listBox06;
+                for(uint32_t i=0;i<lv_obj_get_child_count(list);i++){
+                    auto o=lv_obj_get_child(list,int(i));
+                    if(lv_obj_is_clickable(o)&&!lv_obj_get_child_count(o)&&lv_obj_get_height(o)==48&&lv_obj_get_width(o)>500){lv_obj_send_event(o,LV_EVENT_CLICKED,nullptr);return true;}
+                }
+                return false;
+            };
+            if(row())return 346;
+            for(bool enter:{false,true}){
+                owner.power={};
+                // 這些頁面沒有登入按鈕，點選該列登入。
+                render04();
+                auto list=listBox06;
+                for(uint32_t i=0;i<lv_obj_get_child_count(list);i++){
+                    auto o=lv_obj_get_child(list,int(i));
+                    if(!lv_obj_get_child_count(o)||!lv_obj_check_type(lv_obj_get_child(o,0),&lv_label_class)||lv_label_get_text(lv_obj_get_child(o,0))!=tr("Sign in"))continue;
+                    return 351;
+                }
+                if(!row()||!detail||powerPanel||selected.uuid!=guest.uuid||returnPage!=page)return 346;
+                if(enter){
+                    lv_textarea_set_text(userInput,"operator");lv_textarea_set_text(passwordInput,labCode().c_str());submit();
+                    while(pending.valid()){pollLogin();SDL_Delay(5);}
+                }else closeDetail();
+                lv_timer_handler();arrange11();
+                if(detail||returnPage||page11()!=page||section!=part||lv_obj_is_hidden(dash11::rail))return 347;
+            }
+            if(powerMessage!="Signed in"||!checkTarget(guest).empty())return 347;
+            render04();
+        }
+        support07.open=support;
         read15(targets.front());press(3);press(15);wait15();
         auto count15=[](const hw::Report& r,const string& kind){return count_if(r.items.begin(),r.items.end(),[&](auto& i){return i.kind==kind;});};
         auto& seen=hardware15.found;
