@@ -217,7 +217,7 @@ void renderInstall07(){
         return;
     }
     label(p,22,316,v.good?"The new version is installed.":"The update was not confirmed.",v.good?teal:0xffbb76,20);
-    line04(22,360,956,v.result,ink);
+    line04(22,360,956,lang10::say(v.result),ink);
     if(!v.good)line04(22,396,956,tr("Check the BMC before trying again. Nothing is sent again automatically."),muted);
     act(0,690,130,"Close",[]{install07.open=false;install07.result.clear();},true);
 }

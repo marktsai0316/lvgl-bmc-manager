@@ -38,6 +38,7 @@ const char* removalHint(bool pinned,bool admin){
 void dropDevice(const string& uuid,const string& endpoint,bool pinned){
     if(pinned)removeTrust(endpoint);
     forgetDevice(uuid);customNames.erase(uuid);
+    if(devices.count(uuid))haltSampling(devices.at(uuid));
     lastPower.erase(uuid);streams.erase(uuid);devices.erase(uuid);
     if(detail&&selected.uuid==uuid)closeDetail();
 }
@@ -78,10 +79,11 @@ void showSummary(){
     lv_obj_set_width(nameLabel,trusted?660:920);
 }
 lv_obj_t *savedLabel,*credentialDialog=nullptr;
+void notice(const string& text){lv_label_set_text(note,lang10::say(text).c_str());}
 string currentProfile(){return lv_textarea_get_text(profileInput);}
 string currentUser(){return lv_textarea_get_text(userInput);}
 void refreshSaved(){
-    if(!access09::user.can('s')){lv_label_set_text(savedLabel,"Saved credentials restricted");return;}
+    if(!access09::user.can('s')){lv_label_set_text(savedLabel,tr("Saved credentials restricted").c_str());return;}
     auto s=savedState(currentProfile(),currentUser());
     lv_label_set_text(savedLabel,tr(s==SavedState::Saved?"Password saved: Yes":
         s==SavedState::Missing?"Password saved: No":"Password saved: Unavailable").c_str());
@@ -99,16 +101,16 @@ void submit(bool save=false){
             lv_label_set_text(note,tr("Confirm the certificate in Discovery before signing in.").c_str());
             return;
         }
-        lv_label_set_text(note,"This endpoint is outside the current discovery results. Rediscover before signing in.");
+        notice("This endpoint is outside the current discovery results. Rediscover before signing in.");
         return;
     }
     auto node=selected;node.name=found->name; // 儲存目前回報的名稱，自訂名稱另外保存
     if(!permitted09('m',selected.uuid)||((save||!*lv_textarea_get_text(passwordInput))&&!permitted09('s',selected.uuid))){
-        lv_label_set_text(note,"Access denied. Operators must enter a one-time password.");return;
+        notice("Access denied. Operators must enter a one-time password.");return;
     }
     string pass=lv_textarea_get_text(passwordInput);
     lv_textarea_set_text(passwordInput,"");
-    lv_label_set_text(note,"Verifying identity and opening a Redfish session...");
+    notice("Verifying identity and opening a Redfish session...");
     pending=async(launch::async,authenticate,node,scope.lab,string(lv_textarea_get_text(profileInput)),
                   string(lv_textarea_get_text(userInput)),move(pass),save);
     resetSave();
@@ -116,45 +118,45 @@ void submit(bool save=false){
 pair<string,string> reviewed;
 bool deletingPassword=false;
 void reviewPassword(bool remove){
-    if(!permitted09('s',selected.uuid)){lv_label_set_text(note,"Credential management restricted");return;}
+    if(!permitted09('s',selected.uuid)){notice("Credential management restricted");return;}
     if(pending.valid() || credentialDialog)return;
     auto p=currentProfile(),u=currentUser();
-    if(p.empty() || u.empty()){lv_label_set_text(note,"Enter profile and username.");return;}
-    if(!remove && !*lv_textarea_get_text(passwordInput)){lv_label_set_text(note,"Enter a password to save.");return;}
+    if(p.empty() || u.empty()){notice("Enter profile and username.");return;}
+    if(!remove && !*lv_textarea_get_text(passwordInput)){notice("Enter a password to save.");return;}
     auto state=savedState(p,u);
-    if(state==SavedState::Unavailable){lv_label_set_text(note,"Credential store unavailable.");return;}
-    if(remove && state==SavedState::Missing){lv_label_set_text(note,"No saved password.");return;}
+    if(state==SavedState::Unavailable){notice("Credential store unavailable.");return;}
+    if(remove && state==SavedState::Missing){notice("No saved password.");return;}
     reviewed={p,u}; deletingPassword=remove;
     credentialDialog=box(detail,0,0,1280,800,0x0a1525,0);
     lv_obj_set_clickable(credentialDialog,true);
     label(credentialDialog,80,55,remove?"Forget local password?":"Verify and save local password?",teal,28);
-    label(credentialDialog,80,120,"Profile: "+p+"\nAccount: "+u+"\nBMC passwords and device records will be kept. Known devices sharing this login:",ink);
+    label(credentialDialog,80,120,tr("Credential profile")+": "+p+"\n"+tr("Username")+": "+u+"\n"+tr("BMC passwords and device records will be kept. Known devices sharing this login:"),ink);
     string names;
     for(auto& item:devices){
         auto& d=item.second;
         if(d.profile==p && d.user==u)names+=d.node.endpoint+"    "+displayName(d)+"\n";
     }
-    if(!remove)names+="Sign in to: "+selected.endpoint;
+    if(!remove)names+=tr("Sign in to: ")+selected.endpoint;
     auto list=lv_obj_create(credentialDialog);
     lv_obj_set_pos(list,80,210);lv_obj_set_size(list,1100,410);
-    label(list,0,0,names.empty()?"No known devices":names,0x203851);
+    label(list,0,0,names.empty()?tr("No known devices"):names,0x203851);
     button(credentialDialog,80,665,180,"Cancel",[](lv_event_t*){
         lv_obj_delete_async(credentialDialog);credentialDialog=nullptr;
     });
     button(credentialDialog,860,665,280,remove?"Confirm forget":"Verify and save",[](lv_event_t*){
         lv_obj_delete_async(credentialDialog);credentialDialog=nullptr;
         if(reviewed!=make_pair(currentProfile(),currentUser()) || pending.valid()){
-            lv_label_set_text(note,"Login changed. Review again.");return;
+            notice("Login changed. Review again.");return;
         }
         try{
             sensitive09('s',[]{
             if(!deletingPassword){submit(true);return;}
             forgetPassword(reviewed.first,reviewed.second);
             lv_textarea_set_text(passwordInput,"");resetSave();
-            lv_label_set_text(note,"Saved password removed. Device records kept.");
+            notice("Saved password removed. Device records kept.");
             refreshSaved();
             });
-        }catch(const exception& e){lv_label_set_text(note,e.what());}
+        }catch(const exception& e){notice(e.what());}
         refreshSaved();
     },true);
 }
@@ -173,13 +175,14 @@ void pollLogin(){
         storeDevice(d);
         if(devices.count(d.node.uuid))d.alias=devices.at(d.node.uuid).alias;
         else if(customNames.count(d.node.uuid))d.alias=customNames.at(d.node.uuid); // 沿用納管前的命名
+        if(devices.count(d.node.uuid))haltSampling(devices.at(d.node.uuid));
         streams.erase(d.node.uuid);
         lastPower[d.node.uuid]=d.hostPower;
         devices[d.node.uuid]=d;
         showSummary();
-        lv_label_set_text(note,"Managed. Open Sensors for readings and history. Turn Live off to end polling.");
+        notice("Managed. Open Sensors for readings and history. Turn Live off to end polling.");
         if(resumeSensors)openSensors();
-    }catch(const exception& e){lv_label_set_text(note,e.what());}
+    }catch(const exception& e){notice(e.what());}
     refreshSaved();
 }
 // 自訂名稱寫入稽核紀錄，不會傳給裝置。
@@ -196,7 +199,7 @@ void pollRename(){
         showSummary();
         logPower(0,{selected.uuid,selected.endpoint,it==devices.end()?"":it->second.user},"Rename device",before+" -> "+selected.name);
         lv_label_set_text(note,tr("Device name saved.").c_str());
-    }catch(const exception& e){lv_label_set_text(note,tr(e.what()).c_str());}
+    }catch(const exception& e){notice(e.what());}
 }
 // 指示燈與電源使用相同權限，送出前後都寫入稽核。
 string checkTarget(const Target&);
@@ -242,7 +245,7 @@ void openDetail(Node n){
     if(detail) return;
     selected=n;reportedName=n.name;resumeSensors=fromList=false;saveSwitch=nullptr;confirmRemove=false;
     detail=box(lv_screen_active(),0,0,lv_pct(100),lv_pct(100),0x0a1525,0);
-    button(detail,60,40,162,LV_SYMBOL_LEFT "   Device list",[](lv_event_t*){closeDetail();});
+    button(detail,60,40,162,LV_SYMBOL_LEFT "   "+tr("Back"),[](lv_event_t*){closeDetail();},false,false);
     button(detail,1010,40,210,"Sensors & history",[](lv_event_t*){fromList=false;openSensors();},true);
     if(devices.count(n.uuid)&&access09::user.can('c'))
         button(detail,736,40,250,"Configuration",[](lv_event_t*){configure113();});
@@ -267,7 +270,7 @@ void openDetail(Node n){
     if(devices.count(n.uuid)) removeBtn=lv_obj_get_parent(button(detail,88,632,215,"Remove from list",[](lv_event_t*){
         if(pending.valid()) return;
         if(installing07(selected.uuid)){lv_label_set_text(note,tr("A firmware update is in progress.").c_str());return;}
-        if(!permitted09('m',selected.uuid)||!access09::user.global()){lv_label_set_text(note,"Removal requires global device management");return;}
+        if(!permitted09('m',selected.uuid)||!access09::user.global()){notice("Removal requires global device management");return;}
         bool pinned=!trust::find(selected.endpoint).pin.empty(),admin=access09::user.can('a');
         if(!confirmRemove){confirmRemove=true;lv_label_set_text(note,tr(removalHint(pinned,admin)).c_str());return;}
         try{
@@ -275,7 +278,7 @@ void openDetail(Node n){
             if(pinned&&admin)sensitive09('a',[uuid,endpoint]{dropDevice(uuid,endpoint,true);});
             else dropDevice(uuid,endpoint,false);
         }catch(const exception& e){
-            if(detail)lv_label_set_text(note,e.what());
+            if(detail)notice(e.what());
             else{status=e.what();draw();}
         }
     }));
@@ -315,6 +318,6 @@ void openDetail(Node n){
             resetSave();lv_textarea_set_text(passwordInput,"");refreshSaved();
         },LV_EVENT_VALUE_CHANGED,nullptr);
     refreshSaved();
-    note=label(detail,60,708,scope.lab?"Simulation only   /   operator   /   "+labCode():"Use a trusted BMC only. Saving replaces the same profile and account.",teal);
+    note=label(detail,60,708,scope.lab?tr("Simulation only")+"   /   operator   /   "+labCode():tr("Use a trusted BMC only. Saving replaces the same profile and account."),teal);
     focusLoginField(scope.lab||(!d.profile.empty()&&!d.user.empty())?passwordInput:profileInput);
 }

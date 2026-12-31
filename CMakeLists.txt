@@ -149,6 +149,8 @@ target_link_libraries(ui_check PRIVATE lvgl json OpenSSL::Crypto)
 add_custom_target(ui_languages_copy
  COMMAND "${CMAKE_COMMAND}" -E copy_directory
    "${CMAKE_CURRENT_SOURCE_DIR}/resources/languages" "$<TARGET_FILE_DIR:manager>/resources/languages"
+ COMMAND "${CMAKE_COMMAND}" -E copy_directory
+   "${CMAKE_CURRENT_SOURCE_DIR}/resources/fonts" "$<TARGET_FILE_DIR:manager>/resources/fonts"
  VERBATIM)
 add_dependencies(manager ui_languages_copy)
 add_dependencies(ui_check ui_languages_copy)

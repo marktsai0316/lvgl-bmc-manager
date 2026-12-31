@@ -7,6 +7,7 @@ struct Summary {
     long long sampled=0;
     string group,tags;
     string session="Not signed in"; // 登入狀態，與感測器是否讀得到無關
+    string state="Skipped: sign in required"; // 連線狀態，內容與硬體清單相同
 };
 Summary summarize(const Node& n,const string& firmware,const string& power,
                   bool live,bool offline,const string& health,const Samples& samples,long long stamp){
@@ -43,7 +44,7 @@ const int colors[]={ink,0x65e3ac,muted,0xffc467,0xff818a,0xb7c5dc};
 const char* navText[]={"Dashboard","Discovery","Devices","Groups","Monitoring","Power control","Firmware","Remote console","Events","Settings","About","Rack View","Audit","Configuration","Schedules","Inventory"};
 const char* symbols[]={LV_SYMBOL_HOME,LV_SYMBOL_REFRESH,LV_SYMBOL_LIST,LV_SYMBOL_DIRECTORY,LV_SYMBOL_CHARGE,LV_SYMBOL_POWER,LV_SYMBOL_DOWNLOAD,LV_SYMBOL_KEYBOARD,LV_SYMBOL_BELL,LV_SYMBOL_SETTINGS,"i",LV_SYMBOL_BARS,LV_SYMBOL_FILE,LV_SYMBOL_EDIT,LV_SYMBOL_LOOP,LV_SYMBOL_DRIVE};
 // 側欄由上到下的項目。
-const int navCount=16,navStep=35,navOrder[navCount]={0,1,2,15,3,4,5,14,13,7,6,8,12,11,9,10};
+const int navCount=16,navStep=35,navOrder[navCount]={0,1,2,3,15,4,5,14,13,7,6,8,12,11,9,10};
 bool match(const Summary& r,int i){
     return i==0||(i<3?r.link:r.health)==titles[i];
 }
@@ -124,9 +125,9 @@ void selection(){
 // 清單以捲軸瀏覽，page 是第一列的索引。
 lv_obj_t* listTrack=nullptr;
 vector<string> signedIn; // 已納管且目前登入中
-// 裝置清單的欄位，由左到右。id 供排序辨識，7 是登入狀態。
+// 裝置清單的欄位，由左到右。id 供排序辨識，7 是連線狀態。
 struct Column11 {int id,x;const char* title;};
-const Column11 columns11[]={{0,56,"NAME"},{1,240,"IP address"},{7,374,"Status"},{2,484,"Host power"},{3,590,"Health"},{4,688,"CPU temp"},{5,780,"Fan RPM"},{6,900,"BMC FW"}};
+const Column11 columns11[]={{0,56,"NAME"},{1,240,"IP address"},{7,374,"SESSION"},{2,484,"Host power"},{3,590,"Health"},{4,688,"CPU temp"},{5,780,"Fan RPM"},{6,900,"BMC FW"}};
 const int columnCount11=8,columnEnd11=994;
 int columnWidth11(int i){return (i+1<columnCount11?columns11[i+1].x:columnEnd11)-columns11[i].x;}
 // 監控清單的裝置欄與 Groups 頁相同：名稱在上、端點在下，旁邊是群組與標籤。
@@ -181,7 +182,7 @@ void drawList(){
                     selection();
                 },LV_EVENT_CLICKED,data);
             }else label(row,18,view==Monitoring?17:12,r.link=="Online"?LV_SYMBOL_OK:r.link=="Offline"?LV_SYMBOL_CLOSE:"?",r.link=="Online"?teal:muted);
-            string fields[]={n.name,n.endpoint,tr(r.power),tr(r.health),r.cpu,r.fan,r.fw,tr(r.session)};
+            string fields[]={n.name,n.endpoint,tr(r.power),tr(r.health),r.cpu,r.fan,r.fw,tr(r.state)};
             // 沒有持續讀取的裝置以灰色顯示電源，表示是最後已知狀態。
             bool wide=view==Monitoring;
             if(wide){
@@ -191,11 +192,19 @@ void drawList(){
                 if(!r.tags.empty())cellAt(row,monitorX[1],25,group,r.tags,muted);
             }
             auto shade=[&](int j){
-                if(j==7)return r.session=="Signed in"?0x00d15a:r.session=="Offline"?0xffc467:muted;
+                if(j==7)return r.state=="Ready"?teal:muted;
                 return j==3?hue(r.health=="Normal"?"OK":r.health):j==2&&r.link!="Online"?muted:ink;
             };
             if(wide)for(int j=2;j<7;j++)cellAt(row,monitorX[j],17,monitorX[j+1]-monitorX[j]-6,fields[j],shade(j));
-            else for(int i=0;i<columnCount11;i++)cell(row,columns11[i].x,columnWidth11(i)-6,fields[columns11[i].id],shade(columns11[i].id));
+            else for(int i=0;i<columnCount11;i++){
+                int id=columns11[i].id,width=columnWidth11(i)-6;
+                cell(row,columns11[i].x,width,fields[id],shade(id));
+                if(id!=7)continue;
+                // 原因較長時分成兩行。
+                lv_point_t size;
+                lv_text_get_size(&size,fields[id].c_str(),lang10::font(prefs::saved[prefs::Font]?16:14),0,0,LV_COORD_MAX,LV_TEXT_FLAG_NONE);
+                if(size.x>width){auto t=lv_obj_get_child(row,-1);lv_obj_set_y(t,1);lv_obj_set_height(t,40);}
+            }
         }
         lv_obj_set_clickable(row,true);
         lv_obj_add_event_cb(row,[](lv_event_t* e){
@@ -282,7 +291,7 @@ void render(){
         lv_obj_set_style_text_color(numbers[i],lv_color_hex(prefs::color(scan?ink:colors[i])),0);
         lv_obj_set_style_bg_color(stats[i],lv_color_hex(prefs::color(view==InventoryView&&filter==i?0x214453:panel)),0);
     }
-    string line=view==Scan?tr(rangeBad?rangeError:status):tr("Last sample")+"   /   "+(last?time11(last):tr("Not sampled"));
+    string line=view==Scan?lang10::say(rangeBad?rangeError:status):tr("Last sample")+"   /   "+(last?time11(last):tr("Not sampled"));
     if(view!=Scan)line+="     /     "+tr("Connection")+" "+tr("Unknown")+"   "+to_string(values[0]-values[1]-values[2]);
     lv_label_set_text(statusLabel,line.c_str());
     string title=tr(view==Scan?"Device nodes":view==Monitoring?"Select a device for sensor history":

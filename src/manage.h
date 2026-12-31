@@ -8,7 +8,9 @@
 #include "events.h"
 #include "config.h"
 #include "discovery.h"
+#include <atomic>
 #include <map>
+#include <memory>
 #include "rack.h"
 enum class SavedState { Missing, Saved, Unavailable };
 SavedState savedState(const std::string&,const std::string&);
@@ -37,6 +39,7 @@ struct Device {
     fw::Detect detect; // 唯讀偵測更新能力，實機也可使用
     hw::Read hardware; // 唯讀硬體清單
     rc::Read remoteSupport; // 唯讀偵測遠端功能
+    rc::SetBoot setBoot; // 單次開機，送出前核對狀態，送出後讀回
     fw::Install install; // 只有模擬器的登入才會提供
     std::function<std::string(const std::string&)> partVersion;
     RemoteCall remote;
@@ -46,11 +49,14 @@ struct Device {
     HostInfo host;
     bool hostRead=false; // 舊版納管的裝置要重新登入才會讀取
     bool macRead=false,biosRead=false;
+    std::shared_ptr<std::atomic_bool> halt; // 每次登入各自一個，設為 true 時取樣不再等待
 };
+inline void haltSampling(const Device& d){if(d.halt)*d.halt=true;}
 // 登入結束後停用所有需要工作階段的功能，保留已儲存的裝置資料。
 inline void endSession(Device& d){
+    haltSampling(d);
     d.sample={};d.power={};d.indicate={};d.events={};d.configure={};d.firmwareCall={};d.remote={};
-    d.detect={};d.hardware={};d.remoteSupport={};d.install={};d.partVersion={};
+    d.detect={};d.hardware={};d.remoteSupport={};d.setBoot={};d.install={};d.partVersion={};
 }
 // 有自訂名稱時優先顯示，node.name 保留裝置回報的名稱。
 inline const std::string& displayName(const Device& d){return d.alias.empty()?d.node.name:d.alias;}

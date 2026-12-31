@@ -39,7 +39,10 @@ void compareBios06(){
         if(!v->string||!cJSON_IsString(v)||seen[v->string])throw runtime_error("Duplicate or malformed setting");
         seen[v->string]=true;
         auto it=find_if(snapshot06.rows.begin(),snapshot06.rows.end(),[&](auto& row){return row.name==v->string;});
-        if(it==snapshot06.rows.end()||find(it->choices.begin(),it->choices.end(),v->valuestring)==it->choices.end())
+        // 唯讀項目沒有變更時略過，匯出的檔案可以直接用來比對。
+        if(it!=snapshot06.rows.end()&&!editable06(*it)&&it->current==v->valuestring)continue;
+        if(it==snapshot06.rows.end()||(it->number?!numberProblem06(*it,v->valuestring).empty():
+            find(it->choices.begin(),it->choices.end(),v->valuestring)==it->choices.end()))
             throw runtime_error("Unknown attribute or value outside the registry");
         if((it->pending.empty()?it->current:it->pending)!=v->valuestring)diff.rows.push_back(*it);
     }

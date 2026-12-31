@@ -33,44 +33,15 @@ Json tagged06(Client& c,const string& path,string& tag){
 void readRules06(Client&,Accounts06&);
 Config06 addAccount06(Client&,const string&,const Option06&,const string&);
 Config06 deleteAccount06(Client&,const string&,const Option06&,const string&);
+Config06 readBios06(Client&);
+void settleBios(Client&,const Option06&,const string&);
 Config06 readTime06(Client&);
 Config06 writeTime06(Client&,const Option06&,const string&);
 Config06 readConfig06(Client& c,const string& user,int area){
     if(area==3)return readTime06(c);
+    if(area==0)return readBios06(c);
     Config06 out;
-    if(area==0){
-        auto sys=members06(c,"/redfish/v1/Systems",1).front();
-        auto host=c.get(sys);
-        out.title="BIOS   /   "+field(host.get(),"BiosVersion");
-        auto path=ref06(prop06(host.get(),"Bios"));
-        if(path!=sys+"/Bios")throw runtime_error("BIOS resource not advertised");
-        auto bios=c.get(path);
-        auto settings=ref06(prop06(prop06(bios.get(),"@Redfish.Settings"),"SettingsObject"));
-        if(settings!=path+"/Settings")throw runtime_error("No standard pending settings");
-        auto staged=c.get(settings);
-        auto reg=field(bios.get(),"AttributeRegistry");
-        if(!regex_match(reg,regex("[A-Za-z0-9_.-]+")))throw runtime_error("Missing BIOS registry");
-        auto file=c.get("/redfish/v1/Registries/"+reg);
-        string uri=field(cJSON_GetArrayItem(prop06(file.get(),"Location"),0),"Uri");
-        if(uri.find("/redfish/v1/Registries/")!=0)throw runtime_error("Unsupported registry location");
-        auto schema=c.get(uri);
-        cJSON* attr=nullptr;
-        auto defs=prop06(prop06(schema.get(),"RegistryEntries"),"Attributes");
-        cJSON_ArrayForEach(attr,defs){
-            string key=field(attr,"AttributeName");
-            if(!regex_match(key,regex("[A-Za-z0-9_.-]+"))||field(attr,"Type")!="Enumeration"||
-               !cJSON_IsFalse(prop06(attr,"ReadOnly"))||cJSON_IsTrue(prop06(attr,"Hidden"))||
-               cJSON_IsTrue(prop06(attr,"GrayOut"))||cJSON_IsTrue(prop06(attr,"Immutable")))continue;
-            Option06 r{key,field(prop06(bios.get(),"Attributes"),key.c_str()),field(prop06(staged.get(),"Attributes"),key.c_str()),
-                settings,field(staged.get(),"@odata.etag"),key,"Pending until host restart"};
-            cJSON* v=nullptr;
-            cJSON_ArrayForEach(v,prop06(attr,"Value")){
-                auto name=field(v,"ValueName");
-                if(regex_match(name,regex("[A-Za-z0-9_ .+/-]{1,60}")))r.choices.push_back(name);
-            }
-            if(!r.current.empty()&&!r.choices.empty())out.rows.push_back(r);
-        }
-    }else if(area==1){
+    if(area==1){
         auto manager=members06(c,"/redfish/v1/Managers",1).front();
         out.title="Management network";
         for(auto path:members06(c,manager+"/EthernetInterfaces",8)){
@@ -118,15 +89,25 @@ Config06 configure06(Client& c,Node node,string user,int area,const Option06& se
         return r.path==selectedRow.path&&r.name==selectedRow.name&&r.property==selectedRow.property;
     });
     if(it==out.rows.end()||it->etag.empty()||it->etag!=selectedRow.etag||it->current!=selectedRow.current||
-        it->pending!=selectedRow.pending||it->info!=selectedRow.info||it->choices!=selectedRow.choices)
+        it->pending!=selectedRow.pending||it->info!=selectedRow.info||it->choices!=selectedRow.choices||
+        it->number!=selectedRow.number||it->logical!=selectedRow.logical||it->low!=selectedRow.low||it->high!=selectedRow.high||it->step!=selectedRow.step)
         throw runtime_error("Settings changed or ETag unavailable. Reload.");
     auto r=*it;
     if(value==(r.pending.empty()?r.current:r.pending))throw runtime_error("No change");
-    if(area!=1&&find(r.choices.begin(),r.choices.end(),value)==r.choices.end())
+    if(r.number){
+        auto problem=numberProblem06(r,value);
+        if(!problem.empty())throw runtime_error(problem);
+    }else if(area!=1&&find(r.choices.begin(),r.choices.end(),value)==r.choices.end())
         throw runtime_error(area==2?"Protected account or no other active administrator":"Not allowed by BIOS registry");
     Json body(cJSON_CreateObject(),cJSON_Delete);
     bool changeIP=r.property=="IPv4StaticAddresses";
-    if(area==0)cJSON_AddStringToObject(cJSON_AddObjectToObject(body.get(),"Attributes"),r.property.c_str(),value.c_str());
+    if(area==0){
+        // 型別必須和 BMC 提供的相同，數字與布林值不能以文字送出。
+        auto attributes=cJSON_AddObjectToObject(body.get(),"Attributes");
+        if(r.number)cJSON_AddNumberToObject(attributes,r.property.c_str(),double(stoll(value)));
+        else if(r.logical)cJSON_AddBoolToObject(attributes,r.property.c_str(),value=="True");
+        else cJSON_AddStringToObject(attributes,r.property.c_str(),value.c_str());
+    }
     else if(area==2)cJSON_AddBoolToObject(body.get(),"Enabled",value=="Enabled");
     else if(changeIP){
         if(r.current!=node.endpoint.substr(0,node.endpoint.find(':'))||r.choices.size()!=2||
@@ -157,7 +138,19 @@ Config06 configure06(Client& c,Node node,string user,int area,const Option06& se
     unique_ptr<char,decltype(&cJSON_free)> payload(cJSON_PrintUnformatted(body.get()),cJSON_free);
     if(!payload)throw bad_alloc();
     try{
-        c.request(r.path,"PATCH",payload.get(),false,r.etag);
+        if(area!=0)c.request(r.path,"PATCH",payload.get(),false,r.etag);
+        else{
+            // BMC 明確拒絕時顯示代碼，和送出後結果不明分開。
+            string why;
+            try{c.request(r.path,"PATCH",payload.get(),false,r.etag);}
+            catch(const Denied& e){why=e.detail;}
+            catch(const RequestError& e){
+                if(e.detail.rfind("HTTP 4",0)!=0)throw;
+                why=e.detail;
+            }
+            if(!why.empty()){out.result=why.rfind("HTTP 412",0)==0?"Rejected: stale ETag":"Rejected: "+why;return out;}
+            settleBios(c,r,value);
+        }
         if(changeIP){
             node.endpoint=value+(c.lab?node.endpoint.substr(node.endpoint.find(':')):"");
             for(int i=0;i<4;i++){

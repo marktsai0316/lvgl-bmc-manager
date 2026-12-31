@@ -52,7 +52,7 @@ const string& keyFor112(const Summary& r){
         case 3:return r.health;
         case 4:return r.cpu;
         case 5:return r.fan;
-        case 7:return r.session;
+        case 7:return r.state;
         default:return r.fw;
     }
 }
@@ -68,8 +68,9 @@ bool less112(const Summary& a,const Summary& b){
         auto rank=[](const string& s){return s=="Critical"?0:s=="Warning"?1:2;};
         cmp=rank(x)-rank(y);
     }else if(query112.column==7){
-        auto rank=[](const string& s){return s=="Signed in"?0:s=="Offline"?1:2;};
-        cmp=rank(x)-rank(y);
+        // 可使用的裝置在前，其餘依原因分組。
+        cmp=(y=="Ready")-(x=="Ready");
+        if(!cmp)cmp=natural112(x,y);
     }else cmp=natural112(x,y);
     if(!cmp)return a.node.uuid<b.node.uuid;
     return query112.descending?cmp>0:cmp<0;

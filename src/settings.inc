@@ -29,7 +29,7 @@ void choose(int k,int value){
 }
 string options(int k){
     switch(k){
-    case Language:return tr("System")+"\nEnglish\nChinese (TW)\nChinese (CN)\nJapanese\nKorean";
+    case Language:return tr("System")+"\nEnglish\nChinese (TW)\nChinese (CN)\nJapanese\nKorean\nFrench";
     case Theme:return tr("Dark")+"\n"+tr("Light");
     case Temp:return tr("Celsius")+"\n"+tr("Fahrenheit");
     case Clock:return "24 h\n12 h";

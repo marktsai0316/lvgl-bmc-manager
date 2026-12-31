@@ -14,6 +14,10 @@ struct SampleError:std::runtime_error {
     bool retry;
     SampleError(const std::string& text,const std::string& more,bool again):std::runtime_error(text),detail(more),retry(again){}
 };
+// 登入結束時中止等待中的取樣，不算錯誤。
+struct SampleHalted:std::runtime_error {
+    SampleHalted():std::runtime_error("Monitoring stopped"){}
+};
 #include <functional>
 #include <cmath>
 #include <limits>

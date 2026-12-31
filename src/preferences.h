@@ -13,7 +13,7 @@ enum Key {Language,Theme,Temp,Clock,Start,Tray,Remember,Confirm,Size,Font,Fold,
 using Values=array<int,Count>;
 struct Field {int tab;const char* name;int max;char right=0;};
 inline constexpr Field fields[]={
-    {0,"Language",5},{0,"Theme",1},{0,"Temperature",1},{0,"Time format",1},
+    {0,"Language",6},{0,"Theme",1},{0,"Temperature",1},{0,"Time format",1},
     {0,"Start with Windows",1,'a'},{0,"Minimize to tray",1},{0,"Remember window size",1},{0,"Confirm exit",1},
     {1,"Window size",2},{1,"Table font",1},{1,"Collapse sidebar",1},
     {2,"Automatic discovery",1,'d'},{2,"Discovery timeout",2,'d'},

@@ -61,7 +61,7 @@ void renderSupport07(){
             Target t{id,d.node.endpoint,d.user};
             deviceCell04(p,22,y+2,300,id,t.endpoint);line04(340,y+11,184,t.account);
             auto status=checkTarget(t);
-            line04(540,y+11,236,status.empty()?"Ready":status,status.empty()?teal:muted);
+            line04(540,y+11,236,session04(t),status.empty()?teal:muted);
             if(status.empty())act(792,y,186,"Check support",[t]{check07(t);},true);
         }
         if(devices.empty())label(p,22,211,"Sign in from Discovery first.",teal);
@@ -173,13 +173,13 @@ void tick07(){
         });
     }catch(const exception& e){
         auto id=j.id;j.id=0;j.image={};powerDirty=true;
-        powerMessage=t.endpoint+" stopped: "+e.what();
+        powerMessage=t.endpoint+"   Stopped: "+e.what();
         logPower(id,t,action,powerMessage);
     }
 }
 // 標題下方的說明。
 string note07(){
-    if(scope.lab&&(!support07.open||update07.id))return "Firmware library   /   Lab only";
+    if(scope.lab&&(!support07.open||update07.id))return tr("Firmware library   /   Lab only");
     if(installOpen07())return tr("Update BMC firmware");
     if(scope.lab&&!support07.target.uuid.empty())return tr("Firmware update support");
     auto text=tr("Read only. Nothing is written to the BMC.");
@@ -200,14 +200,14 @@ void render07(){
         return;
     }
     line04(22,160,956,j.image.model+"    /    "+j.image.component+" "+j.image.version+"    /    "+j.image.notes);
-    line04(22,193,956,"RSA signature verified     SHA-256   "+j.image.digest,teal);
+    line04(22,193,956,tr("RSA signature verified")+"     SHA-256   "+j.image.digest,teal);
     if(j.targets.empty()){label(p,22,245,"No targets. Select devices on Power and choose the package again.");return;}
     pages04(int(j.targets.size()));
     for(int i=offset04;i<min(int(j.targets.size()),offset04+9);++i){
         auto& t=j.targets[i];
         line04(22,240+44*(i-offset04),956,to_string(i+1)+"     "+t.account+" @ "+t.endpoint+"     "+t.uuid);
     }
-    if(j.id)label(p,0,702,string(j.checking?"Checking ":"Updating ")+to_string(j.next+1)+" / "+to_string(j.targets.size()),teal);
+    if(j.id)label(p,0,702,tr(j.checking?"Checking":"Updating")+" "+to_string(j.next+1)+" / "+to_string(j.targets.size()),teal);
     else{
         label(p,0,702,"Type UPDATE to confirm this lab batch",muted);
         edit04(310,690,196,j.confirmation,"Type here");

@@ -12,6 +12,7 @@ bool quiet05=false; // Windows 專注輔助已開啟
 int level05=0,age05=0;
 vector<string> openedEvent; // 正在查看全文的事件
 lv_obj_t* menus05[4]={}; // 群組、嚴重度、事件時間與裝置的下拉選單
+lv_obj_t* valueMenu06=nullptr; // 裝置設定的新值
 string eventDevice;       // 只顯示這台裝置的 UUID，空白為全部
 vector<string> ids05;     // 裝置選單各選項的 UUID
 const string levels05[]={"All","Critical","Warning","OK","Info"};
@@ -32,18 +33,23 @@ void tickDelivery(){
 string eventPayload(const string& endpoint,const Notice& e){
     return "{\"device\":"+quote05(endpoint,true)+",\"severity\":"+quote05(e.level,true)+",\"message\":"+quote05(lang10::clip(e.message,800),true)+"}";
 }
+// 感測器事件的訊息由程式產生，結尾是狀態。BMC 提供的訊息保留原文。
+string message05(const string& source,const string& text){
+    auto cut=text.rfind("   ");
+    return source!="Sensor"||cut==string::npos?text:text.substr(0,cut+3)+lang10::level(text.substr(cut+3));
+}
 int accept05(const string& id,const EventBatch& batch){
     int count=0;
     for(auto& e:batch.entries){
         if(!saveNotice(id,e,nowMs()))continue;
         count++;summaryDirty111=true;
-        string summary=(e.level=="OK"?"Recovered":e.level)+"   "+devices.at(id).node.endpoint;
-        if(eventBadge)lv_label_set_text(eventBadge,((e.level=="OK"?string("Recovered"):e.level)+"\n"+devices.at(id).node.endpoint).c_str());
+        auto level=tr(e.level=="OK"?"Recovered":e.level),&endpoint=devices.at(id).node.endpoint;
+        if(eventBadge)lv_label_set_text(eventBadge,(level+"\n"+endpoint).c_str());
         if(access09::user.can('a')&&!testing&&!scope.lab&&externalEnabled()){
             if(outbound.size()<100)outbound.push_back(eventPayload(devices.at(id).node.endpoint,e));
             else eventStatus="Delivery queue full. Event saved locally.";
         }
-        if(!testing&&desktop05)desktopNotice(summary+"   "+e.message,sound05);
+        if(!testing&&desktop05)desktopNotice(level+"   "+endpoint+"   "+message05(e.source,e.message),sound05);
     }
     if(powerPanel&&section==4&&!editing)powerDirty=true;
     return count;
@@ -146,7 +152,7 @@ void export05(bool json){
     }
     if(json)out<<"\n]\n";
     out.close();
-    eventStatus=to_string(total)+" records saved to "+name;
+    eventStatus="Records saved: "+to_string(total)+"   /   "+name;
 }
 // 對話框置中，之後加入的元件以對話框為準。
 lv_obj_t* overlay05(int w,int h){
@@ -170,8 +176,8 @@ struct ClearRequest {
 ClearRequest clear05;
 bool clearOpen05(){return clear05.count>0;}
 void closeClear05(){clear05={};}
-string filters05(){
-    auto text=levels05[level05]+" / "+ages05[age05];
+string filters05(bool shown=false){
+    auto text=shown?lang10::level(levels05[level05])+" / "+tr(ages05[age05]):levels05[level05]+" / "+ages05[age05];
     if(!eventTerm.empty())text+=" / "+eventTerm;
     if(!eventGroup.empty())text+=" / "+eventGroup;
     if(!eventDevice.empty())text+=" / "+deviceName04(eventDevice);
@@ -192,7 +198,7 @@ void clearNow05(const ClearRequest& c,const string& filters){
 void clearCard(){
     auto card=overlay05(640,300);
     label(card,28,24,"Clear events from this list?",ink,20);
-    auto scope=label(card,28,70,to_string(clear05.count)+"   /   "+filters05(),0xffbe68);
+    auto scope=label(card,28,70,to_string(clear05.count)+"   /   "+filters05(true),0xffbe68);
     lv_obj_set_size(scope,584,20);lv_label_set_long_mode(scope,LV_LABEL_LONG_MODE_DOTS);
     auto text=label(card,28,106,"Clears events matching the current filters on this computer only. BMC logs, sensor history and audit records are kept. This cannot be undone here.",muted);
     lv_obj_set_width(text,584);lv_label_set_long_mode(text,LV_LABEL_LONG_MODE_WRAP);
@@ -207,13 +213,13 @@ void eventCard(){
     auto card=overlay05(840,400);
     auto& r=openedEvent;
     label(card,28,24,"Event details",ink,20);
-    label(card,28,68,lang10::clip(deviceName04(r[10]),40)+"   /   "+r[2]+"   /   "+r[3]+"   /   "+r[4],r[3]=="Critical"?0xff8c88:r[3]=="Warning"?0xffbe68:r[3]=="OK"?teal:muted);
+    label(card,28,68,lang10::clip(deviceName04(r[10]),40)+"   /   "+r[2]+"   /   "+lang10::level(r[3])+"   /   "+tr(r[4]),r[3]=="Critical"?0xff8c88:r[3]=="Warning"?0xffbe68:r[3]=="OK"?teal:muted);
     label(card,28,98,tr("Event time")+"   "+(r[8].empty()?"-":eventTime05(r))+"        "+tr("Received")+"   "+dateText(stoll(r[1])/1000),muted);
     box(card,28,132,782,1,0x36546c,0);
     // 訊息超過可見高度時可捲動。
     auto view=box(card,28,148,782,170,panel,0);
     lv_obj_set_scrollable(view,true);lv_obj_set_scroll_dir(view,LV_DIR_VER);
-    auto text=label(view,0,0,r[5]);
+    auto text=label(view,0,0,message05(r[4],r[5]));
     lv_obj_set_width(text,762);lv_label_set_long_mode(text,LV_LABEL_LONG_MODE_WRAP);
     act(680,340,130,"Close",[]{openedEvent.clear();},true);
 }
@@ -248,9 +254,9 @@ void drawEvents(){
         };
         line(0,150,eventTime05(r),ink);
         deviceCell04(row,eventX[1],5,146,r[10],r[2]);
-        line(2,72,r[3],r[3]=="Critical"?0xff8c88:r[3]=="Warning"?0xffbe68:r[3]=="OK"?teal:muted);
-        line(3,64,r[4],muted);
-        line(4,392,r[5],ink);
+        line(2,72,lang10::level(r[3]),r[3]=="Critical"?0xff8c88:r[3]=="Warning"?0xffbe68:r[3]=="OK"?teal:muted);
+        line(3,64,tr(r[4]),muted);
+        line(4,392,message05(r[4],r[5]),ink);
         if(r[6]=="1")label(row,eventX[5]+2,15,"Reviewed",teal);
         else if(r[3]=="Warning"||r[3]=="Critical")
             lv_obj_add_event_cb(lv_obj_get_parent(button(row,eventX[5],3,98,"Ack",[](lv_event_t*){})),
@@ -261,9 +267,20 @@ void drawEvents(){
 }
 // 選單展開時先不重繪，避免收到新事件時選單被關閉。
 bool menuOpen05(){
-    return section==4&&any_of(begin(menus05),end(menus05),[](auto o){return o&&lv_dropdown_is_open(o);});
+    return (valueMenu06&&lv_dropdown_is_open(valueMenu06))||section==4&&any_of(begin(menus05),end(menus05),[](auto o){return o&&lv_dropdown_is_open(o);});
 }
-void closeMenus05(){for(auto o:menus05)if(o)lv_dropdown_close(o);}
+void closeMenus05(){
+    for(auto o:menus05)if(o)lv_dropdown_close(o);
+    if(valueMenu06)lv_dropdown_close(valueMenu06);
+}
+// 選項較多時，以滾輪捲動展開的選單。
+void scrollMenu05(int turns){
+    auto roll=[&](lv_obj_t* o){
+        if(o&&lv_dropdown_is_open(o))lv_obj_scroll_by_bounded(lv_dropdown_get_list(o),0,turns*60,LV_ANIM_OFF);
+    };
+    for(auto o:menus05)roll(o);
+    roll(valueMenu06);
+}
 // 依實際寬度截短文字。
 string fit05(string s,int width){
     lv_point_t size;
@@ -332,7 +349,7 @@ void renderEvents(){
     act(right,30,60,"CSV",[]{export05(false);});
     act(right+68,30,66,"JSON",[]{export05(true);});
     if(access09::user.can('a'))act(right+142,30,102,"Clear",openClear05);
-    string names[]={"EVENT TIME","DEVICE","SEVERITY","SOURCE","MESSAGE","REVIEW"};
+    const char* names[]={"EVENT TIME","DEVICE","SEVERITY","SOURCE","MESSAGE","REVIEW"};
     for(int i=0;i<6;i++)label(p,14+eventX[i],169,names[i],muted);
     total05=eventCount(eventTerm,eventGroup,levels05[level05],since05(),eventDevice);
     if(!total05)label(p,22,236,"No matching events. Sign in from Discovery or reset the filters.",muted);
@@ -351,7 +368,7 @@ void renderEvents(){
         auto& state=feeds[id].state;
         if(state=="SSE")sse++;else if(state=="Polling")poll++;else other++;
     }
-    label(p,320,701,"SSE   "+to_string(sse)+"      Polling   "+to_string(poll)+"      Pending / offline   "+to_string(other)+(!scope.lab&&externalEnabled()?"   External on":""),muted);
+    label(p,320,701,"SSE   "+to_string(sse)+"      "+tr("Polling")+"   "+to_string(poll)+"      "+tr("Pending / offline")+"   "+to_string(other)+(!scope.lab&&externalEnabled()?"   "+tr("External on"):""),muted);
 }
 void eventDialogs(){
     if(!openedEvent.empty())eventCard();

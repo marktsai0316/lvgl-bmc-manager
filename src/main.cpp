@@ -117,7 +117,7 @@ bool leavePage11(int j){
         powerMessage="Wait for the settings request to finish before leaving this page.";powerDirty=true;
         return false;
     }
-    if(remotePanel.work.valid()){
+    if(remotePanel.work.valid()||support08.write.valid()){
         powerMessage="Wait for the remote request to finish before leaving this page.";powerDirty=true;
         return false;
     }
@@ -183,6 +183,7 @@ Trend112 online112(){
     return cache;
 }
 #include "dashboard.inc"
+#include "text_test.inc"
 vector<dash11::Summary> dash11::snapshot11(){
     vector<Summary> result;
     for(auto& [id,d]:devices){
@@ -191,6 +192,8 @@ vector<dash11::Summary> dash11::snapshot11(){
         auto node=d.node;node.name=displayName(d);
         result.push_back(summarize(node,d.firmware,lastPower.count(id)?lastPower.at(id):"",
             d.sample&&stream.error.empty(),stream.offline,d.health,stream.latest,stream.sampled));
+        auto status=checkTarget({id,d.node.endpoint,d.user});
+        result.back().state=status.empty()?"Ready":status;
         if(groups.count(id)){result.back().group=groups.at(id).group;result.back().tags=groups.at(id).tags;}
     }
     return result;
@@ -270,7 +273,7 @@ void clearName(const Node& node,const string& account){
 void removeTrust(const string& endpoint){
     if(active||checkingTrust())throw runtime_error(tr("Wait for discovery to finish"));
     if(pending.valid()||ledWork.valid()||powerWork.valid()||work06.valid()||remotePanel.work.valid()||
-       install07.task.valid()||support07.task.valid()||hardware15.task.valid()||support08.task.valid()||update07.id)throw runtime_error(tr("Wait for other work to finish"));
+       install07.task.valid()||support07.task.valid()||hardware15.task.valid()||support08.task.valid()||support08.write.valid()||update07.id)throw runtime_error(tr("Wait for other work to finish"));
     auto old=trust::find(endpoint);
     if(old.pin.empty())return;
     for(auto& [id,d]:devices)if(d.node.endpoint==endpoint)clearName(d.node,d.user);
@@ -331,7 +334,7 @@ void pollTrust(){
         });
     }catch(const exception& e){
         status=e.what();draw();
-        if(detail)lv_label_set_text(note,e.what());
+        if(detail)notice(e.what());
     }
     if(!trustWork.valid()||trustWork.wait_for(chrono::seconds(0))!=future_status::ready)return;
     try{
@@ -465,7 +468,7 @@ int runGui(bool smoke){
         if(smoke&&(!g.global()||g.role!="Administrator"))throw runtime_error("Test access denied");
         access09::user=g;
     }catch(const exception& e){
-        if(!smoke&&!quitting)SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"BMC Manager",e.what(),window);
+        if(!smoke&&!quitting)SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"BMC Manager",tr(e.what()).c_str(),window);
         return 12;
     }
     testing=smoke;exportDir=dir;
@@ -492,7 +495,7 @@ int runGui(bool smoke){
         openInventory(dbPath,scope.lab);
         if(existing&&!smoke&&prefs::saved[prefs::Backup]&&access09::user.can('a'))save09(true);
     }catch(const exception& e){
-        if(!smoke)SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"Inventory",e.what(),window);
+        if(!smoke)SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"BMC Manager",tr(e.what()).c_str(),window);
         return 13;
     }
     devices=loadDevices();customNames=loadNames();initPower();
@@ -577,7 +580,7 @@ int runGui(bool smoke){
                 action();
             }catch(const exception& e){
                 if(settings::overlay)settings::feedback(e.what());
-                else if(detail)lv_label_set_text(note,e.what());
+                else if(detail)notice(e.what());
                 else if(powerPanel)powerMessage=e.what();
                 else{status=e.what();draw();}
             }
@@ -588,6 +591,7 @@ int runGui(bool smoke){
         int turns=wheelTurns.exchange(0);
         bool deviceList=dash11::listTrack&&!dash11::menuOpen()&&!detail&&!powerPanel&&!settings::overlay&&!about10&&!trustDialog::shade;
         bool eventList=listBar::events&&powerPanel&&!menuOpen05()&&openedEvent.empty()&&!clearOpen05()&&!about10&&!trustDialog::shade&&!settings::overlay;
+        if(turns&&powerPanel&&menuOpen05())scrollMenu05(turns);
         if(turns&&((monitor&&rowBox)||deviceList||eventList)&&!exitDialog::shade&&!listBar::held)
             listBar::move(listBar::top-turns*(deviceList&&dash11::view==dash11::Home?1:3)); // 儀表板只顯示 3 台，一次捲一台
         pollStreams();tickFeeds();tickPower();
@@ -611,7 +615,7 @@ int runGui(bool smoke){
                 }
                 report=move(result);
                 status="Complete  /  "+to_string(report.failed)+" unverified  /  "+
-                    to_string(report.conflicts)+" conflicts  "+report.error;
+                    to_string(report.conflicts)+" conflicts"+(report.error.empty()?"":"   "+report.error);
             }else status="Cancelled  /  Previous results retained";
             if(rescan){rescan=false;begin();}
             else{draw();finished=true;next=SDL_GetTicks()+300000;}
@@ -683,7 +687,7 @@ int runGui(bool smoke){
             }
             if(pending.valid()) continue;
             if(scope.lab && phase==3){
-                if(string(lv_label_get_text(note)).find("denied")==string::npos) return 12;
+                if(lv_label_get_text(note)!=tr("The BMC rejected the username or password.")) return 12;
                 SDL_Event event{};
                 event.type=SDL_TEXTINPUT;event.text.windowID=SDL_GetWindowID(window);
                 SDL_strlcpy(event.text.text,labCode().c_str(),sizeof event.text.text);
@@ -788,6 +792,56 @@ int runGui(bool smoke){
                 if(string(lv_label_get_text(title)).find(tr("Monitoring"))==string::npos||lv_obj_get_width(title)>134)return 182;
                 back();
                 if(monitor||detail||dash11::view!=dash11::Monitoring)return 181;
+                {
+                    // 裝置詳情與感測器頁的固定文字在各語言都要翻譯。
+                    vector<unique_ptr<lang10::Fonts>> kept;
+                    string bad;
+                    auto id=selected.uuid;
+                    auto node=devices.at(id).node;
+                    auto shot=[&](const string& name){
+                        if(!SDL_getenv("BMC_CAPTURE"))return;
+                        lv_refr_now(disp);
+                        auto surface=SDL_CreateRGBSurfaceWithFormat(0,1280,800,32,SDL_PIXELFORMAT_ARGB8888);
+                        if(surface&&!SDL_RenderReadPixels(SDL_GetRenderer(window),nullptr,SDL_PIXELFORMAT_ARGB8888,surface->pixels,surface->pitch))SDL_SaveBMP(surface,name.c_str());
+                        SDL_FreeSurface(surface);
+                    };
+                    auto check=[&](lv_obj_t* o,const string& where){lv_obj_update_layout(o);rawText(o,where,bad);wideText(o,where,bad);};
+                    for(auto& code:lang10::codes){
+                        kept.push_back(move(lang10::fonts));
+                        if(!lang10::load(code))return 329;
+                        openDetail(node);check(detail,code+" detail");shot("lang-"+code+"-detail.bmp");
+                        for(string text:{"The BMC rejected the username or password.","Managed. Open Sensors for readings and history. Turn Live off to end polling.","Enter a password to save."}){
+                            notice(text);check(note,code+" note");
+                            if(lv_obj_get_x(note)+lv_obj_get_width(note)>1250)bad+=code+" note too long: "+text+"\n";
+                        }
+                        lv_textarea_set_text(passwordInput,"x");reviewPassword(false);
+                        if(!credentialDialog)return 329;
+                        check(credentialDialog,code+" password");shot("lang-"+code+"-password.bmp");
+                        lv_obj_delete(credentialDialog);credentialDialog=nullptr;
+                        openSensors();
+                        auto& st=streams[id];
+                        for(int step=0;step<5;step++){
+                            comparing=step==1;frozenEnd=step==1?nowMs():0;
+                            feedback=step==1?"Saved: sensors-1.csv":step==2?"Local threshold saved. Applies to the next reading.":"";
+                            if(step==3){st.error="Endpoint unreachable or timed out";st.reason="timeout at /redfish/v1/Chassis";}
+                            if(step==4){st.error.clear();st.reason.clear();}
+                            auto values=st.latest;
+                            if(step==4)st.latest.clear();
+                            renderSensors();check(monitor,code+" sensors "+to_string(step));
+                            if(step<2)shot("lang-"+code+"-sensors-"+to_string(step)+".bmp");
+                            st.latest=values;
+                        }
+                        comparing=false;frozenEnd=0;feedback.clear();
+                        lv_obj_delete(monitor);monitor=nullptr;closeDetail();
+                    }
+                    kept.push_back(move(lang10::fonts));
+                    if(!lang10::load("en-US"))return 329;
+                    // 先以目前的字型重畫並完成延後的刪除，再換回原本的字型。
+                    dash11::go(dash11::Monitoring);lv_timer_handler();
+                    lang10::fonts.swap(kept.front());
+                    dash11::go(dash11::Monitoring);lv_timer_handler();
+                    if(!bad.empty()){cerr<<bad;return 329;}
+                }
                 {
                     // 未確認過時不顯示按鈕。取消視窗不變更紀錄，確認後結束登入並重新檢查該端點。
                     auto shot=[&](const char* name){
@@ -907,9 +961,12 @@ int runGui(bool smoke){
     stop07=true;if(support07.task.valid())support07.task.wait();
     stop15=true;if(hardware15.task.valid())hardware15.task.wait();
     stop08=true;if(support08.task.valid())support08.task.wait();
+    if(support08.write.valid()){support08.write.wait();pollBoot08();}
     stopInstall07();
     if(ledWork.valid()){ledWork.wait();pollLed();}
-    stopQueue();feeds.clear();if(sending.valid())sending.wait();closeNotifications();streams.clear();devices.clear();
+    stopQueue();feeds.clear();if(sending.valid())sending.wait();closeNotifications();
+    for(auto& entry:devices)haltSampling(entry.second);
+    streams.clear();devices.clear();
     closeInventory();
     SDL_SetEventFilter(nullptr,nullptr);
     lv_obj_clean(lv_screen_active());lang10::fonts.reset();

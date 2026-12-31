@@ -142,6 +142,53 @@ void deviceCell04(lv_obj_t* row,int x,int y,int width,const string& uuid,const s
         lv_obj_set_size(t,width,20);lv_label_set_long_mode(t,LV_LABEL_LONG_MODE_DOTS);
     }
 }
+// 稽核保存英文原文，顯示時翻譯認得的部分。裝置與帳號名稱、代碼與數值保留原文。
+string action04(const string& raw){
+    for(const string start:{"Indicator LED","Boot once","Remote"})
+        if(raw.rfind(start+" ",0)==0){
+            auto rest=raw.substr(start.size()+1);
+            return tr(start)+" "+tr(rest=="Cd"?"CD / DVD":rest=="Hdd"?"Hard disk":rest=="BiosSetup"?"BIOS setup":rest=="Pxe"?"PXE":rest);
+        }
+    string text;
+    for(size_t at=0;;){
+        auto next=raw.find(" / ",at);
+        auto part=raw.substr(at,next==string::npos?next:next-at);
+        // 新增與刪除後面是帳號名稱。
+        for(const string start:{"Add ","Delete ","Firmware "})if(part.rfind(start,0)==0&&tr(part)==part){
+            text+=tr(start.substr(0,start.size()-1))+" "+part.substr(start.size());part.clear();break;
+        }
+        text+=tr(part);
+        if(next==string::npos)return text;
+        text+=" / ";at=next+3;
+    }
+}
+// 結果的最後一段是操作者。
+string outcome04(const string& raw){
+    // BIOS 讀取紀錄以逗號分段，「原因 數量」只翻譯原因。
+    if(raw.rfind("editable ",0)==0||raw.rfind("read only, ",0)==0){
+        auto tail=raw.rfind(" / ");
+        string text;
+        for(size_t at=0;at<tail;){
+            auto next=min(raw.find(", ",at),tail);
+            auto part=raw.substr(at,next-at),count=string();
+            if(part.rfind("read only: ",0)==0){text+=tr("read only: ");part.erase(0,11);}
+            auto space=part.rfind(' ');
+            if(space!=string::npos&&part.find_first_not_of("0123456789",space+1)==string::npos&&tr(part.substr(0,space))!=part.substr(0,space)){
+                count=part.substr(space);part.resize(space);
+            }
+            text+=(count.empty()?lang10::say(part):tr(part))+count;
+            if(next<tail)text+=", ";
+            at=next+2;
+        }
+        return tail==string::npos?raw:text+raw.substr(tail);
+    }
+    string text;
+    for(size_t at=0;;){
+        auto next=raw.find(" / ",at);
+        if(next==string::npos)return text+raw.substr(at);
+        text+=lang10::say(raw.substr(at,next-at))+" / ";at=next+3;
+    }
+}
 // 稽核清單以捲軸瀏覽，offset04 是第一列的索引。捲動時只重畫看得到的列。
 const int auditLines=10,auditX[]={8,158,276,432,532,706,962};
 lv_obj_t *auditBox=nullptr,*auditPager=nullptr;
@@ -155,7 +202,7 @@ void drawAudit(){
         auto& cells=shownAudit[n];
         auto row=box(auditBox,0,52*n,964,50,n%2?panel:0x192e45,6);
         deviceCell04(row,auditX[2],7,148,cells[6],cells[2]);
-        const string texts[]={dateText(stoll(cells[0])),cells[1],"",cells[3],cells[4],cells[5]};
+        const string texts[]={dateText(stoll(cells[0])),cells[1],"",cells[3],action04(cells[4]),outcome04(cells[5])};
         for(int i=0;i<6;i++){
             if(i==2)continue;
             auto t=label(row,auditX[i],7,texts[i],i==5?teal:ink);
@@ -190,13 +237,18 @@ void listGroups04(){
     }
     folders04.assign(found.begin(),found.end());
 }
+vector<Target> managed04();
+// 連線狀態的文字，各頁一致。
+string session04(const Target& t){
+    auto status=checkTarget(t);
+    return tr(status.empty()?"Ready":status);
+}
 #include "event_ui.inc"
 #include "config_ui.inc"
 #include "firmware_ui.inc"
 #include "firmware_install_ui.inc"
 bool installOpen07(){return install07.open;}
 string* pasteField07(){return &install07.hash;}
-vector<Target> managed04();
 // 選擇一台裝置，供需要單一裝置的頁面使用。always 表示未登入也能選，second 是登入後才有的第二個按鈕。
 void chooseDevice04(const char* verb,function<void(const Target&)> pick,bool always=false,const char* second=nullptr,function<void(const Target&)> other={}){
     auto p=host04;
@@ -210,7 +262,7 @@ void chooseDevice04(const char* verb,function<void(const Target&)> pick,bool alw
         const Target t=items[i];int y=192+51*(i-offset04);
         deviceCell04(p,22,y+2,300,t.uuid,t.endpoint);line04(340,y+11,184,t.account);
         auto status=checkTarget(t);
-        line04(540,y+11,second?100:236,tr(status.empty()?"Ready":always?"Not signed in":status),status.empty()?teal:muted);
+        line04(540,y+11,second&&status.empty()?100:236,session04(t),status.empty()?teal:muted);
         if(second&&status.empty())act(648,y,136,second,[t,other]{other(t);});
         if(always||status.empty())act(792,y,186,verb,[t,pick]{pick(t);},true);
     }
@@ -222,7 +274,7 @@ void renderAudit(){
     act(780,34,220,"Backup inventory",[]{
         sensitive09('a',[]{powerMessage="Backup created: "+save09(false);});
     });
-    string names[]={"TIME","JOB","DEVICE","ACCOUNT","ACTION","OUTCOME"};
+    const char* names[]={"TIME","JOB","DEVICE","ACCOUNT","ACTION","OUTCOME"};
     for(int i=0;i<6;i++)label(p,14+auditX[i],108,names[i],muted);
     totalAudit=powerLogCount();
     auditBox=box(p,14,136,964,518,panel,0);
@@ -267,7 +319,14 @@ void deviceList04(){
         line04(284,y+2,190,a.group.empty()?"-":a.group,a.group.empty()?muted:ink,20);
         line04(284,y+20,190,a.tags,muted,20);
         bool ok=checkTarget(t).empty();
-        line04(484,y+11,110,ok?tr("Ready")+" "+lastPower[t.uuid]:tr("Unavailable"),ok?teal:muted);
+        auto status=session04(t);
+        auto power=ok?tr(lastPower[t.uuid]):"";
+        lv_point_t size;
+        lv_text_get_size(&size,status.c_str(),lang10::font(14),0,0,LV_COORD_MAX,LV_TEXT_FLAG_NONE);
+        // 原因較長時分成兩行。可用時第二行為電源狀態。
+        bool tall=!ok&&size.x>130;
+        line04(484,tall||!power.empty()?y+2:y+11,130,status,ok?teal:muted,tall?40:20);
+        if(!power.empty())line04(484,y+20,130,power,muted,20);
     }
 }
 const int groupLines=5;
@@ -344,8 +403,8 @@ void renderGroups(){
         if(newName.empty())throw runtime_error("Enter a new group path.");
         moveGroup(groupPath,newName);groups=getGroups();groupPath=newName;
     });
-    line04(x,598,w,"Rename and detach apply to the path above and its subgroups. Devices and tags are kept.",muted);
-    line04(0,702,740,"Select devices in order, then open Power control. Ctrl+A clears a field.",muted);
+    line04(x,598,w,tr("Rename and detach apply to the path above and its subgroups. Devices and tags are kept."),muted,36);
+    line04(0,702,740,tr("Select devices in order, then open Power control. Ctrl+A clears a field."),muted);
 }
 // 狀態訊息的顏色，操作失敗時改用警示色。
 int tone04(const string& text){return !text.empty()&&text==failure04?0xffbb76:teal;}
@@ -374,7 +433,8 @@ void renderPower(){
     label(p,x,112,draft.id?"Edit schedule":"Choose action",ink,20);
     for(int i=0;i<8;i++)act(x+(w-half)*(i%2),146+46*(i/2),half,actions[i],[i]{draft.action=actions[i];},draft.action==actions[i]);
     label(p,x,342,"Timing   /   local time",muted);
-    for(int i=0;i<4;i++)if(i||!draft.id)act(x+i*90,368,86,modes[i],[i]{
+    const int modeX[]={0,108,190,280},modeW[]={104,78,86,76};
+    for(int i=0;i<4;i++)if(i||!draft.id)act(x+modeX[i],368,modeW[i],modes[i],[i]{
         mode04=i;if(when04.empty())when04=dateText(time(nullptr)+300);
     },mode04==i);
     if(mode04)edit04(x,416,w,when04,"YYYY-MM-DD HH:MM:SS");
@@ -434,7 +494,7 @@ void renderPage04(){
     else if(firmware)render07();
     else renderAudit();
     auto page=host04;
-    line04(0,757,runs.empty()?1000:750,events?eventStatus:config||remote||planning||power||inventory?say06(powerMessage):powerMessage,tone04(events?eventStatus:powerMessage));
+    line04(0,757,runs.empty()?1000:750,events?lang10::say(eventStatus):config||remote?say06(powerMessage):lang10::say(powerMessage),tone04(events?eventStatus:powerMessage));
     if(!runs.empty())act(770,747,230,"Stop pending",[]{for(auto& r:runs)r.cancel=true;});
     if(events)eventDialogs();
     host04=page;
@@ -465,7 +525,7 @@ void tickPower(){
         // 收合或展開側欄後重新對齊。
         static int side=0;
         if(side!=railWidth11()){side=railWidth11();powerDirty=true;}
-        poll06();tick07();pollSupport07();poll15();tickInstall07();poll08();pollSupport08();if(!update07.id&&!work06.valid()&&!remotePanel.work.valid())pumpPower();
+        poll06();tick07();pollSupport07();poll15();tickInstall07();poll08();pollSupport08();pollBoot08();if(!update07.id&&!work06.valid()&&!remotePanel.work.valid()&&!support08.write.valid())pumpPower();
         if(powerPanel&&powerDirty&&!(listBar::events&&listBar::held)&&!menuOpen05())render04();
     }catch(const exception& e){
         for(auto& r:runs)r.cancel=true;

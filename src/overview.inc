@@ -111,7 +111,9 @@ void trendPanel112(lv_obj_t* p){
     auto series=lv_chart_add_series(chart,lv_color_hex(prefs::color(teal)),LV_CHART_AXIS_PRIMARY_Y);
     for(int n:trend)lv_chart_set_next_value(chart,series,n<0?LV_CHART_POINT_NONE:n);
     label(p,193,8,to_string(upper),muted);label(p,193,90,"0",muted);
-    for(int i=0;i<5;i++)label(p,226+179*i,109,i==4?tr("Now"):"-"+to_string(24-i*6)+" h",muted);
+    for(int i=0;i<4;i++)label(p,226+179*i,109,"-"+to_string(24-i*6)+" h",muted);
+    auto now=label(p,880,109,"Now",muted); // 靠右對齊，較長的譯文也不超出圖表
+    lv_obj_set_width(now,110);lv_obj_set_style_text_align(now,LV_TEXT_ALIGN_RIGHT,0);
 }
 void overview111(){
     lv_obj_clean(overview);lv_obj_set_hidden(overview,view!=Home);

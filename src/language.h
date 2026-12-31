@@ -12,8 +12,8 @@
 #include <array>
 namespace lang10 {
 using namespace std;
-inline const vector<string> codes={"en-US","zh-TW","zh-CN","ja-JP","ko-KR"};
-inline const vector<string> names={"English","Chinese (TW)","Chinese (CN)","Japanese","Korean"};
+inline const vector<string> codes={"en-US","zh-TW","zh-CN","ja-JP","ko-KR","fr-FR"};
+inline const vector<string> names={"English","Chinese (TW)","Chinese (CN)","Japanese","Korean","French"};
 inline string code="en-US",choice="auto",pending;
 inline filesystem::path pref;
 inline map<string,string> words;
@@ -29,6 +29,7 @@ inline string detect(string s){
         s.find("-mo")!=string::npos||s.find("hant")!=string::npos?"zh-TW":"zh-CN";
     if(s.rfind("ja",0)==0)return "ja-JP";
     if(s.rfind("ko",0)==0)return "ko-KR";
+    if(s=="fr"||s.rfind("fr-",0)==0)return "fr-FR";
     return "en-US";
 }
 inline string systemCode(){
@@ -39,6 +40,42 @@ inline string systemCode(){
 }
 inline string tr(const string& s){
     auto i=words.find(s);return i==words.end()?s:i->second;
+}
+// 嚴重度與狀態。OK 在語言檔是按鈕文字，這裡保留原文。
+inline string level(const string& s){return s=="OK"?s:tr(s);}
+// 帶有數值或原因的訊息。原文保持英文供稽核與比對，顯示時才翻譯認得的部分，其餘照原樣。
+inline string say(const string& s){
+    auto exact=words.find(s);
+    if(exact!=words.end())return exact->second;
+    auto cut=s.find("   ");
+    if(cut!=string::npos){
+        auto next=s.find_first_not_of(' ',cut);
+        return next==string::npos?s:say(s.substr(0,cut))+s.substr(cut,next-cut)+say(s.substr(next));
+    }
+    cut=s.find("; ");
+    if(cut!=string::npos)return say(s.substr(0,cut))+"; "+say(s.substr(cut+2));
+    cut=s.find(": ");
+    if(cut!=string::npos){
+        auto start=words.find(s.substr(0,cut+2));
+        if(start!=words.end())return start->second+say(s.substr(cut+2));
+    }
+    for(const string start:{"Verified ","version is still ","version is ","timeout at ","unreachable at ","pending "}){
+        auto known=words.find(start);
+        if(s.rfind(start,0)==0&&known!=words.end())return known->second+s.substr(start.size());
+    }
+    // 數字以 # 查詢，再依序填回。
+    string pattern;vector<string> numbers;
+    for(size_t i=0;i<s.size();){
+        size_t end=i;
+        while(end<s.size()&&s[end]>='0'&&s[end]<='9')end++;
+        if(end==i){pattern+=s[i++];continue;}
+        pattern+='#';numbers.push_back(s.substr(i,end-i));i=end;
+    }
+    auto known=numbers.empty()?words.end():words.find(pattern);
+    if(known==words.end())return s;
+    string out;size_t n=0;
+    for(char c:known->second)if(c=='#'&&n<numbers.size())out+=numbers[n++];else out+=c;
+    return out;
 }
 inline string tail(string s,size_t n){
     size_t i=s.size();
@@ -99,8 +136,31 @@ struct Fonts {
     string data;
     array<lv_font_t,4> primary;
     array<lv_font_t*,3> fallback{};
-    ~Fonts(){for(auto f:fallback)if(f)lv_tiny_ttf_destroy(f);}
+    string accentData;
+    array<lv_font_t*,4> accent{};
+    ~Fonts(){
+        for(auto f:fallback)if(f)lv_tiny_ttf_destroy(f);
+        for(auto f:accent)if(f)lv_tiny_ttf_destroy(f);
+    }
+    // 內建字型沒有重音字母。以同一字型的完整版補上，再接中日韓字型。
+    bool loadAccents(){
+        ifstream in(base()/"resources"/"fonts"/"Montserrat-Medium.ttf",ios::binary);
+        accentData.assign((istreambuf_iterator<char>(in)),{});
+        if(accentData.size()<1024)return false;
+        const int sizes[]={14,20,28,16};
+        for(int i=0;i<4;i++){
+            accent[i]=lv_tiny_ttf_create_data(accentData.data(),accentData.size(),sizes[i]);
+            if(!accent[i])return false;
+            accent[i]->fallback=primary[i].fallback;
+            primary[i].fallback=accent[i];
+        }
+        return true;
+    }
     bool load(const string& locale){
+        bool cjk=loadCjk(locale);
+        return locale=="fr-FR"?loadAccents():cjk;
+    }
+    bool loadCjk(const string& locale){
         primary={lv_font_montserrat_14,lv_font_montserrat_20,lv_font_montserrat_28,lv_font_montserrat_16};
         string region=locale=="ko-KR"?"KR":locale=="ja-JP"?"JP":locale=="zh-CN"?"SC":"TC";
         vector<filesystem::path> paths;

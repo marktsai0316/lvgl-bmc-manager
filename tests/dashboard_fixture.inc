@@ -81,6 +81,7 @@ vector<dash11::Summary> dash11::snapshot11(){
                    {"Fan","CPU fan","RPM",1200.+i*50,850,550,true}};
         out.push_back(summarize({n,"Server "+n,"192.0.2."+n,false},"1.0."+n,
             i==3?"Off":i==4?"":"On",i!=4,i==3,"OK",s,i==4?0:3));
+        out.back().state=i==3?"Skipped: not discovered":i==4?"Skipped: sign in required":"Ready";
         out.back().group=i<=6?"Lab/A":"Lab/B/West";if(i%2)out.back().tags="web";
     }
     return out;
@@ -129,7 +130,7 @@ void testDashboard11(){
     using namespace dash11;
     auto expect=[](bool v,int line=__builtin_LINE()){if(!v)throw runtime_error("Dashboard check failed "+to_string(line));};
     // 側欄由上到下的順序：韌體在遠端主控台之後，稽核與機櫃檢視在事件與設定之間，間距一致，不碰到下方文字。
-    const int order[]={0,1,2,15,3,4,5,14,13,7,6,8,12,11,9,10};
+    const int order[]={0,1,2,3,15,4,5,14,13,7,6,8,12,11,9,10};
     lv_obj_update_layout(rail);
     for(int k=1;k<navCount;k++)expect(lv_obj_get_y(nav[order[k]])-lv_obj_get_y(nav[order[k-1]])==navStep);
     expect(lv_obj_get_y(nav[0])>=lv_obj_get_y(mark)+lv_obj_get_height(mark));
@@ -353,12 +354,12 @@ void testDashboard11(){
     click(lv_obj_get_child(head,1));render();expect(rows[1].uuid=="2"&&rows[9].uuid=="10");
     click(lv_obj_get_child(head,1));render();expect(rows.front().uuid=="12");
     {
-        // 狀態欄排序：已登入、離線、未登入，再按一次反向。欄位依序相接且不重疊。
+        // 連線狀態排序：可使用的在前，其餘依原因分組，再按一次反向。欄位依序相接且不重疊。
         auto state=[](int i){return string(lv_label_get_text(lv_obj_get_child(lv_obj_get_child(tableBox,i),3)));};
         click(lv_obj_get_child(head,2));render();
-        expect(rows[10].uuid=="3"&&rows[11].uuid=="4"&&state(0)==tr("Signed in"));
+        expect(rows[10].uuid=="3"&&rows[11].uuid=="4"&&state(0)==tr("Ready"));
         click(lv_obj_get_child(head,2));render();
-        expect(rows[0].uuid=="4"&&rows[1].uuid=="3"&&state(0)==tr("Not signed in")&&state(1)==tr("Offline")&&state(2)==tr("Signed in"));
+        expect(rows[0].uuid=="4"&&rows[1].uuid=="3"&&state(0)==tr("Skipped: sign in required")&&state(1)==tr("Skipped: not discovered")&&state(2)==tr("Ready"));
         lv_obj_update_layout(head);expect(lv_obj_get_child_count(head)==8);
         for(int i=1;i<8;i++)expect(lv_obj_get_x(lv_obj_get_child(head,i-1))+lv_obj_get_width(lv_obj_get_child(head,i-1))<=lv_obj_get_x(lv_obj_get_child(head,i)));
         // 恢復依位址反向排序，供後續檢查使用。

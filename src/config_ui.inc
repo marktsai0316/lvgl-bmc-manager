@@ -9,7 +9,10 @@ bool reviewMode06=false;
 map<string,string> imported06;
 const string areas06[]={"BIOS","Network","Accounts","Time"};
 // 以文字輸入的欄位，其餘在允許的值之間切換。
-bool typed06(const Option06& r){return area06==1||(area06==3&&r.choices.empty());}
+bool typed06(const Option06& r){return r.number||area06==1||(area06==3&&r.choices.empty());}
+string range06(const Option06& r){
+    return tr("Range")+" "+to_string(r.low)+" - "+to_string(r.high)+(r.step>1?"   "+tr("Step")+" "+to_string(r.step):"");
+}
 // 與這台電腦相差的分鐘數，四捨五入，避免傳輸時間造成誤差。
 long long clockGap06(const string& info){return (llabs(stoll(info))+30)/60;}
 string clockNote06(const string& info){
@@ -36,14 +39,16 @@ string say06(const string& raw){
     auto cut=raw.find("   ");
     auto text=raw.substr(0,cut),rest=cut==string::npos?"":raw.substr(cut);
     if(text.rfind("Rejected: ",0)==0&&tr(text)==text)return tr("The BMC rejected the change.")+"   /   "+text.substr(10)+rest;
-    const string denied="The BMC denied access: ";
-    if(text.rfind(denied,0)==0)return tr(denied)+text.substr(denied.size())+rest;
-    return tr(text)+rest;
+    return lang10::say(text)+rest;
 }
 // BIOS 項目、角色與數值由 BMC 提供，保留原文。
-string name06(const Option06& r){return area06==1||area06==3?tr(r.name):r.name;}
-string value06(const Option06& r,const string& v){return area06==2||r.property=="ProtocolEnabled"||v==hostClock06?tr(v):v;}
-string info06(const Option06& r){return r.property=="DateTime"?clockNote06(r.info):area06==2?roleText06(r.info):area06==0?tr(r.info):r.info;}
+string name06(const Option06& r){return area06==0&&!r.title.empty()?r.title:area06==1||area06==3?tr(r.name):r.name;}
+string value06(const Option06& r,const string& v){
+    auto shown=r.labels.find(v);
+    if(shown!=r.labels.end())return shown->second;
+    return area06==2||r.property=="ProtocolEnabled"||v==hostClock06?tr(v):v;
+}
+string info06(const Option06& r){return r.property=="DateTime"?clockNote06(r.info):area06==2?roleText06(r.info):area06==0?tr(r.info)+(r.number?"     "+range06(r):""):r.info;}
 void open06(){
     if(!powerPanel)openPower();
     navigate04(5);target06={};reset06();area06=0;
@@ -71,6 +76,7 @@ void choose06(int i){
     else if(typed06(r))proposed06=effective;
     else for(auto& value:r.choices)if(value!=effective){proposed06=value;break;}
     powerMessage="Only the selected field will change.";
+    if(r.number)powerMessage+="   "+range06(r);
 }
 // NTP 啟用時會覆蓋手動設定的時間。
 bool byNtp06(){
@@ -90,6 +96,10 @@ void validate06(){
             if(other.property=="NTPServers"&&other.current.empty()&&other.info.empty())throw runtime_error("Set an NTP server first");
     }
     if(proposed06.empty()||proposed06==(r.pending.empty()?r.current:r.pending))throw runtime_error("Choose a different value");
+    if(r.number){
+        auto problem=numberProblem06(r,proposed06);
+        if(!problem.empty())throw runtime_error(problem);
+    }
     if(!typed06(r)&&find(r.choices.begin(),r.choices.end(),proposed06)==r.choices.end())throw runtime_error("Protected account or unsupported setting");
     if(r.property=="IPv4StaticAddresses"){
         string addr=proposed06;
@@ -169,12 +179,13 @@ void pollAccount06(){
 void poll06(){
     if(!work06.valid()||work06.wait_for(chrono::seconds(0))!=future_status::ready)return;
     auto request=audit06;audit06=0;
-    reset06();
+    int at=request?offset04:0;
+    reset06();offset04=at; // 修改後停在原本的位置
     try{
         auto result=work06.get();
         auto& d=devices.at(target06.uuid);
         if(d.user!=target06.account||d.node.endpoint!=target06.endpoint)throw runtime_error("Device changed. Reload.");
-        powerMessage=request?result.result:"Loaded. Select a row to edit.";
+        powerMessage=request||!result.result.empty()?result.result:"Loaded. Select a row to edit.";
         if(request&&action06=="Network / Static IPv4"){
             endSession(d);
         }
@@ -186,8 +197,13 @@ void poll06(){
             logPower(request,target06,action06,powerMessage);
             target06={};return;
         }
+        if(!request&&!result.note.empty())logPower(0,target06,areas06[area06]+" / Read",result.note);
         if(!request||result.result.find("Verified")==0)snapshot06=move(result);
-    }catch(const exception& e){powerMessage=e.what();}
+    }catch(const exception& e){
+        powerMessage=e.what();
+        // 讀取失敗也留下紀錄，之後才能查出原因。
+        if(!request&&devices.count(target06.uuid))logPower(0,target06,areas06[area06]+" / Read","Failed: "+powerMessage);
+    }
     if(request)logPower(request,target06,action06,powerMessage);
     bool added=action06.rfind("Accounts / Add ",0)==0,removed=action06.rfind("Accounts / Delete ",0)==0;
     if(request&&(added||removed)){
@@ -203,24 +219,115 @@ void poll06(){
     powerDirty=true;
 }
 void boot113();
+// BIOS 設定可能有數百項，以捲軸瀏覽。捲動時只重畫看得到的列。
+const int biosLines=9;
+lv_obj_t *biosBox=nullptr,*biosPager=nullptr;
+void drawBios06(){
+    lv_obj_clean(biosBox);
+    int total=int(snapshot06.rows.size()),end=min(total,offset04+biosLines);
+    for(int i=offset04;i<end;i++){
+        auto& r=snapshot06.rows[i];
+        auto row=box(biosBox,0,47*(i-offset04),964,42,i==index06?0x1e4250:i%2?panel:0x192e45,6);
+        auto cell=[&](int x,int width,const string& text,int color){
+            auto t=label(row,x,12,text.empty()?"-":text,color);
+            lv_obj_set_size(t,width,20);lv_label_set_long_mode(t,LV_LABEL_LONG_MODE_DOTS);
+        };
+        cell(8,390,name06(r),ink);
+        cell(410,210,value06(r,r.current),ink);
+        cell(632,210,imported06.empty()?(r.pending==r.current?"":value06(r,r.pending)):value06(r,imported06.at(r.name)),muted);
+        if(r.etag.empty()||!editable06(r)){cell(850,106,tr(r.why.empty()?"Read only":r.why),muted);continue;}
+        auto t=button(row,850,2,106,"Edit",[](lv_event_t*){},i==index06);
+        lv_obj_add_event_cb(lv_obj_get_parent(t),[](lv_event_t* e){
+            auto at=size_t(uintptr_t(lv_event_get_user_data(e)));
+            if(at>=snapshot06.rows.size())return;
+            editing=nullptr;failure04.clear();closeMenus05();choose06(int(at));powerDirty=true;
+        },LV_EVENT_CLICKED,reinterpret_cast<void*>(uintptr_t(i)));
+    }
+    lv_label_set_text(biosPager,total?(to_string(offset04+1)+" - "+to_string(end)+"   /   "+to_string(total)).c_str():"");
+}
+void renderBios06(lv_obj_t* p){
+    label(p,22,208,"SETTING",muted);label(p,424,208,"CURRENT",muted);label(p,646,208,imported06.empty()?"PENDING":"IMPORTED",muted);
+    biosBox=box(p,14,231,964,420,panel,0);
+    biosPager=label(p,768,701,"",muted);
+    lv_obj_set_width(biosPager,226);lv_obj_set_style_text_align(biosPager,LV_TEXT_ALIGN_RIGHT,0);
+    listBar::top=offset04;
+    listBar::create(p,985,231,418,int(snapshot06.rows.size()),biosLines,[]{offset04=listBar::top;drawBios06();});
+    offset04=listBar::top;listBar::events=listBar::track!=nullptr;
+    drawBios06();
+}
+// 新值以下拉選單挑選，選項順序與 BMC 提供的相同。
+void valueList06(int x,int y,int w){
+    auto& r=snapshot06.rows.at(index06);
+    string text;
+    for(auto& value:r.choices){
+        auto shown=value06(r,value);
+        replace(shown.begin(),shown.end(),'\n',' ');
+        text+=(text.empty()?"":"\n")+shown;
+    }
+    auto at=find(r.choices.begin(),r.choices.end(),proposed06);
+    auto o=valueMenu06=lv_dropdown_create(host04);
+    lv_obj_set_pos(o,x,y);lv_obj_set_size(o,w,40);
+    dash11::style112(o);
+    lv_obj_set_style_text_font(lv_dropdown_get_list(o),lang10::font(14),0);
+    lv_dropdown_set_options(o,text.c_str());
+    lv_dropdown_set_selected(o,at==r.choices.end()?0:uint32_t(at-r.choices.begin()));
+    // 文字過長時截短，避免蓋住箭頭。
+    lv_dropdown_set_text(o,fit05(value06(r,proposed06),w-50).c_str());
+    lv_obj_add_event_cb(o,[](lv_event_t*){editing=nullptr;powerDirty=true;},LV_EVENT_CLICKED,nullptr);
+    lv_obj_add_event_cb(o,[](lv_event_t* e){
+        auto n=lv_dropdown_get_selected(static_cast<lv_obj_t*>(lv_event_get_current_target(e)));
+        if(index06<0||size_t(index06)>=snapshot06.rows.size())return;
+        auto& options=snapshot06.rows[index06].choices;
+        if(n<options.size())proposed06=options[n];
+        failure04.clear();powerDirty=true;
+    },LV_EVENT_VALUE_CHANGED,nullptr);
+    lv_obj_add_event_cb(o,[](lv_event_t* e){
+        if(valueMenu06==lv_event_get_current_target(e))valueMenu06=nullptr;
+    },LV_EVENT_DELETE,nullptr);
+}
+// 以捲軸瀏覽的清單，每列由 row 繪製，座標與頁面相同。捲動時只重畫看得到的列。
+const int configLines=9;
+lv_obj_t *listBox06=nullptr,*listPager06=nullptr;
+function<void(int,int)> listRow06;
+deque<function<void()>> listActions06; // 清單內的按鈕，重畫清單時不影響頁面其他按鈕
+int listStep06=0;
+void drawList06(){
+    lv_obj_clean(listBox06);
+    listActions06.clear();
+    // 交換不會移動既有項目，頁面其他按鈕記住的位址仍有效。
+    handlers.swap(listActions06);
+    auto page=host04;host04=listBox06;
+    int end=min(listBar::total,listBar::top+configLines);
+    for(int i=listBar::top;i<end;i++)listRow06(i,listStep06*(i-listBar::top));
+    host04=page;
+    handlers.swap(listActions06);
+    lv_label_set_text(listPager06,listBar::total?(to_string(listBar::top+1)+" - "+to_string(end)+"   /   "+to_string(listBar::total)).c_str():"");
+}
+void scrollList06(int y,int step,int count,function<void(int,int)> row){
+    listBox06=box(host04,0,y,982,step*configLines,panel,0);
+    listPager06=label(host04,768,701,"",muted);
+    lv_obj_set_width(listPager06,226);lv_obj_set_style_text_align(listPager06,LV_TEXT_ALIGN_RIGHT,0);
+    listRow06=move(row);listStep06=step;
+    listBar::top=offset04;
+    listBar::create(host04,985,y,step*configLines-7,count,configLines,[]{offset04=listBar::top;drawList06();});
+    offset04=listBar::top;listBar::events=listBar::track!=nullptr;
+    drawList06();
+}
 void renderConfig(){
     auto p=host04;
     if(work06.valid()){label(p,22,130,say06(powerMessage),teal,20);return;}
     if(target06.uuid.empty()){
         label(p,22,112,"Device configuration",ink,20);
         label(p,22,165,"DEVICE",muted);label(p,340,165,"ACCOUNT",muted);label(p,540,165,"SESSION",muted);
-        pages04(int(devices.size()));
-        int i=0;
-        for(auto& [id,d]:devices){
-            if(i++<offset04||i>offset04+9)continue;
-            int y=192+51*(i-offset04-1);
-            Target t{id,d.node.endpoint,d.user};
-            deviceCell04(p,22,y+2,300,id,t.endpoint);line04(340,y+11,184,t.account);
-            auto status=checkTarget(t);
-            line04(540,y+11,236,status.empty()?tr("Ready"):say06(status),status.empty()?teal:muted);
-            if(status.empty())act(792,y,186,"Configure",[t]{target06=t;load06(0);},true);
-        }
-        if(devices.empty())label(p,22,211,"Sign in from Discovery first.",teal);
+        if(devices.empty()){label(p,22,211,"Sign in from Discovery first.",teal);return;}
+        auto items=managed04();
+        scrollList06(192,51,int(items.size()),[items](int i,int y){
+            auto& t=items[i];
+            deviceCell04(host04,22,y+2,300,t.uuid,t.endpoint);line04(340,y+11,184,t.account);
+            bool ok=checkTarget(t).empty();
+            line04(540,y+11,236,session04(t),ok?teal:muted);
+            if(ok)act(792,y,186,"Configure",[t]{target06=t;load06(0);},true);
+        });
         return;
     }
     auto it=devices.find(target06.uuid);
@@ -230,10 +337,10 @@ void renderConfig(){
         auto& r=snapshot06.rows.at(index06);
         label(p,22,166,tr("Review change")+"   /   "+tr(areas06[area06]),ink,28);
         line04(22,221,956,r.path,muted);
-        line04(22,259,956,name06(r)+"     "+info06(r));
+        line04(22,259,956,name06(r)+(name06(r)!=r.name&&area06==0?"   ("+r.name+")":"")+"     "+info06(r));
         label(p,22,320,"CURRENT",muted);label(p,346,320,"PENDING",muted);label(p,670,320,"PROPOSED",teal);
-        line04(22,360,308,value06(r,r.current));line04(346,360,308,r.pending.empty()?"-":r.pending);line04(670,360,308,value06(r,proposed06),teal);
-        auto effect=label(p,22,426,area06==0?"Writes pending BIOS settings only. No restart will be sent.":area06==1?
+        line04(22,360,308,value06(r,r.current));line04(346,360,308,r.pending.empty()?"-":value06(r,r.pending));line04(670,360,308,value06(r,proposed06),teal);
+        auto effect=label(p,22,426,area06==0?"Writes pending BIOS settings only. No restart will be sent. A wrong value can prevent the host from starting.":area06==1?
             "Connection may be lost. Verify address availability and ensure local recovery access.":r.property=="DateTime"?
             "The BMC clock will jump. Sessions may end, and existing log times will not change.":area06==3?
             "BMC services may restart briefly. A new offset does not correct a wrong clock, NTP does.":"Changing account access may interrupt management sessions.",0xffbb76);
@@ -255,32 +362,31 @@ void renderConfig(){
         act(820,126,158,"Compare JSON",compareBios06);
     }
     if(area06==2&&snapshot06.accounts.add)act(792,126,186,"Add account",[]{openAccount06(-1);},true);
-    label(p,22,208,"SETTING",muted);label(p,270,208,"CURRENT",muted);label(p,512,208,area06==0?(imported06.empty()?"PENDING":"IMPORTED"):"DETAILS",muted);
-    pages04(int(snapshot06.rows.size()));
-    for(int i=offset04;i<min(offset04+9,int(snapshot06.rows.size()));i++){
-        auto& r=snapshot06.rows[i];int y=231+47*(i-offset04);
-        if(i==index06)box(p,14,y,972,40,0x1e4250,6);
-        line04(22,y+11,238,name06(r));line04(270,y+11,area06==3&&r.property!="DateTime"&&r.info.empty()?560:230,r.current.empty()?"-":value06(r,r.current),ink,22);
-        line04(512,y+11,310,area06==0?(imported06.empty()?(r.pending.empty()?"-":r.pending):imported06.at(r.name)):info06(r),r.property=="DateTime"&&clockGap06(r.info)?0xffbb76:muted);
-        if(r.property=="DateTime"&&(r.etag.empty()||byNtp06()))label(p,850,y+11,r.etag.empty()?"Read only":"Set by NTP",muted);
-        else if(r.property=="DateTime"){
-            act(830,y,70,"Sync",[i]{choose06(i);proposed06=hostClock06;review06();});
-            act(906,y,72,"Edit",[i]{choose06(i);},i==index06);
-        }else if(r.etag.empty()||(!typed06(r)&&r.choices.empty()))label(p,850,y+11,"Protected",muted);
-        else if(area06==2){
-            act(830,y,70,"Edit",[i]{choose06(i);},i==index06);
-            act(906,y,72,"Delete",[i]{openAccount06(i);});
-        }else act(846,y,132,"Edit",[i]{choose06(i);},i==index06);
+    if(area06==0)renderBios06(p);
+    else{
+        label(p,22,208,"SETTING",muted);label(p,270,208,"CURRENT",muted);label(p,512,208,"DETAILS",muted);
+        scrollList06(231,47,int(snapshot06.rows.size()),[](int i,int y){
+            auto p=host04;
+            auto& r=snapshot06.rows[i];
+            if(i==index06)box(p,14,y,968,40,0x1e4250,6);
+            line04(22,y+11,238,name06(r));line04(270,y+11,area06==3&&r.property!="DateTime"&&r.info.empty()?560:230,r.current.empty()?"-":value06(r,r.current),ink,22);
+            line04(512,y+11,310,info06(r),r.property=="DateTime"&&clockGap06(r.info)?0xffbb76:muted);
+            if(r.property=="DateTime"&&(r.etag.empty()||byNtp06()))label(p,850,y+11,r.etag.empty()?"Read only":"Set by NTP",muted);
+            else if(r.property=="DateTime"){
+                act(830,y,70,"Sync",[i]{choose06(i);proposed06=hostClock06;review06();});
+                act(906,y,72,"Edit",[i]{choose06(i);},i==index06);
+            }else if(r.etag.empty()||(!typed06(r)&&r.choices.empty()))label(p,850,y+11,"Protected",muted);
+            else if(area06==2){
+                act(830,y,70,"Edit",[i]{choose06(i);},i==index06);
+                act(906,y,72,"Delete",[i]{openAccount06(i);});
+            }else act(846,y,132,"Edit",[i]{choose06(i);},i==index06);
+        });
     }
     act(0,690,120,"Devices",[]{open06();});
     act(130,690,110,"Reload",[]{load06(area06);});
     if(index06>=0){
         if(typed06(snapshot06.rows.at(index06)))edit04(250,690,284,proposed06,"Enter new value");
-        else act(250,690,284,value06(snapshot06.rows.at(index06),proposed06)+"   "+LV_SYMBOL_RIGHT,[]{
-            auto& options=snapshot06.rows.at(index06).choices;
-            auto i=find(options.begin(),options.end(),proposed06);
-            proposed06=i==options.end()||++i==options.end()?options.front():*i;
-        });
+        else valueList06(250,690,284);
         act(544,690,196,"Review change",review06,true);
     }
 }

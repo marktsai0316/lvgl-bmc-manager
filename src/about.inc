@@ -177,19 +177,19 @@ void openAbout10(bool language){
     about10=box(lv_screen_active(),0,0,lv_pct(100),lv_pct(100),0x040b15,0);
     lv_obj_set_style_bg_opa(about10,LV_OPA_80,0);
     lv_obj_set_clickable(about10,true);
-    auto p=box(about10,0,0,language?640:960,language?400:640,panel,16);
+    auto p=box(about10,0,0,language?640:960,language?460:640,panel,16);
     lv_obj_center(p);
     if(language){
         label(p,36,32,tr("Language")+"   /   "+lang10::code,teal,28);
-        for(int i=0;i<=5;i++){
+        for(int i=0;i<=int(lang10::codes.size());i++){
             const char* id=i?lang10::codes[i-1].c_str():"auto";
             auto t=button(p,36+i%2*290,106+i/2*60,274,i?lang10::names[i-1]:"System",[](lv_event_t*){},lang10::choice==id);
             lv_obj_add_event_cb(lv_obj_get_parent(t),[](lv_event_t* e){
                 lang10::pending=static_cast<const char*>(lv_event_get_user_data(e));
             },LV_EVENT_CLICKED,const_cast<char*>(id));
         }
-        feedback10=label(p,36,326,"",teal);
-        closeButton=lv_obj_get_parent(button(p,440,314,160,"Close",about::close));
+        feedback10=label(p,36,386,"",teal);
+        closeButton=lv_obj_get_parent(button(p,440,374,160,"Close",about::close));
         return;
     }
     auto rail=box(p,0,0,224,640,0x101f32,0);

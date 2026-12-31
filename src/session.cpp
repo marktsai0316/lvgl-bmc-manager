@@ -14,6 +14,7 @@
 #include <regex>
 #include <set>
 #include <sstream>
+#include <iomanip>
 #include <cstdlib>
 using namespace std;
 void storeDevice(const Device&);
@@ -22,6 +23,7 @@ namespace {
 struct Reply {
     int code=0;
     string token,location,etag,body;
+    size_t limit=524288;
 };
 size_t header(char* p,size_t a,size_t b,void* data){
     string s(p,a*b);
@@ -47,7 +49,7 @@ size_t header(char* p,size_t a,size_t b,void* data){
 }
 size_t body(char* p,size_t a,size_t b,void* data){
     auto& out=static_cast<Reply*>(data)->body;
-    if(out.size()+a*b>524288) return 0;
+    if(out.size()+a*b>static_cast<Reply*>(data)->limit) return 0;
     out.append(p,a*b);return a*b;
 }
 using Json=unique_ptr<cJSON,decltype(&cJSON_Delete)>;
@@ -65,6 +67,8 @@ struct Denied:runtime_error {
     string detail,path;
     Denied(string more,string where):runtime_error("Authentication denied. No retry."),detail(move(more)),path(move(where)){}
 };
+// 登入成功後 BMC 又拒絕這次登入，與帳號或密碼錯誤分開顯示。
+const char* const cutOff="Signed in, but the BMC then refused this session. Wait a few minutes, then sign in again.";
 // 只取訊息代碼的最後一段，不帶出 BMC 的自由文字。
 string messageId(const string& reply){
     Json v(cJSON_Parse(reply.c_str()),cJSON_Delete);
@@ -111,13 +115,14 @@ struct Client {
     static bool pageQuery(const string& q){
         return regex_match(q,regex("[A-Za-z0-9$%&=_.~,:+-]{1,256}"));
     }
-    Reply request(string path,string method="GET",const char* payload=nullptr,bool stream=false,string etag="",string query=""){
+    Reply request(string path,string method="GET",const char* payload=nullptr,bool stream=false,string etag="",string query="",bool large=false){
         // 僅在同一個已驗證端點內使用相對資源，不跟隨重新導向。
         if(path.find("/redfish/v1/")!=0 || path.find("..")!=string::npos ||
            path.find_first_of("?#\\\r\n")!=string::npos) throw runtime_error("Invalid Redfish resource");
         if(!query.empty()&&!pageQuery(query)) throw runtime_error("Invalid Redfish page");
         string url=base+path+(query.empty()?"":"?"+query);
         Reply r;
+        if(large)r.limit=16<<20; // BIOS 說明資料可能有數 MB
         auto list=curl_slist_append(nullptr,stream?"Accept: text/event-stream":"Content-Type: application/json");
         if(!list) throw bad_alloc();
         if(!etag.empty()){
@@ -138,7 +143,8 @@ struct Client {
             if(!c || !opt || curl_easy_setopt(c.get(),opt->id,value)) throw runtime_error("HTTPS setup failed");
         };
         set("URL",url.c_str()); set("PROXY","");set("NOSIGNAL",1L);
-        set("CONNECTTIMEOUT_MS",2500L);set("TIMEOUT_MS",6000L);
+        set("CONNECTTIMEOUT_MS",2500L);set("TIMEOUT_MS",large?20000L:6000L);
+        if(large)set("ACCEPT_ENCODING","");
         set("HEADERFUNCTION",&header);set("HEADERDATA",&r);
         set("WRITEFUNCTION",&body);set("WRITEDATA",&r);
         set("HTTPHEADER",list);
@@ -167,8 +173,8 @@ struct Client {
         }
         return r;
     }
-    Json get(const string& path,const string& query=""){
-        auto r=request(path,"GET",nullptr,false,"",query);
+    Json get(const string& path,const string& query="",bool large=false){
+        auto r=request(path,"GET",nullptr,false,"",query,large);
         Json v(cJSON_Parse(r.body.c_str()),cJSON_Delete);
         if(!v) throw runtime_error("Invalid Redfish response");
         return v;
@@ -196,10 +202,12 @@ struct Client {
 #include "event_reader.inc"
 #include "account_rules.h"
 #include "config_reader.inc"
+#include "bios_reader.inc"
 #include "time_redfish.inc"
 #include "account_redfish.inc"
 #include "firmware_reader.inc"
 #include "hardware_reader.inc"
+#include "boot_redfish.inc"
 #include "remote_support.inc"
 #include "firmware_upload.inc"
 #include "remote_reader.inc"
@@ -214,7 +222,12 @@ static Device verifyLogin(Node node,bool lab,string profile,string user,const st
     cJSON_AddStringToObject(auth.get(),"Password",password.c_str());
     unique_ptr<char,decltype(&cJSON_free)> payload(cJSON_PrintUnformatted(auth.get()),cJSON_free);
     if(!payload) throw bad_alloc();
-    auto login=c.request("/redfish/v1/SessionService/Sessions","POST",payload.get());
+    Reply login;
+    try{login=c.request("/redfish/v1/SessionService/Sessions","POST",payload.get());}
+    catch(const Denied& e){
+        throw runtime_error(e.detail.rfind("HTTP 401",0)==0?"The BMC rejected the username or password.":
+            "The BMC refused the sign-in (HTTP 403). Check the account, or wait a few minutes and try again.");
+    }
     if(login.location.find(c.base+"/")==0) login.location.erase(0,c.base.size());
     if(login.token.empty() || login.token.find_first_of("\r\n")!=string::npos ||
        !regex_match(login.location,regex("/redfish/v1/SessionService/Sessions/[A-Za-z0-9._~-]+/?")))
@@ -257,7 +270,6 @@ static Device verifyLogin(Node node,bool lab,string profile,string user,const st
     }
     d.detect=[session,node](const atomic_bool& stop){return readSupport(*session,node,stop);};
     d.hardware=[session,node](const atomic_bool& stop){return readHardware(*session,node,stop);};
-    d.remoteSupport=[session,node](const atomic_bool& stop){return readRemoteSupport(*session,node,stop);};
     d.partVersion=[session](const string& path){return partVersion(*session,path);};
     d.configure=[session,gate,node,user](int area,Option06 row,string value){
         lock_guard<mutex> guard(*gate);
@@ -290,17 +302,37 @@ static Device verifyLogin(Node node,bool lab,string profile,string user,const st
         });
     }catch(const runtime_error&){}
     d.macRead=true;
-    if(!chassis.empty()) d.sample=[session,chassis,gate,host,fetch]{
-        lock_guard<mutex> guard(*gate);
+    d.halt=make_shared<atomic_bool>(false);
+    if(!chassis.empty()) d.sample=[session,chassis,gate,host,fetch,lab,halt=d.halt]{
+        unique_lock<mutex> guard(*gate);
+        // 等待時讓出工作階段，電源等操作不必等到確認結束。模擬器縮短為五十分之一。
+        auto rest=[&](int ms){
+            guard.unlock();
+            auto until=chrono::steady_clock::now()+chrono::milliseconds(lab?ms/50:ms);
+            while(!*halt&&chrono::steady_clock::now()<until)
+                this_thread::sleep_for(min<chrono::steady_clock::duration>(chrono::milliseconds(50),until-chrono::steady_clock::now()));
+            guard.lock();
+            if(*halt)throw SampleHalted();
+        };
         Samples out;
         try{out=collectSensors(*session,chassis);}
         catch(const RequestError& e){throw SampleError(e.what(),e.detail+" at "+e.path,false);}
         catch(const Denied& e){
             // BMC 可能在忙碌時誤拒單一請求。稍候確認登入是否仍有效，再決定略過這一輪或停止。
-            this_thread::sleep_for(chrono::seconds(1));
             string note;
+            auto refused=[&]{return note.rfind("session check HTTP 403",0)==0;};
+            rest(1000);
             bool valid=session->alive(note);
-            throw SampleError(e.what(),e.detail+" at "+e.path+"; "+note,valid);
+            // 403 可能只是暫時不接受要求，隔久一點再確認。401 表示登入已不存在，不再等待。
+            int waited=1;
+            for(int more:{5,10,15}){
+                if(valid||!refused())break;
+                rest(more*1000);waited+=more;
+                valid=session->alive(note);
+            }
+            if(waited>1)note+=" after "+to_string(waited)+" s";
+            bool ended=!valid&&note.rfind("session check HTTP 40",0)==0;
+            throw SampleError(ended?cutOff:e.what(),e.detail+" at "+e.path+"; "+note,valid);
         }
         // 主機資源讀取失敗時電源視為未知，不影響這一輪的感測器讀值。主機沒有指示燈時沿用機箱的。
         if(!host.empty())try{
@@ -311,10 +343,16 @@ static Device verifyLogin(Node node,bool lab,string profile,string user,const st
         }catch(const runtime_error&){}
         return out;
     };
+    d.remoteSupport=[session,node,host](const atomic_bool& stop){return readRemoteSupport(*session,node,host,stop);};
+    d.setBoot=[session,gate,node,host](const rc::Boot& seen,const string& choice){
+        lock_guard<mutex> guard(*gate);
+        return writeBoot(*session,node,host,seen,choice);
+    };
     return d;
 }
 Device authenticate(Node node,bool lab,string profile,string user,string password,bool remember){
     return withPassword(profile,user,move(password),remember,vault,[&](const string& value){
-        return verifyLogin(node,lab,profile,user,value);
+        try{return verifyLogin(node,lab,profile,user,value);}
+        catch(const Denied&){throw runtime_error(cutOff);}
     });
 }

@@ -5,6 +5,7 @@
 #include <set>
 #include <cstdlib>
 #include <iostream>
+#include <thread>
 using namespace std;
 static void check(bool ok,int line=__builtin_LINE()){
     if(!ok)throw runtime_error("Sensor assertion failed at line "+to_string(line));
@@ -93,6 +94,32 @@ int main(int argc,char** argv){
             check(fail("busy")=="Redfish HTTP 503|HTTP 503 ServiceTemporarilyUnavailable"+cpu+"|stop");
             check(fail("once")==denied+"HTTP 401 NoValidSession"+cpu+"; session still valid|retry");
             check(d.sample().size()==13);
+            // 登入暫時被 403 拒絕時多等幾次，恢復就繼續，一直未恢復才停止。
+            const string cut="Signed in, but the BMC then refused this session. Wait a few minutes, then sign in again.|",refused="HTTP 403 InsufficientPrivilege"+cpu;
+            check(fail("blocked:1")==denied+refused+"; session still valid after 6 s|retry");
+            check(d.sample().size()==13);
+            check(fail("blocked:4")==cut+refused+"; session check HTTP 403 InsufficientPrivilege after 31 s|stop");
+            // 登入結束時不等完，立即中止。
+            {
+                auto other=authenticate(Node{argv[1],"Lab","127.0.0.1:18441",false},true,"Sensors","operator",getenv("BMC_LAB_ONETIME"),false);
+                ofstream("deny.txt")<<"blocked:4";
+                auto job=async(launch::async,other.sample);
+                this_thread::sleep_for(chrono::milliseconds(150));
+                haltSampling(other);
+                bool halted=false;
+                try{job.get();}catch(const SampleHalted&){halted=true;}
+                check(halted);
+                check(fail("blocked:0")==denied+refused+"; session still valid|retry"); // 清除模擬器剩餘的拒絕次數
+            }
+            // 登入被拒與登入後被拒分開顯示。
+            auto entry=[&](const char* password){
+                try{authenticate(Node{argv[1],"Lab","127.0.0.1:18441",false},true,"Sensors","operator",password,false);}
+                catch(const exception& e){return string(e.what());}
+                return string("no error");
+            };
+            check(entry("wrong")=="The BMC rejected the username or password.");
+            ofstream("deny.txt")<<"login";
+            check(entry(getenv("BMC_LAB_ONETIME")).rfind("The BMC refused the sign-in (HTTP 403).",0)==0);
             check(fail("always")==denied+"HTTP 403 InsufficientPrivilege"+cpu+"; session still valid|retry");
             remove("deny.txt");
             // 日誌分次補齊，之後只讀第一頁與最後一頁。清除後重新讀取。
@@ -107,7 +134,62 @@ int main(int argc,char** argv){
             check(longest==311); // 長訊息不截斷
             check(poll()==72&&seen.size()==322);
             check(poll()==60&&poll()==60);
-            check(fail("session")==denied+"HTTP 401 NoValidSession"+cpu+"; session check HTTP 401 NoValidSession|stop");
+            check(fail("session")==cut+"HTTP 401 NoValidSession"+cpu+"; session check HTTP 401 NoValidSession|stop");
+        }
+        {
+            // BIOS 設定：缺少標準的待生效資源或說明資料時仍顯示目前值，但只能讀取。
+            auto open=[&](int i){return authenticate(Node{argv[i],"Lab","127.0.0.1:"+to_string(18440+i),false},true,"Sensors","operator",getenv("BMC_LAB_ONETIME"),false);};
+            auto lab=open(1).configure(0,{},"");
+            check(lab.rows.size()==3&&lab.rows[0].name=="BootMode"&&lab.rows[0].current=="UEFI"&&lab.rows[0].choices.size()==2&&lab.result.empty());
+            check(lab.note.empty());
+            ofstream("deny.txt")<<"license";
+            string locked;
+            try{open(1).configure(0,{},"");}catch(const runtime_error& e){locked=e.what();}
+            check(locked=="The BMC needs a license for BIOS settings: HTTP 403 OemLicenseNotPassed at /redfish/v1/Systems/Host/Bios");
+            // 待生效資源在其他位置時只能讀取。
+            ofstream("deny.txt")<<"moved";
+            auto moved=open(1).configure(0,{},"");
+            check(moved.rows.size()==1&&moved.rows[0].choices.empty()&&moved.result=="Loaded, read only. These BIOS settings cannot be changed here.");
+            check(moved.note=="read only, 1 settings, pending /redfish/v1/Systems/Host/Bios/Elsewhere unreadable, ETag none, registry loaded");
+            // 待生效資源名稱為 SD 時，只有選項型且未標示唯讀的項目可以修改。
+            auto device=open(2);
+            auto odd=device.configure(0,{},"");
+            check(odd.rows.size()==9&&odd.result.empty());
+            check(odd.note=="editable 3 of 9, read only: Locked 1, No range 1, Not listed 1, Password 1, Text 1, Unmarked 1");
+            auto first=odd.rows[0];
+            check(first.title=="ACPI Sleep State"&&first.current=="ACPI001Enabled"&&first.pending=="ACPI001Enabled"&&first.labels.at(first.current)=="Enabled"&&first.choices.size()==2);
+            check(odd.rows[1].title=="Retry Count"&&odd.rows[1].current=="3"&&odd.rows[2].current=="True");
+            check(odd.rows[3].title=="Setup Password"&&odd.rows[3].current.empty()&&odd.rows[8].name=="Extra"&&odd.rows[8].current=="Raw");
+            const vector<string> reasons={"","","","Password","No range","Text","Locked","Unmarked","Not listed"};
+            for(size_t i=0;i<odd.rows.size();i++)check(odd.rows[i].why==reasons[i]&&editable06(odd.rows[i])==(i<3));
+            check(odd.rows[1].number&&odd.rows[1].low==1&&odd.rows[1].high==9&&odd.rows[1].step==2);
+            check(odd.rows[2].logical&&odd.rows[2].choices==vector<string>({"True","False"}));
+            auto fails=[&](const Option06& row,const string& value){
+                try{device.configure(0,row,value);}catch(const runtime_error&){return true;}
+                return false;
+            };
+            check(fails(first,"ACPI001Other")&&fails(first,"ACPI001Enabled")&&fails(odd.rows[1],"4")&&fails(odd.rows[1],"11")&&fails(odd.rows[1],"05")&&fails(odd.rows[1],"5x")&&fails(odd.rows[2],"true")&&fails(odd.rows[4],"5")&&fails(odd.rows[6],"True")&&fails(odd.rows[3],"x"));
+            ofstream("deny.txt")<<"value";
+            check(device.configure(0,first,"ACPI001Disabled").result=="Rejected: HTTP 400 PropertyValueNotInList");
+            auto done=device.configure(0,first,"ACPI001Disabled");
+            check(done.result=="Verified pending. No reboot sent."&&done.rows[0].pending=="ACPI001Disabled"&&done.rows[0].current=="ACPI001Enabled");
+            check(fails(first,"ACPI001Disabled")); // 舊的內容不能再送出
+            // 數字與布林值以原本的型別送出，再讀回核對。
+            done=device.configure(0,done.rows[1],"5");
+            check(done.result=="Verified pending. No reboot sent."&&done.rows[1].pending=="5"&&done.rows[1].current=="3");
+            done=device.configure(0,done.rows[2],"False");
+            check(done.result=="Verified pending. No reboot sent."&&done.rows[2].pending=="False"&&done.rows[2].current=="True");
+            check(done.rows[0].pending=="ACPI001Disabled"&&done.rows[1].pending=="5");
+            check(device.configure(0,done.rows[0],"ACPI001Enabled").rows[0].pending=="ACPI001Enabled");
+            auto raw=open(3).configure(0,{},"");
+            check(raw.rows.size()==3&&raw.rows[1].current=="3"&&raw.rows[2].name=="AdminPassword"&&raw.rows[2].current.empty());
+            check(raw.note=="read only, 3 settings, pending none, ETag none, registry Missing BIOS registry");
+            check(raw.result.rfind("Loaded, read only. The BMC did not provide setting names",0)==0);
+            string reason;
+            try{open(5).configure(0,{},"");}catch(const runtime_error& e){reason=e.what();}
+            check(reason.rfind("The BMC lists no BIOS settings.",0)==0);
+            try{open(4).configure(0,{},"");}catch(const runtime_error& e){reason=e.what();}
+            check(reason.rfind("The BMC did not return BIOS settings: HTTP 503",0)==0);
         }
         // 新安裝時，未安裝、停用與狀態代碼不得留下變更紀錄。
         auto batch=full;

@@ -120,7 +120,7 @@ void drawRows(){
         if(i==focusIndex)box(row,0,8,4,42,teal);
         label(row,16,19,v.name.substr(0,19));
         label(row,219,19,readingText(v));
-        label(row,340,19,v.measured()?v.state():tr(v.state()),hue(v.state()));
+        label(row,340,19,lang10::level(v.state()),hue(v.state()));
         lv_obj_set_clickable(row,true);
         lv_obj_add_event_cb(row,[](lv_event_t* e){
             focusIndex=reinterpret_cast<uintptr_t>(lv_event_get_user_data(e));dirty=true;feedback.clear();
@@ -141,16 +141,16 @@ void renderSensors(){
     auto& values=stream.latest;
     rowBox=nullptr;
     lv_obj_clean(monitor);
-    button(monitor,32,26,142,fromList?LV_SYMBOL_LEFT "   Monitoring":LV_SYMBOL_LEFT "   Overview",[](lv_event_t*){leaveSensors();});
+    button(monitor,32,26,142,LV_SYMBOL_LEFT "   "+tr(fromList?"Monitoring":"Overview"),[](lv_event_t*){leaveSensors();},false,false);
     label(monitor,202,30,"Sensors",ink,28);
     label(monitor,350,39,lang10::clip(selected.name,18),muted);
     bool live=devices.count(selected.uuid)&&devices.at(selected.uuid).sample && stream.error.empty();
-    button(monitor,830,26,110,to_string(period)+" s poll",[](lv_event_t*){
+    button(monitor,830,26,110,lang10::say("Every "+to_string(period)+" s"),[](lv_event_t*){
         period=period==5?10:period==10?30:period==30?1:5;
         for(auto& e:streams)e.second.due=0;
         dirty=true;
     });
-    button(monitor,954,26,130,string("Last ")+to_string(minutes[windowIndex])+" min",[](lv_event_t*){
+    button(monitor,954,26,130,lang10::say("Last "+to_string(minutes[windowIndex])+" min"),[](lv_event_t*){
         windowIndex=(windowIndex+1)%3;frozenEnd=0;dirty=true;
     });
     button(monitor,1098,26,150,"Export CSV",[](lv_event_t*){exportSensor();},true);
@@ -185,9 +185,9 @@ void renderSensors(){
     button(monitor,1114,76,134,"Latest",[](lv_event_t*){frozenEnd=0;dirty=true;});
     if(stream.error.empty()&&values.partial)label(monitor,34,86,"Sensor list incomplete",0xf7bf65);
     else if(!stream.error.empty()){
-        auto text=label(monitor,34,86,tr(stream.error)+(stream.reason.empty()?"":"   /   "+stream.reason),0xff747b);
+        auto text=label(monitor,34,86,lang10::say(stream.error)+(stream.reason.empty()?"":"   /   "+lang10::say(stream.reason)),0xff747b);
         lv_obj_set_size(text,800,36);lv_label_set_long_mode(text,LV_LABEL_LONG_MODE_DOTS);
-    }else label(monitor,34,86,live?"Redfish   /   "+selected.endpoint:"Saved readings  /  Sign in to resume polling",muted);
+    }else label(monitor,34,86,live?"Redfish   /   "+selected.endpoint:tr("Saved readings  /  Sign in to resume polling"),muted);
     if(values.empty()){label(monitor,36,160,live?"Waiting for the first sample...":"No saved readings",ink,20);return;}
     focusIndex=min(focusIndex,values.size()-1);
     auto list=listedSensors(values,showInactive);
@@ -211,15 +211,15 @@ void renderSensors(){
     auto data=s.measured()?rangeFor(s):Series{};
     if(frozenEnd){
         time_t ts=frozenEnd/1000;
-        char stamp[64];strftime(stamp,sizeof stamp,prefs::saved[prefs::Clock]?"Chart ends  %m-%d  %I:%M %p":"Chart ends  %m-%d  %H:%M",localtime(&ts));
-        label(monitor,584,88,stamp,0xf7bf65);
+        char stamp[64];strftime(stamp,sizeof stamp,prefs::saved[prefs::Clock]?"%m-%d  %I:%M %p":"%m-%d  %H:%M",localtime(&ts));
+        label(monitor,584,88,tr("Chart ends")+"  "+stamp,0xf7bf65);
     }
     Stats stats;
     for(auto& p:data)stats.add(p.value);
-    label(area,26,70,"MIN   "+show(stats.lo)+"       AVG   "+show(stats.mean())+"       MAX   "+show(stats.hi)+"       SAMPLES   "+to_string(stats.n),muted);
+    label(area,26,70,tr("MIN")+"   "+show(stats.lo)+"       "+tr("AVG")+"   "+show(stats.mean())+"       "+tr("MAX")+"   "+show(stats.hi)+"       "+tr("SAMPLES")+"   "+to_string(stats.n),muted);
     const Sensor* other=nullptr;
     for(auto& v:values) if(s.measured() && v.measured() && v.unit==s.unit && v.id!=s.id){other=&v;break;}
-    if(other) button(area,530,15,202,comparing?"Hide comparison":"Compare "+other->name.substr(0,12),[](lv_event_t*){comparing=!comparing;dirty=true;});
+    if(other) button(area,530,15,202,comparing?tr("Hide comparison"):tr("Compare")+" "+other->name.substr(0,12),[](lv_event_t*){comparing=!comparing;dirty=true;},false,false);
     Series extra;
     if(other&&comparing) extra=rangeFor(*other);
     Stats scale=stats;
@@ -273,9 +273,9 @@ void renderSensors(){
     auto controls=box(monitor,490,602,758,114,panel);
     label(controls,24,17,s.low?"LOCAL LIMITS   /   LOW":"LOCAL LIMITS   /   HIGH",muted);
     if(isfinite(s.lowWarn)||isfinite(s.lowCritical))
-        label(controls,315,17,"BMC LOW   "+show(s.lowWarn)+"   /   "+show(s.lowCritical),muted);
-    label(controls,24,64,"Warning   "+show(s.warn),0xf7bf65);
-    label(controls,315,64,"Critical   "+show(s.critical),0xff747b);
+        label(controls,315,17,tr("BMC LOW")+"   "+show(s.lowWarn)+"   /   "+show(s.lowCritical),muted);
+    label(controls,24,64,tr("Warning")+"   "+show(s.warn),0xf7bf65);
+    label(controls,315,64,tr("Critical")+"   "+show(s.critical),0xff747b);
     button(controls,175,52,45,"-",[](lv_event_t*){adjust(-1);});
     button(controls,230,52,45,"+",[](lv_event_t*){adjust(1);});
     button(controls,455,52,45,"-",[](lv_event_t*){adjust(-2);});
@@ -283,7 +283,7 @@ void renderSensors(){
     button(controls,592,52,142,"Reset limits",[](lv_event_t*){adjust(0);});
     // 讀值不變時，仍可由時間確認取樣持續進行。
     if(values.taken)label(monitor,490,726,tr("Last sample")+"   /   "+time11(values.taken),live?teal:muted);
-    label(monitor,34,749,feedback.empty()?to_string(prefs::days[prefs::saved[prefs::Retention]])+" days   /   Local limits only":feedback,muted);
+    label(monitor,34,749,lang10::say(feedback.empty()?to_string(prefs::days[prefs::saved[prefs::Retention]])+" days   /   Local limits only":feedback),muted);
 }
 void openSensors(){
     if(monitor||pending.valid())return;
@@ -347,6 +347,7 @@ void pollStreams(){
                 st.offline=true;st.error=e.what();st.reason=e.detail;
                 try{observe112(entry.first,nowMs(),false);}
                 catch(const exception& err){st.error+=" / "+string(err.what());}
+            }catch(const SampleHalted&){ // 登入已由使用者或其他操作結束
             }catch(const SampleError& e){
                 // 登入仍有效時略過這一輪。連續三輪被拒則停止，避免持續送出不被允許的請求。
                 if(e.retry&&++st.skipped<3)logSampling(entry.first,"Skipped: "+e.detail);
@@ -370,6 +371,6 @@ void pollStreams(){
     // 拖曳捲軸時先不重建畫面，放開後再更新。
     if(monitor&&dirty&&!listBar::held){
         try{renderSensors();}
-        catch(const exception& e){label(monitor,36,752,e.what(),0xff747b);}
+        catch(const exception& e){label(monitor,36,752,lang10::say(e.what()),0xff747b);}
     }
 }

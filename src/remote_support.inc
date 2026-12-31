@@ -1,5 +1,5 @@
 // 唯讀偵測遠端主控台、虛擬媒體與單次開機，只送出 GET。
-static rc::Report readRemoteSupport(Client& c,const Node& node,const atomic_bool& stop){
+static rc::Report readRemoteSupport(Client& c,const Node& node,const string& host,const atomic_bool& stop){
     if(!verifyRoot(node,c.lab))throw runtime_error("Device identity or TLS changed");
     rc::Report out;
     const auto until=chrono::steady_clock::now()+chrono::seconds(60);
@@ -17,15 +17,7 @@ static rc::Report readRemoteSupport(Client& c,const Node& node,const atomic_bool
         auto rank=[&](const string& s){return find(order.begin(),order.end(),s)-order.begin();};
         if(rank(state)>rank(f.state))f={state,detail};
     };
-    // 只接受列舉值，不顯示 BMC 的自由文字。
-    auto names=[](cJSON* list,vector<string>& all){
-        static const regex word("[A-Za-z0-9_.-]{1,32}");
-        cJSON* e=nullptr;
-        if(cJSON_IsArray(list))cJSON_ArrayForEach(e,list){
-            auto s=cJSON_GetStringValue(e);
-            if(s&&all.size()<16&&string(s)!="None"&&regex_match(s,word)&&find(all.begin(),all.end(),s)==all.end())all.push_back(s);
-        }
-    };
+    auto names=bootWords;
     auto join=[](const vector<string>& all){
         string text;
         for(auto& s:all)text+=(text.empty()?"":", ")+s;
@@ -82,6 +74,11 @@ static rc::Report readRemoteSupport(Client& c,const Node& node,const atomic_bool
             vector<string> targets;names(item(boot,"BootSourceOverrideTarget@Redfish.AllowableValues"),targets);
             if(!targets.empty())keep(out.boot,"Supported",join(targets));
             else if(item(boot,"BootSourceOverrideTarget"))keep(out.boot,"Options not listed");
+        });
+        // 只有一台主機時才讀取可設定的內容，包含待生效設定列出的來源。
+        if(!host.empty())attempt({&out.boot},[&]{
+            out.once=readBoot(c,host);
+            if(!out.once.options.empty())keep(out.boot,"Supported",join(out.once.options));
         });
     }catch(const Denied& e){throw runtime_error("The BMC denied access: "+e.detail);}
     if(out.media.state=="Supported"||out.media.state=="No standard insert action"){

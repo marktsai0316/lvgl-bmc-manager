@@ -3,6 +3,8 @@ namespace fixtureConfig113 {
 struct FakeDevice {Node node;string user;bool configure,remote;};
 struct FakePending {bool valid(){return false;}} pending;
 struct RemotePanel {Target configurationTarget;} remotePanel;
+Target checked08;
+void check08(const Target& t){checked08=t;}
 Scope scope;
 Node selected;
 map<string,FakeDevice> devices;
@@ -30,8 +32,10 @@ void test(){
     selected=devices.at("B").node;configure113();check(reads==0);
     selected=devices.at("A").node;configure113();
     check(reads==1&&target06.uuid=="A"&&target06.endpoint==selected.endpoint&&target06.account=="operator");
-    scope.lab=false;bool blocked=false;try{boot113();}catch(...){blocked=true;}
-    check(blocked&&section==0);
+    // 實機改到遠端主控台頁檢查同一台裝置。
+    scope.lab=false;boot113();
+    check(section==7&&checked08.uuid=="A"&&remotePanel.configurationTarget.uuid.empty());
+    section=0;
     scope.lab=true;boot113();
     check(section==7&&remotePanel.configurationTarget.uuid=="A");
     lv_obj_delete(note);cout<<"Configuration: scoped target and simulated boot routing OK"<<endl;

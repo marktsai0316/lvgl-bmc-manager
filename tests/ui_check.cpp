@@ -40,7 +40,7 @@ int main(int argc,char** argv){
         lv_display_flush_ready(d);});
     using namespace lang10;
     auto check=[](bool ok,int line=__builtin_LINE()){if(!ok)throw std::runtime_error("UI check failed "+to_string(line));};
-    check(detect("zh_Hant")=="zh-TW"&&detect("zh_CN")=="zh-CN"&&detect("fr")=="en-US");
+    check(detect("zh_Hant")=="zh-TW"&&detect("zh_CN")=="zh-CN"&&detect("fr")=="fr-FR"&&detect("fr_CA")=="fr-FR"&&detect("de")=="en-US"&&detect("frr")=="en-US");
     auto tmp=filesystem::temp_directory_path()/("ui-check-"+to_string(SDL_GetPerformanceCounter()));
     check(filesystem::create_directory(tmp));
     pref=tmp/"language.txt";
@@ -50,7 +50,7 @@ int main(int argc,char** argv){
     prefs::changes[prefs::Retention]=2;
     check(!prefs::save(prefs::changes));
     prefs::changes=prefs::saved;
-    prefs::changes[prefs::Language]=7;
+    prefs::changes[prefs::Language]=int(codes.size())+1;
     check(!prefs::save(prefs::changes));
     prefs::changes[prefs::Language]=2;
     check(prefs::save(prefs::changes));
@@ -72,6 +72,8 @@ int main(int argc,char** argv){
             for(auto c:wstring_convert<codecvt_utf8<char32_t>,char32_t>().from_bytes(value)){
                 lv_font_glyph_dsc_t d{};
                 if(!lv_font_get_glyph_dsc(font(14),&d,c,0)||d.is_placeholder)missing++;
+                // 重音字母須來自同一字型，不能落到中日韓字型。
+                if(id=="fr-FR"&&c<0x250&&d.resolved_font!=font(14)&&d.resolved_font!=fonts->accent[0])missing++;
             }
         }
         for(auto key:{"About","Power & groups","Events","Settings"})

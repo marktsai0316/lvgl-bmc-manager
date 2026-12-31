@@ -12,11 +12,126 @@ auto capture06=[&](const char* file){
        surface->pixels,surface->pitch)||SDL_SaveBMP(surface,file))throw runtime_error("Capture failed");
     SDL_FreeSurface(surface);
 };
+{
+    // 讀取失敗與整頁唯讀的原因都要顯示或記入稽核。
+    auto& call=devices.at(target06.uuid).configure;auto keep=call;
+    const string why="The BMC needs a license for BIOS settings: HTTP 403 OemLicenseNotPassed";
+    call=[why](int,Option06,string)->Config06{throw runtime_error(why);};
+    load06(0);wait06();
+    auto log=powerLogs(0).at(0);
+    if(powerMessage!=why||log[4]!="BIOS / Read"||log[5].rfind("Failed: "+why,0)!=0)return 320;
+    call=[](int,Option06,string){Config06 r;r.rows.push_back({"A","1"});r.result="Loaded, read only. These BIOS settings cannot be changed here.";r.note="read only, 1 settings";return r;};
+    load06(0);wait06();
+    if(snapshot06.rows.size()!=1||powerMessage.rfind("Loaded, read only.",0)!=0||powerLogs(0).at(0)[5].rfind("read only, 1 settings",0)!=0)return 321;
+    devices.at(target06.uuid).configure=keep;
+}
 load06(0);wait06();
 if(snapshot06.rows.size()!=3)return 70;
 auto stale06=snapshot06.rows.front();
 auto conf=devices.at(target06.uuid).configure;
 try{conf(0,stale06,"Invalid");return 71;}catch(const runtime_error&){}
+{
+    // 其他分頁與裝置清單也用捲軸。捲動後按鈕對應看得到的列，不會越積越多。
+    auto keep=snapshot06;auto area=area06;auto target=target06;
+    area06=1;index06=-1;snapshot06.rows.clear();
+    for(int i=0;i<25;i++){
+        Option06 r;
+        r.name=r.property="NET"+to_string(i);r.current="A";r.path="/x";r.etag="\"1\"";r.choices={"A","B"};
+        snapshot06.rows.push_back(r);
+    }
+    offset04=0;render04();
+    auto buttons=handlers.size(),rows=listActions06.size();
+    if(rows!=9)return 330;
+    if(!listBar::events||listBar::total!=25||string(lv_label_get_text(listPager06))!="1 - 9   /   25")return 330;
+    listBar::move(listBar::top+3);
+    if(offset04!=3||handlers.size()!=buttons||listActions06.size()!=rows||string(lv_label_get_text(listPager06))!="4 - 12   /   25")return 330;
+    listBar::move(99);
+    if(offset04!=16||handlers.size()!=buttons||listActions06.size()!=rows)return 330;
+    listActions06.back()();
+    if(index06!=24||offset04!=16)return 331;
+    render04();capture06("config-network-scroll.bmp");
+    if(offset04!=16||listBar::top!=16)return 331;
+    vector<string> added;
+    for(int i=0;i<14;i++){
+        auto d=devices.at(target.uuid);
+        auto id="zz-scroll-"+to_string(10+i);
+        d.node.uuid=id;devices[id]=d;added.push_back(id);
+    }
+    target06={};index06=-1;offset04=0;render04();
+    if(!listBar::events||listBar::total!=int(devices.size())||listBar::last()!=int(devices.size())-9)return 332;
+    listBar::move(99);
+    capture06("config-devices-scroll.bmp");
+    if(offset04!=listBar::last())return 332;
+    for(auto& id:added)devices.erase(id);
+    // 裝置變少後，捲動位置要退回有效範圍。
+    render04();
+    if(offset04||listBar::events!=(devices.size()>9))return 332;
+    snapshot06=keep;area06=area;target06=target;index06=-1;offset04=0;render04();
+}
+{
+    // 項目多時以捲軸瀏覽，唯讀項目沒有編輯按鈕，選項顯示名稱而不是代碼。
+    auto keep=snapshot06;
+    snapshot06.rows.clear();
+    for(int i=0;i<40;i++){
+        Option06 r{"SET"+to_string(i),"SET"+to_string(i)+"On","","/x","\"1\"","SET"+to_string(i),"Pending until host restart"};
+        r.title="Setting "+to_string(i);r.labels[r.current]="On";
+        if(i==12)r.choices={r.current,"SET12Off"};
+        snapshot06.rows.push_back(r);
+    }
+    render04();
+    auto text=[](int row,int cell){return string(lv_label_get_text(lv_obj_get_child(lv_obj_get_child(biosBox,row),cell)));};
+    if(!listBar::events||lv_obj_get_child_count(biosBox)!=9||text(0,0)!="Setting 0"||text(0,1)!="On"||text(0,2)!="-"||text(0,3)!=tr("Read only"))return 317;
+    listBar::move(5);
+    if(offset04!=5||text(0,0)!="Setting 5"||string(lv_label_get_text(biosPager))!="6 - 14   /   40")return 318;
+    lv_obj_send_event(lv_obj_get_child(lv_obj_get_child(biosBox,7),3),LV_EVENT_CLICKED,nullptr);
+    if(index06!=12||proposed06!="SET12Off")return 319;
+    render04();capture06("config-bios-scroll.bmp");
+    if(offset04!=5||listBar::top!=5)return 319;
+    {
+        // 新值以下拉選單挑選：展開時不重畫，滾輪可捲動，Esc 收合。
+        auto& r=snapshot06.rows.at(12);
+        for(int i=0;i<40;i++)r.choices.push_back("SET12Level"+to_string(i));
+        r.labels["SET12Level3"]="Level three with a very long display name";
+        render04();
+        if(!valueMenu06||lv_dropdown_get_option_count(valueMenu06)!=42||lv_dropdown_get_selected(valueMenu06)!=1)return 322;
+        lv_dropdown_open(valueMenu06);lv_obj_update_layout(lv_screen_active());
+        auto open=valueMenu06;auto list=lv_dropdown_get_list(open);
+        lv_area_t a;lv_obj_get_coords(list,&a);
+        if(!menuOpen05()||a.y1<0||a.y2>=lv_obj_get_height(lv_screen_active()))return 323;
+        auto from=lv_obj_get_scroll_y(list);scrollMenu05(-2);
+        if(lv_obj_get_scroll_y(list)<=from)return 323;
+        powerDirty=true;tickPower();
+        if(valueMenu06!=open||!menuOpen05())return 323;
+        capture06("config-value-menu.bmp");
+        SDL_Event esc{};esc.type=SDL_KEYDOWN;esc.key.keysym.sym=SDLK_ESCAPE;powerKey(esc);
+        if(menuOpen05())return 324;
+        lv_dropdown_set_selected(valueMenu06,5);lv_obj_send_event(valueMenu06,LV_EVENT_VALUE_CHANGED,nullptr);
+        if(proposed06!="SET12Level3")return 324;
+        render04();
+        lv_point_t wide;lv_text_get_size(&wide,lv_dropdown_get_text(valueMenu06),lang10::font(14),0,0,LV_COORD_MAX,LV_TEXT_FLAG_NONE);
+        if(wide.x>234||lv_dropdown_get_selected(valueMenu06)!=5)return 324;
+        index06=-1;render04();if(valueMenu06||menuOpen05())return 324;
+        // 數字以文字欄輸入，超出範圍或間隔不符時不能送出。
+        auto& n=snapshot06.rows.at(10);
+        n.etag=r.etag;n.current="10";n.pending="10";n.choices.clear();n.number=true;n.low=0;n.high=100;n.step=5;
+        snapshot06.rows.at(11).why="Locked";snapshot06.rows.at(9).why="Unmarked";
+        choose06(10);render04();
+        if(valueMenu06||proposed06!="10"||powerMessage.find("0 - 100")==string::npos)return 325;
+        if(text(6,3)!=tr("Locked")||text(4,3)!=tr("Unmarked"))return 325;
+        for(auto bad:{"","10","abc","12","105","-5","015","1.5","99999999999999999999"}){
+            proposed06=bad;
+            try{review06();return 326;}catch(const runtime_error&){}
+            if(reviewMode06)return 326;
+        }
+        proposed06="15";render04();capture06("config-number.bmp");
+        review06();if(!reviewMode06)return 326;
+        render04();capture06("config-number-review.bmp");
+        if(listBar::events)return 326; // 檢查變更時不能捲動清單
+        reviewMode06=false;editing=nullptr;index06=-1;render04();
+    }
+    listBar::move(99);if(offset04!=31)return 318;
+    reset06();snapshot06=keep;render04();if(listBar::events)return 317;
+}
 choose06(0);review06();render04();capture06("review.bmp");
 try{apply06();return 72;}catch(const runtime_error&){}
 confirm06="APPLY";apply06();wait06();
@@ -137,8 +252,14 @@ capture06("accounts.bmp");
         render04();lv_obj_update_layout(host04);
         struct Spot{lv_area_t at;string text;};
         vector<Spot> spots;
+        // 清單的列在自己的容器內，一併檢查。
+        vector<lv_obj_t*> all;
         for(uint32_t i=0;i<lv_obj_get_child_count(host04);i++){
             auto o=lv_obj_get_child(host04,int(i));
+            if(section!=5||reviewMode06||o!=listBox06){all.push_back(o);continue;}
+            for(uint32_t j=0;j<lv_obj_get_child_count(o);j++)all.push_back(lv_obj_get_child(o,int(j)));
+        }
+        for(auto o:all){
             bool isLabel=lv_obj_check_type(o,&lv_label_class);
             if(!isLabel&&!lv_obj_get_child_count(o))continue;
             auto l=isLabel?o:lv_obj_get_child(o,0);
@@ -151,7 +272,7 @@ capture06("accounts.bmp");
             if(!isLabel&&lv_obj_get_width(l)>lv_obj_get_width(o)-10)bad+=where+" button: "+text+"\n";
             // 沒有對應裝置資料的固定文字不能被截斷。
             if(isLabel&&text.find(" / ")==string::npos&&text.find("/redfish")==string::npos&&lv_label_get_long_mode(l)==LV_LABEL_LONG_MODE_DOTS&&
-               width(text,14)>lv_obj_get_width(l))bad+=where+" truncated: "+text+"\n";
+               width(text,14)>lv_obj_get_width(l)*max(1,int(lv_obj_get_height(l))/18))bad+=where+" truncated: "+text+"\n";
             lv_area_t frame;lv_obj_get_coords(host04,&frame);
             if(spot.at.x2>frame.x2+1)bad+=where+" outside: "+text+"\n";
             for(auto& other:spots)if(spot.at.x1<=other.at.x2&&other.at.x1<=spot.at.x2&&spot.at.y1+4<=other.at.y2&&other.at.y1+4<=spot.at.y2)
@@ -198,7 +319,17 @@ capture06("accounts.bmp");
             powerMessage="The BMC denied access: HTTP 401";inspect(id+" remote denied");
             if(id!="en-US"&&say06(powerMessage)==powerMessage)return 306;
             powerMessage.clear();
-            support08.found={{"Supported","KVMIP"},{"No permission or license",""},{"Supported","Pxe, Cd, Usb, Hdd, BiosSetup"}};
+            // 單次開機：目前設定、選項、確認與各種結果。
+            for(auto result:{"Verified: x","Accepted: not verified","Unknown: timeout","Rejected: HTTP 400 PropertyValueNotInList","Skipped: state changed","Skipped: permanent override","Skipped: already set","Skipped: unsupported"}){
+                powerMessage=bootNote08(result,"Pxe");inspect(id+" boot "+result);
+                if(id!="en-US"&&say06(powerMessage)==powerMessage)return 307;
+            }
+            powerMessage.clear();
+            support08.found.once={"/redfish/v1/Systems/Host","Continuous","Pxe","UEFI",rc::choices};inspect(id+" boot permanent");
+            support08.found.once.enabled="Once";
+            for(auto& choice:rc::choices){support08.found.once.target=support08.review=choice;inspect(id+" boot "+choice);}
+            support08.found={{"Supported","KVMIP"},{"No permission or license",""},{"Supported","Pxe, Cd, Usb, Hdd, BiosSetup"},{"/redfish/v1/Systems/Host","Once","Cd","UEFI",rc::choices}};
+            support08.review="Pxe";powerMessage="Review the target and change before confirming.";
             inspect(id+" remote support");capture06(("remote-"+id+"-support.bmp").c_str());leaveSupport08();
             scope.lab=true;powerMessage="Choose a signed-in device.";
             inspect(id+" remote devices");
@@ -226,7 +357,27 @@ capture06("accounts.bmp");
                 hardware15.found.items.push_back({kind,kind+" "+to_string(n+1),"Lab Systems","LM-64G","LAB-101","32 cores, 64 threads, 3800 MHz",n?"Warning":"OK","Enabled"});
             hardware15.found.partial=true;inspect(id+" inventory");
             if(string(lv_label_get_text(lv_obj_get_child(lv_obj_get_child(box15,0),6)))!="OK")return 297;capture06(("inventory-"+id+".bmp").c_str());
-            swap(shown,hardware15);navigate04(5);
+            swap(shown,hardware15);
+            // 事件、群組、稽核與韌體頁。
+            auto scan=[&](const string& where){inspect(where);rawText(powerPanel,where,bad);wideText(powerPanel,where,bad);};
+            auto closed=devices.at(home.uuid).power;auto feedState=eventStatus;
+            for(auto level:{"Critical","Warning","OK"})saveNotice(home.uuid,{string("lang")+level,string("lang")+level,level,string("Fan 1   ")+level,"Sensor",""},nowMs());
+            navigate04(4);eventStatus="12 events cleared from this list. BMC logs unchanged.";scan(id+" events");capture06(("events-"+id+".bmp").c_str());
+            if(id!="en-US"&&lang10::say(eventStatus)==eventStatus)return 329;
+            eventStatus="Records saved: 12   /   events-1.csv";scan(id+" events saved");
+            openedEvent=shownEvents.at(0);render04();rawText(powerPanel,id+" event",bad);capture06(("event-"+id+".bmp").c_str());openedEvent.clear();
+            openClear05();render04();lv_obj_update_layout(powerPanel);rawText(powerPanel,id+" clear",bad);wideText(powerPanel,id+" clear",bad);closeClear05();
+            eventTerm="no such event";scan(id+" events empty");eventTerm.clear();eventStatus=feedState;
+            navigate04(1);powerMessage.clear();scan(id+" groups");capture06(("groups-"+id+".bmp").c_str());
+            for(auto& [action,result]:map<string,string>{{"Indicator LED Blinking","Verified: Lit > Blinking"},{"Sensor sampling","Stopped: HTTP 403 at /redfish/v1/Chassis; session check HTTP 403 after 31 s; after 12 rounds, 60 s"},
+                {"Boot once Pxe","Accepted: not verified"},{"Accounts / Add operator2","Verified by readback."},{"PowerCycle","Skipped: already off"},{"Clear events","3 events / All / All time"},{"BIOS / Read","editable 5 of 9, read only: Locked 2, Text 2"},
+                {"Firmware BMC 1.2","Failed: version is still 1.1"},{"Remove certificate trust","Removed: AA:BB"},{"BMC Reset","Unknown: worker error"}})logPower(1,home,action,result);
+            navigate04(3);scan(id+" audit");capture06(("audit-"+id+".bmp").c_str());
+            if(id!="en-US"&&(outcome04("Verified: Lit > Blinking / me").rfind("Verified",0)==0||action04("Accounts / Add operator2").find("Add")!=string::npos||
+               outcome04("Stopped: timeout at /x; after 12 rounds, 60 s / me").find("rounds")!=string::npos))return 329;
+            navigate04(6);support07.open=true;leave07();scan(id+" firmware");capture06(("firmware-"+id+".bmp").c_str());
+            support07.open=false;scan(id+" firmware lab");
+            navigate04(5);
         }
         area06=0;
         if(say06("Rejected: HTTP 400 X").find("HTTP 400 X")==string::npos||(id!="en-US"&&say06("Verified by readback.   more")=="Verified by readback.   more"))return 267;
@@ -236,6 +387,7 @@ capture06("accounts.bmp");
             (text.rfind("Accepted",0)==0||text.rfind("Unknown result",0)==0||text.rfind("Unverified",0)==0||text.rfind("Verified",0)==0||
              text.rfind("Only differing",0)==0||text.rfind("Check the device,",0)==0||text.rfind("The account",0)==0||text.rfind("The change is",0)==0||text.find("Mix letter case")!=string::npos))bad+=id+" message: "+text+"\n";
     }
+    clearEvents("Fan 1   ","","All",0,newestEvent(),"");
     kept.push_back(move(lang10::fonts));
     if(!lang10::load("en-US"))return 268;
     reset06();powerMessage.clear();render04();
@@ -447,8 +599,41 @@ if(powerMessage!="Verified by readback."||clockGap06(snapshot06.rows.at(0).info)
                 if(port!="18443"&&port!="18444")continue;
                 atomic_bool halt{false};
                 auto r=authenticate(n,true,"Lab","operator",labCode(),false).remoteSupport(halt);
-                if(port=="18443"&&(r.console.state!="Disabled on the BMC"||r.media.state!="No permission or license"||r.boot.state!="Not reported"))return 304;
-                if(port=="18444"&&(r.console.state!="Not reported"||r.media.state!="Not reported"||r.boot.state!="Not reported"))return 305;
+                if(port=="18443"&&(r.console.state!="Disabled on the BMC"||r.media.state!="No permission or license"||r.boot.state!="Supported"||r.boot.detail!="Pxe, Cd, Usb, Hdd, BiosSetup, UefiBootNext"))return 304;
+                if(port=="18444"&&(r.console.state!="Not reported"||r.media.state!="Not reported"||r.boot.state!="Options not listed"||!r.once.options.empty()))return 305;
+            }
+            // 單次開機：未確認不送出，成功後讀回，再清除。
+            auto wait=[]{while(support08.write.valid()){pollBoot08();SDL_Delay(5);}};
+            auto& home=targets.front();
+            scope.lab=false;probe(home);
+            bool blocked=false;try{setBoot08();}catch(const runtime_error&){blocked=true;}
+            if(!blocked||support08.write.valid())return 308;
+            support08.review="Pxe";setBoot08();
+            if(leavePage11(3)||!support08.write.valid())return 308;
+            wait();
+            if(powerMessage!="Boot once set. It applies to the next host boot."||support08.found.once.enabled!="Once"||support08.found.once.target!="Pxe"||!support08.review.empty())return 309;
+            if(powerLogs(0)[0][4]!="Boot once Pxe"||powerLogs(0)[0][5].rfind("Verified: Disabled > Once Pxe",0)!=0||powerLogs(0)[1][5].rfind("Dispatching",0)!=0)return 310;
+            // 畫面內容過期時不送出。
+            auto stale=support08.found.once;stale.target="Cd";
+            if(devices.at(home.uuid).setBoot(stale,"Usb").result!="Skipped: state changed")return 311;
+            if(devices.at(home.uuid).setBoot(support08.found.once,"Hdd").result!="Skipped: unsupported")return 311;
+            if(devices.at(home.uuid).setBoot(support08.found.once,"Pxe").result!="Skipped: already set")return 311;
+            support08.review="Disabled";setBoot08();wait();
+            if(powerMessage!="Boot once cleared."||support08.found.once.enabled!="Disabled")return 312;
+            leaveSupport08();scope.lab=true;
+            rc::Boot fixed{"/x","Continuous","Pxe","",{"Pxe"}};
+            if(rc::refuse(fixed,fixed,"Pxe")!="Skipped: permanent override"||rc::refuse(fixed,fixed,"Disabled")!="Skipped: permanent override")return 313;
+            // 寫入待生效設定：ETag 過期時重讀再送一次，拒絕與未生效分開回報。
+            for(auto n:report.nodes)if(n.endpoint.substr(n.endpoint.size()-5)=="18443"){
+                atomic_bool halt{false};
+                auto device=authenticate(n,true,"Lab","operator",labCode(),false);
+                auto seen=device.remoteSupport(halt).once;
+                auto done=device.setBoot(seen,"BiosSetup");
+                if(seen.path!="/redfish/v1/Systems/Host/SD"||done.result!="Verified: Disabled > Once BiosSetup"||done.now.target!="BiosSetup")return 314;
+                auto failed=device.setBoot(done.now,"Hdd"),ignored=device.setBoot(done.now,"Cd");
+                if(failed.result!="Rejected: HTTP 400 PropertyValueNotInList"||ignored.result!="Accepted: not verified")return 315;
+                if(device.setBoot(done.now,"Disabled").result!="Verified: Once BiosSetup > Disabled")return 316;
+                endSession(device);if(device.setBoot)return 316;
             }
         }
         press(14);

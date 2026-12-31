@@ -141,6 +141,7 @@ def hardware_links(n,parent):
         if rest and '/' not in rest:found[rest]={'@odata.id':path}
     return found
 manager_uri='/redfish/v1/Managers/BMC'
+boot_uri=system_uri+'/SD'
 reset_uri=system_uri+'/Actions/ComputerSystem.Reset'
 bmc_uri=manager_uri+'/Actions/Manager.Reset'
 def capabilities(server):
@@ -357,6 +358,10 @@ class Service(http.server.BaseHTTPRequestHandler):
         if self.path != path:
             return self.send_error(404)
         audit('login')
+        flag=Path('deny.txt')
+        if cfg.get('sensor_cases') and flag.exists() and flag.read_text()=='login':
+            flag.unlink()
+            return self.denied(403,'InsufficientPrivilege')
         size=int(self.headers.get('Content-Length','0'))
         if not 0<size<4096:
             return self.send_error(400)
@@ -418,7 +423,11 @@ class Service(http.server.BaseHTTPRequestHandler):
         mode=flag.read_text()
         if mode!='always':flag.unlink()
         if mode=='session':del sessions[self.headers['X-Auth-Token']]
-        if mode=='busy':self.denied(503,'ServiceTemporarilyUnavailable')
+        # blocked:N 表示接下來 N 次查詢登入狀態也回 403，之後恢復。
+        if mode.startswith('blocked:'):
+            self.server.blocked=int(mode[8:])
+            self.denied(403,'InsufficientPrivilege')
+        elif mode=='busy':self.denied(503,'ServiceTemporarilyUnavailable')
         elif mode=='always':self.denied(403,'InsufficientPrivilege')
         else:self.denied(401,'NoValidSession')
         return True
@@ -476,9 +485,43 @@ class Service(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
     def update_case(self):
         return cfg.get('update_cases',{}).get(str(self.server.server_port-cfg['base']),'')
+    def bios_case(self,bios,registry):
+        """BIOS 讀取回歸情境：2 為非標準位置與大型說明檔，3 沒有說明資料，5 沒有設定值，1 可由 deny.txt 改為授權不足。"""
+        n=self.server.server_port-cfg['base']
+        flag=Path('deny.txt')
+        if n==1 and self.path==bios and flag.exists() and flag.read_text()=='moved':
+            flag.unlink()
+            return {'Attributes':{'BootMode':'UEFI'},'AttributeRegistry':'LabBios','@Redfish.Settings':{'SettingsObject':{'@odata.id':bios+'/Elsewhere'}}}
+        if n==1 and self.path==bios and flag.exists() and flag.read_text()=='license':
+            flag.unlink()
+            return 403
+        if n==5 and self.path==bios:return {'Attributes':{},'AttributeRegistry':'LabBios'}
+        if n==3 and self.path==bios:return {'Attributes':{'BootMode':'UEFI','Retry':3,'AdminPassword':'hidden-value'}}
+        if n!=2:return None
+        values={'ACPI001':'ACPI001Enabled','Retry':3,'Quiet':True,'Secret':'hidden-value','Loose':4,'Note':'Memo','Fixed':False,'Plain':'A','Internal':'x','Extra':'Raw'}
+        file=registry+'/LabRegistry.1.0.0.json'
+        if self.path==bios:return {'Attributes':values,'AttributeRegistry':'LabRegistry','@Redfish.Settings':{'SettingsObject':{'@odata.id':bios+'/SD'}}}
+        if self.path==bios+'/SD':
+            # 第一次讀回仍是舊值，用來確認會稍候再讀。
+            late=self.server.config.pop('bios_late',None)
+            return {'Attributes':{'ACPI001':late or self.server.config['pending'].get('ACPI001','ACPI001Enabled'),
+                **{key:self.server.config['pending'].get(key,values[key]) for key in ('Retry','Quiet')}}}
+        if self.path==registry:return {'Members':[{'@odata.id':registry+'/Base.1.5.0'},{'@odata.id':file}]}
+        if self.path==file:return {'Id':'LabRegistry','Location':[{'Language':'zh','Uri':registry+'/missing'},{'Language':'en-US','Uri':file+'/en'}]}
+        if self.path==file+'/en':
+            choice={'AttributeName':'ACPI001','DisplayName':'ACPI Sleep State','Type':'Enumeration','ReadOnly':False,'HelpText':'long '*160000,
+                'Value':[{'ValueName':'ACPI001'+v,'ValueDisplayName':v} for v in ('Enabled','Disabled')]}
+            return {'RegistryEntries':{'Attributes':[choice,{'AttributeName':'Retry','DisplayName':'Retry Count','Type':'Integer','ReadOnly':False,'LowerBound':1,'UpperBound':9,'ScalarIncrement':2},
+                {'AttributeName':'Quiet','DisplayName':'Quiet Boot','Type':'Boolean','ReadOnly':False},
+                {'AttributeName':'Secret','DisplayName':'Setup Password','Type':'Password'},{'AttributeName':'Loose','Type':'Integer','ReadOnly':False},{'AttributeName':'Note','Type':'String','ReadOnly':False},
+                {'AttributeName':'Fixed','Type':'Boolean','ReadOnly':True},{'AttributeName':'Plain','Type':'Enumeration','Value':[{'ValueName':'A'},{'ValueName':'B'}]},
+                {'AttributeName':'Internal','Type':'String','Hidden':True},{'AttributeName':'Absent','Type':'String'}]}}
     def config_resource(self):
         state=self.server.config
         bios=system_uri+'/Bios'
+        if cfg.get('sensor_cases'):
+            found=self.bios_case(bios,'/redfish/v1/Registries')
+            if found is not None:return found
         net=manager_uri+'/EthernetInterfaces'
         if self.path==manager_uri+'/NetworkProtocol':
             return {'Id':'NetworkProtocol','NTP':{'ProtocolEnabled':self.server.config['ntp'],'NTPServers':self.server.config['servers'],'Port':123}}
@@ -551,11 +594,34 @@ class Service(http.server.BaseHTTPRequestHandler):
                 audit(f'led {self.server.server_port} {value}')
                 self.send_response(204)
                 return self.end_headers()
-            if self.path==system_uri:
+            if self.path==boot_uri and self.server.server_port-cfg['base']==3:
+                # 第一次寫入時 ETag 已過期。Hdd 拒絕，Cd 接受但不生效。
+                if not state.get('booted'):
+                    state['booted']=True;state['rev']+=1
+                    return self.send_error(412)
+                boot=payload.get('Boot',{})
+                if boot.get('BootSourceOverrideTarget')=='Hdd':return self.denied(400,'PropertyValueNotInList')
+                if boot.get('BootSourceOverrideTarget')!='Cd':state['boot']=boot.get('BootSourceOverrideTarget','')
+            elif self.path==system_uri and payload=={'Boot':{'BootSourceOverrideEnabled':'Disabled'}}:
+                if not self.allowed08():return self.send_error(403)
+                state['boot']=''
+            elif self.path==system_uri:
                 if not self.allowed08():return self.send_error(403)
                 target=payload.get('Boot',{}).get('BootSourceOverrideTarget')
                 if target not in ('Cd','Usb','Pxe') or payload!={'Boot':{'BootSourceOverrideTarget':target,'BootSourceOverrideEnabled':'Once'}}:return self.send_error(400)
                 state['boot']=target
+            elif cfg.get('sensor_cases') and self.path==system_uri+'/Bios/SD' and self.server.server_port==cfg['base']+2:
+                if set(payload)!={'Attributes'} or len(payload['Attributes'])!=1:return self.send_error(400)
+                key,value=next(iter(payload['Attributes'].items()))
+                # 型別不符時拒絕，數字和布林值不能以文字送出。
+                kind={'ACPI001':str,'Retry':int,'Quiet':bool}.get(key)
+                if type(value) is not kind:return self.denied(400,'PropertyValueTypeError')
+                flag=Path('deny.txt')
+                if flag.exists() and flag.read_text()=='value':
+                    flag.unlink()
+                    return self.denied(400,'PropertyValueNotInList')
+                if key=='ACPI001':state['bios_late']=state['pending'].get(key,'ACPI001Enabled')
+                state['pending'][key]=value
             elif self.path==system_uri+'/Bios/Settings':
                 key,value=next(iter(payload['Attributes'].items()))
                 if value not in {'BootMode':['UEFI','Legacy'],'HyperThreading':['Enabled','Disabled'],'SerialConsole':['Enabled','Disabled']}.get(key,[]):return self.send_error(400)
@@ -614,7 +680,13 @@ class Service(http.server.BaseHTTPRequestHandler):
             audit('config '+self.path)
         self.send_response(204)
         self.end_headers()
+    def boot_state(self):
+        boot=self.server.config['boot']
+        return {'BootSourceOverrideTarget':boot or 'None','BootSourceOverrideEnabled':'Once' if boot else 'Disabled','BootSourceOverrideMode':'UEFI'}
     def do_GET(self):
+        if self.path.startswith(path+'/') and getattr(self.server,'blocked',0):
+            self.server.blocked-=1
+            return self.denied(403,'InsufficientPrivilege')
         slots=(system_uri if self.server.server_port-cfg['base']==2 else manager_uri)+'/VirtualMedia'
         if self.path in (slots,slots+'/CD1') and self.server.server_port-cfg['base']<4 and not cfg.get('sensor_cases'):
             if not self.session():return self.send_error(401)
@@ -623,6 +695,10 @@ class Service(http.server.BaseHTTPRequestHandler):
             if self.path==slots:return self.respond({'Members':[{'@odata.id':slots+'/CD1'}],'Members@odata.count':1})
             insert={'#VirtualMedia.InsertMedia':{'target':slots+'/CD1/Actions/VirtualMedia.InsertMedia','TransferProtocolType@Redfish.AllowableValues':['HTTPS','NFS']}}
             return self.respond({'Id':'CD1','Name':'Virtual CD','MediaTypes':['CD','DVD'],'Inserted':False,'Actions':insert if n==1 else {}})
+        if self.path==boot_uri and self.server.server_port-cfg['base']==3 and not cfg.get('sensor_cases'):
+            if not self.session():return self.send_error(401)
+            state=self.server.config
+            with state['lock']:return self.respond({'Boot':dict(self.boot_state(),**{'BootSourceOverrideTarget@Redfish.AllowableValues':['None','Pxe','Cd','Usb','Hdd','BiosSetup','UefiBootNext']})},'"%d"'%state['rev'])
         if self.path==media_uri:
             if not self.session() or not self.allowed08():return self.send_error(403)
             state=self.server.config
@@ -669,6 +745,7 @@ class Service(http.server.BaseHTTPRequestHandler):
         resource=self.config_resource()
         if resource is not None:
             if not self.session():return self.send_error(401)
+            if resource==403:return self.denied(403,'OemLicenseNotPassed')
             return self.respond(dict(resource,**{'@odata.etag':'"%d"'%self.server.config['rev']}))
         if self.path.startswith(path+'/'):
             found=self.session()
@@ -690,6 +767,10 @@ class Service(http.server.BaseHTTPRequestHandler):
                 with state['lock']:
                     extra={'Boot':{'BootSourceOverrideTarget':state['boot'],'BootSourceOverrideEnabled':'Once' if state['boot'] else 'Disabled',
                         'BootSourceOverrideTarget@Redfish.AllowableValues':['Cd','Usb','Pxe']},'@odata.etag':'"%d"'%state['rev']} if self.remote08() else {}
+                # 第 3 台只在待生效設定列出來源，第 4 台沒有列出。
+                if n in (3,4) and not cfg.get('sensor_cases'):
+                    extra={'Boot':self.boot_state(),'@odata.etag':'"%d"'%state['rev']}
+                    if n==3:extra['@Redfish.Settings']={'SettingsObject':{'@odata.id':boot_uri}}
                 led={'IndicatorLED':self.led()}
                 if cfg.get('sensor_cases') and self.server.server_port==cfg['base']+5:led={'LocationIndicatorActive':self.led()=='Lit'}
                 parts={} if cfg.get('sensor_cases') else {**hardware_links(n,system_uri),**console_links(n,system_uri)}

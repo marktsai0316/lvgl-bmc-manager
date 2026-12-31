@@ -96,6 +96,54 @@ for(auto& item:plans)if(item.second.enabled)return 49;
         return false;
     };
     capture06("groups.bmp");
+    {
+        // 電源控制、韌體與硬體清單的連線狀態一致，未登入時顯示原因。
+        function<bool(lv_obj_t*,const string&)> shows=[&](lv_obj_t* o,const string& s){
+            if(lv_obj_check_type(o,&lv_label_class)&&lv_label_get_text(o)==s)return true;
+            for(uint32_t i=0;i<lv_obj_get_child_count(o);i++)if(shows(lv_obj_get_child(o,i),s))return true;
+            return false;
+        };
+        int before=section;
+        auto& d=devices.at(targets.back().uuid);
+        auto keep=d.power;auto nodes=report.nodes;auto state=lastPower[d.node.uuid];
+        // 前面的測試已登出裝置，這裡自行準備可用與未登入兩種狀態。
+        d.power=[](auto&&...){return PowerResult{};};report.nodes={d.node};lastPower[d.node.uuid]="On";
+        leave15();leave07(); // 硬體清單與韌體頁回到選擇裝置的畫面
+        bool opened=support07.open;support07.open=true;
+        // 遠端主控台在模擬與實機模式的裝置清單也一樣。
+        auto consoles=[&](const char* want){
+            bool lab=scope.lab,ok=true;
+            for(bool mode:{true,false}){
+                scope.lab=mode;remotePanel=RemotePanel{};support08.target={};
+                navigate04(7);render04();ok=ok&&shows(powerPanel,tr(want))&&!shows(powerPanel,tr("Not signed in"));
+                if(!mode)capture06(want==string("Ready")?"remote-session-ready.bmp":"remote-session.bmp");
+            }
+            scope.lab=lab;return ok;
+        };
+        // 已納管裝置清單使用相同的內容。
+        auto listed=[&](const char* want){
+            for(auto& r:dash11::snapshot11())if(r.node.uuid==d.node.uuid)return r.state==want;
+            return false;
+        };
+        if(!listed("Ready"))return 328;
+        if(!consoles("Ready"))return 333;
+        for(int page:{0,6,8}){navigate04(page);render04();if(!shows(powerPanel,tr("Ready"))||shows(powerPanel,tr("On"))!=(page==0))return 327;}
+        navigate04(0);render04();capture06("config-power-ready.bmp");
+        d.power=nullptr;
+        if(!listed("Skipped: sign in required"))return 328;
+        if(!consoles("Skipped: sign in required"))return 333;
+        for(int page:{0,6,8}){navigate04(page);render04();if(!shows(powerPanel,tr("Skipped: sign in required"))||shows(powerPanel,tr("Unavailable")))return 327;}
+        navigate04(0);render04();capture06("config-power-session.bmp");
+        navigate04(6);render04();capture06("config-firmware-session.bmp");
+        {
+            auto was=dash11::view;
+            closePower04();dash11::view=dash11::InventoryView;arrange11();dash11::render();
+            capture06("config-managed-session.bmp");
+            dash11::view=was;dash11::render();openPower();
+        }
+        support07.open=opened;
+        d.power=keep;report.nodes=nodes;lastPower[d.node.uuid]=state;navigate04(before);render04();
+    }
     if(!shows("DEVICE")||!shows(displayName(devices.at(targets.back().uuid))))return 183;
     first.alias=u8"機房 A";render04();
     if(!shows(first.alias)||shows(first.node.name))return 183;

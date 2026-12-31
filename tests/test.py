@@ -48,10 +48,12 @@ def check_texts():
     """裝置設定頁與其錯誤訊息都要有翻譯。清單列出只寫入稽核或只用於比對的文字。"""
     root=Path(__file__).resolve().parents[1]
     words=json.loads((root/'resources/languages/en-US.json').read_text(encoding='utf-8'))
-    internal={'Rejected: ','Dispatching: ','Accounts / Delete ','Accounts / Add ','Network / Static IPv4','Disabled, not deleted: ','Accepted, but','Unknown result',
-        'Accepted, but the role or state differs. Reload and check.','BIOS   /   ','DHCP   ','Remote ','HTTP 4','HTTP 401','HTTP 404','Rejected: HTTP 400','HTTP 405','HTTP 501','HTTP 412'}
+    internal={'Failed: ','Rejected: ','Dispatching: ','Accounts / Delete ','Accounts / Add ','Network / Static IPv4','Disabled, not deleted: ','Accepted, but','Unknown result',
+        'Accepted, but the role or state differs. Reload and check.','BIOS   /   ','DHCP   ','Remote ','HTTP 4','HTTP 401','HTTP 404','Once ','Unknown: ','Verified: ','Skipped: unsupported','Skipped: identity or TLS','Skipped: preflight failed','Skipped: state changed','Skipped: permanent override','Skipped: already set','Accepted: not verified','Boot once ','Unknown: worker error','Rejected: HTTP 400','HTTP 405','HTTP 501','HTTP 412',
+        'SSE   ','Add ','Delete ','Firmware ','Failed: version is ','Unknown: closed before the version was checked','Skipped: access denied','Indicator LED ','SSDP + HTTPS','Every ','Last ','Stopped: Live turned off','Redfish   /   ','Preferences saved'}
     missing=[]
-    for name in ('config_ui.inc','config_json.inc','config_entry.inc','account_ui.inc','account_rules.h','account_redfish.inc','config_reader.inc','time_redfish.inc','time_values.h','remote_ui.inc','remote_reader.inc','remote_support.inc','hardware_ui.inc'):
+    for name in ('config_ui.inc','config_json.inc','config_entry.inc','account_ui.inc','account_rules.h','account_redfish.inc','config_reader.inc','bios_reader.inc','time_redfish.inc','time_values.h','remote_ui.inc','remote_reader.inc','remote_support.inc','boot_redfish.inc','hardware_ui.inc',
+        'event_ui.inc','power_ui.inc','firmware_ui.inc','firmware_install_ui.inc','detail.inc','monitor.inc','dashboard.inc','query112.inc','settings_runtime.inc','overview.inc'):
         for text in re.findall(r'"((?:[^"\\]|\\.)*)"',(root/'src'/name).read_text(encoding='utf-8')):
             if re.match(r'[A-Z][A-Za-z]*[ ,.:]',text) and text not in words and text not in internal:missing.append(name+': '+text)
     assert not missing,missing
@@ -128,13 +130,13 @@ with tempfile.TemporaryDirectory() as d:
             (original/"power.bmp").write_bytes(Path("power.bmp").read_bytes())
             for name in ("events","events-long","events-detail","events-scroll","events-clear","events-top","events-menu","events-device","events-quiet"):
                 (original/(name+".bmp")).write_bytes(Path(name+".bmp").read_bytes())
-            for kind in ("config","power","remote","schedules","inventory"):
+            for kind in ("config","power","remote","schedules","inventory","event","events","groups","audit","firmware","lang"):
                 for item in Path(".").glob(kind+"-*.bmp"):(original/item.name).write_bytes(item.read_bytes())
             for name in ("settings","review","accounts","accounts-list","account-add","account-problem","account-delete","network","time","time-review","time-done","firmware-devices","firmware-support","install-review","install-progress","install-signin","install-done","audit","audit-folded","firmware-library","config-devices","groups-list","groups-empty","groups-hint","monitoring-groups","groups-added","groups","power-list","inventory"):
                 (original/(name+".bmp")).write_bytes(Path(name+".bmp").read_bytes())
         assert "127.0.0.2:18441" in run("--scan")
         writes=[line for line in Path("sim.audit").read_text().splitlines() if line.startswith("config ")]
-        assert writes==["config /redfish/v1/"+p for p in ["Systems/Host/Bios/Settings","AccountService/Accounts/2","Managers/BMC","Managers/BMC/NetworkProtocol","Managers/BMC/NetworkProtocol","Managers/BMC/NetworkProtocol","Managers/BMC/NetworkProtocol","Managers/BMC","Managers/BMC","Managers/BMC/EthernetInterfaces/eth0","Managers/BMC/EthernetInterfaces/eth0","Managers/BMC/EthernetInterfaces/eth0"]],writes
+        assert writes==["config /redfish/v1/"+p for p in ["Systems/Host/Bios/Settings","AccountService/Accounts/2","Managers/BMC","Managers/BMC/NetworkProtocol","Managers/BMC/NetworkProtocol","Managers/BMC/NetworkProtocol","Managers/BMC/NetworkProtocol","Managers/BMC","Managers/BMC",*["Systems/Host"]*2,*["Systems/Host/SD"]*3,"Managers/BMC/EthernetInterfaces/eth0","Managers/BMC/EthernetInterfaces/eth0","Managers/BMC/EthernetInterfaces/eth0"]],writes
         changes=[line for line in Path("sim.audit").read_text().splitlines() if line.startswith("account ")]
         assert changes==["account 18441 add backup-tool","account 18441 add lostreply","account 18441 add adjusted","account 18441 add keeper","account 18441 delete backup-tool",
             "account 18442 slot 5 UserName,Password,RoleId,Enabled","account 18442 slot 6 UserName,Password,RoleId,Enabled","account 18442 slot 5 Enabled","account 18442 slot 5 UserName"],changes
@@ -152,7 +154,7 @@ with tempfile.TemporaryDirectory() as d:
         assert db.execute("select count(*) from events where k='old'").fetchone()==(0,)
         assert db.execute("select count(*) from events where ack=1").fetchone()==(2,)
         assert db.execute("select count(distinct job) from config_backup").fetchone()==(25,)
-        assert db.execute("select count(*) from power_log where action like 'Accounts / Add %' or action like 'Accounts / Delete %'").fetchone()==(24,)
+        assert db.execute("select count(*) from power_log where job<>1 and (action like 'Accounts / Add %' or action like 'Accounts / Delete %')").fetchone()==(24,)
         assert db.execute("select count(*) from devices where endpoint='127.0.0.2:18441'").fetchone()==(1,)
         assert db.execute("select count(*) from power_log where action like 'Network%' and result like 'Verified%'").fetchone()==(2,)
         assert db.execute("select count(*) from devices where endpoint='127.0.0.1:18442'").fetchone()==(1,)
