@@ -1,4 +1,4 @@
-# lvgl-bmc-manager 0.15.0-dev
+# lvgl-bmc-manager 0.15.1-dev
 
 以 C++17 與 LVGL 製作的 Redfish BMC 桌面管理程式，提供探索、納管、感測器監控、事件、電源、指示燈與機櫃檢視。第一次使用請先看「Windows 展示」和「裝置納管」。各版變更見 [CHANGELOG.md](CHANGELOG.md)，程式架構見 [docs/architecture.md](docs/architecture.md)。
 

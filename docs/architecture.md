@@ -1,6 +1,6 @@
 # LVGL BMC Manager 系統架構
 
-> 適用於 v0.15.0-dev · 程式基準 [953dcad](https://github.com/marktsai0316/lvgl-bmc-manager/commit/953dcad) · 讀者為開發、測試與部署維護人員
+> 適用於 v0.15.1-dev · 程式基準 [617a8a1](https://github.com/marktsai0316/lvgl-bmc-manager/commit/617a8a1) · 讀者為開發、測試與部署維護人員
 
 LVGL BMC Manager 是一套在管理者電腦執行的桌面應用程式。它直接與 BMC 通訊，在本機保存設備清單、量測歷史與作業紀錄。理解整個系統的關鍵是區分三件事：**認得哪台設備、目前能否操作它、操作者是否有權這樣做**。三者分別由設備 UUID、登入後取得的功能與本機授權規則決定。
 
