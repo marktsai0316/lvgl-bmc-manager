@@ -66,7 +66,8 @@ using Reader=std::function<Samples()>;
 void record(const std::string&,Samples&,long long);
 Series history(const std::string&,const std::string&,long long,long long);
 Samples lastSamples(const std::string&);
-void limitsFor(const std::string&,Sensor&,bool reset);
+// lower 為真時儲存 lowWarn 與 lowCritical，否則儲存 warn 與 critical。reset 清除兩側。
+void limitsFor(const std::string&,Sensor&,bool reset,bool lower=false);
 void sensorTables();
 constexpr long long slot112=900000;
 using Trend112=std::array<int,97>;

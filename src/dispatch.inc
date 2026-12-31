@@ -4,6 +4,7 @@ Groups groups;
 bool summaryDirty111=false;
 map<string,string> lastPower;
 map<string,string> knownPower; // 登入期間最後確認的主機電源，讀不到時保留先前的狀態
+void refreshOptions04(const string&);
 // 登入期間主機電源改變時記入稽核，不論是由本程式或其他方式開關機。登入後的第一次讀取只作為基準。
 void notePower(const string& uuid,const string& state){
     lastPower[uuid]=state;
@@ -12,6 +13,7 @@ void notePower(const string& uuid,const string& state){
     knownPower[uuid]=state;
     auto it=devices.find(uuid);
     if(before.empty()||before==state||it==devices.end())return;
+    refreshOptions04(uuid); // 部分 BMC 的可用動作會隨電源狀態改變
     try{logPower(0,{uuid,it->second.node.endpoint,it->second.user},"Host power",before+" > "+state);}
     catch(const exception& e){powerMessage=e.what();}
 }

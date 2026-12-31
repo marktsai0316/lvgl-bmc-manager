@@ -173,8 +173,8 @@ struct ClearRequest {
     int count=0;
 };
 ClearRequest clear05;
-bool clearOpen05(){return clear05.count>0;}
-void closeClear05(){clear05={};}
+bool clearOpen05(){return clear05.count>0||!clearing04.empty();}
+void closeClear05(){clear05={};clearing04.clear();}
 string filters05(bool shown=false){
     auto text=shown?lang10::level(levels05[level05])+" / "+tr(ages05[age05]):levels05[level05]+" / "+ages05[age05];
     if(!eventTerm.empty())text+=" / "+eventTerm;
@@ -376,5 +376,5 @@ void renderEvents(){
 }
 void eventDialogs(){
     if(!openedEvent.empty())eventCard();
-    if(clearOpen05())clearCard();
+    if(clear05.count>0)clearCard();
 }

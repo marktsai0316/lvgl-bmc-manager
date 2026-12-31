@@ -1,6 +1,7 @@
 // 與主視窗共用 LVGL 元件。背景登入只傳回資料，不直接操作畫面。
 Inventory devices;
 extern map<string,string> lastPower,knownPower;
+void refreshOptions04(const string&);
 vector<Node> rows;
 Node selected;
 map<string,string> customNames; // 依 UUID 保存的自訂名稱，已納管的裝置另存於 alias
@@ -216,7 +217,7 @@ void pollLogin(){
         if(devices.count(d.node.uuid))d.alias=devices.at(d.node.uuid).alias;
         else if(customNames.count(d.node.uuid))d.alias=customNames.at(d.node.uuid); // 沿用納管前的命名
         if(devices.count(d.node.uuid))haltSampling(devices.at(d.node.uuid));
-        streams.erase(d.node.uuid);
+        streams.erase(d.node.uuid);refreshOptions04(d.node.uuid);
         lastPower[d.node.uuid]=knownPower[d.node.uuid]=d.hostPower;
         devices[d.node.uuid]=d;
         formOpen=false;

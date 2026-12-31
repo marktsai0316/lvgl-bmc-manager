@@ -66,6 +66,20 @@ int main(int argc,char** argv){
                 auto result=device.power(action).result;endSession(device);return result;
             };
             check(act(2,"GracefulRestart")=="Verified: reset");
+            // 只讀取 BMC 公告的動作。沒有列出時視為不支援，讀不到則為未知。
+            auto offers=[&](int i){
+                auto device=authenticate(Node{argv[i],"Lab","127.0.0.1:"+to_string(18440+i),false},true,"Sensors","operator",getenv("BMC_LAB_ONETIME"),false);
+                auto found=device.powerOptions();endSession(device);
+                string list;for(auto& name:found.names)list+=name+" ";
+                return list+(found.host?"host":"-")+(found.bmc?" bmc":" -")+(found.forced?" forced":"")+"|"+found.note;
+            };
+            const auto most=offers(1);
+            check(most.find("ForceOff ")!=string::npos&&most.find("PowerCycle ")!=string::npos&&most.find("BMC Reset host bmc|Host: On, ")!=string::npos&&most.find("; BMC: GracefulRestart")!=string::npos);
+            check(offers(2)=="On GracefulShutdown GracefulRestart BMC Reset host bmc forced|Host: On, GracefulShutdown, GracefulRestart; BMC: ForceRestart");
+            check(offers(3)=="host bmc|Host: reset options not listed; BMC: unsupported");
+            check(offers(4).find("BMC Reset - bmc|Host: HTTP ")==0);
+            // BMC 只提供強制重新啟動時改用 ForceRestart。沒有提供時不送出。
+            check(act(2,"BMC Reset")=="Verified: reset"&&act(3,"BMC Reset")=="Skipped: unsupported");
             // 身分檢查遇到短暫的 HTTP 403 會重試，持續被拒時說明原因且不送出指令。
             check(watcher.powerState().state=="On");
             {
@@ -306,6 +320,15 @@ int main(int argc,char** argv){
         auto custom=rail;custom.warn=3.4;limitsFor("fresh",custom,false);
         batch=full;batch[0].fixed="Absent";record("fresh",batch,5000);
         check(find(batch,"RailLow").warn==3.4&&find(batch,"RailLow").state()=="Warning");
+        // 下限另外儲存，兩側互不影響。重設後恢復 BMC 的值。
+        custom.lowWarn=2.94;custom.lowCritical=2.5;limitsFor("sides",custom,false);limitsFor("sides",custom,false,true);
+        batch=full;record("sides",batch,6000);
+        auto& both=find(batch,"RailLow");
+        check(both.warn==3.4&&both.critical==3.7&&both.lowWarn==2.94&&both.lowCritical==2.5&&both.state()=="OK");
+        check(find(batch,"RailOK").lowWarn==3);
+        limitsFor("sides",custom,true);
+        batch=full;record("sides",batch,7000);
+        check(find(batch,"RailLow").warn==3.6&&find(batch,"RailLow").lowWarn==3&&find(batch,"RailLow").state()=="Warning");
         closeInventory();
     }catch(const exception& e){cerr<<e.what()<<endl;endNetwork();return 1;}
     endNetwork();

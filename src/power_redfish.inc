@@ -18,6 +18,70 @@ static vector<string> resetTypes(Client& c,const string& owner,cJSON* spec){
         if(field(item,"Name")=="ResetType")collect(cJSON_GetObjectItem(item,"AllowableValues"));
     return found;
 }
+// 主機或 BMC 的重置動作。找不到時 problem 說明原因。
+struct ResetTarget {
+    string problem,link,url;
+    vector<string> allowed;
+    Json resource{nullptr,cJSON_Delete};
+};
+static ResetTarget findReset(Client& c,bool bmc,string& state){
+    ResetTarget t;
+    auto fail=[&](const char* why){t.problem=why;return move(t);};
+    string family=bmc?"Managers":"Systems";
+    string prefix="/redfish/v1/"+family;
+    auto root=c.get("/redfish/v1/");
+    auto path=field(cJSON_GetObjectItem(root.get(),family.c_str()),"@odata.id");
+    if(path!=prefix && path!=prefix+"/")return fail("Skipped: no collection");
+    auto collection=c.get(path);
+    auto members=cJSON_GetObjectItem(collection.get(),"Members");
+    if(cJSON_GetArraySize(members)!=1 || cJSON_GetObjectItem(collection.get(),"Members@odata.nextLink"))
+        return fail("Skipped: ambiguous target");
+    t.link=field(cJSON_GetArrayItem(members,0),"@odata.id");
+    if(!regex_match(t.link,regex(prefix+"/[A-Za-z0-9_.~-]+")))return fail("Skipped: invalid resource");
+    t.resource=c.get(t.link);
+    state=field(t.resource.get(),"PowerState");
+    string reset=bmc?"Manager.Reset":"ComputerSystem.Reset";
+    auto spec=cJSON_GetObjectItem(cJSON_GetObjectItem(t.resource.get(),"Actions"),("#"+reset).c_str());
+    t.url=field(spec,"target");
+    if(t.url.empty())return fail("Skipped: unsupported");
+    if(t.url!=t.link+"/Actions/"+reset&&t.url!=t.link+"/Actions/"+reset+"/")return fail("Skipped: unexpected action address");
+    t.allowed=resetTypes(c,t.link,spec);
+    if(t.allowed.empty())return fail("Skipped: reset options not listed");
+    return t;
+}
+// BMC 重新啟動優先使用 GracefulRestart。部分 BMC 只提供 ForceRestart。兩者都沒有時回傳空白。
+static string bmcRestart(const vector<string>& allowed){
+    for(const char* type:{"GracefulRestart","ForceRestart"})if(find(allowed.begin(),allowed.end(),type)!=allowed.end())return type;
+    return "";
+}
+static string joined(const vector<string>& names){
+    string list;
+    for(auto& name:names)list+=(list.empty()?"":", ")+name;
+    return list;
+}
+// 讀取成功但沒有可用動作時，送出也會被略過，因此視為不支援。讀取失敗則保留為未知。
+static PowerOptions readPowerOptions(Client& c,const atomic_bool& halt){
+    PowerOptions out;
+    for(bool bmc:{false,true}){
+        if(halt)break;
+        string seen;
+        bool lost=false;
+        try{
+            string state;
+            auto t=findReset(c,bmc,state);
+            (bmc?out.bmc:out.host)=true;
+            seen=t.problem.empty()?joined(t.allowed):t.problem.substr(9); // 去掉開頭的 Skipped:
+            if(!bmc)out.names=t.allowed;
+            else if(auto type=bmcRestart(t.allowed);!type.empty()){out.names.push_back("BMC Reset");out.forced=type=="ForceRestart";}
+        }catch(const Unreachable11& e){seen=e.detail;lost=true;}
+        catch(const Denied& e){seen=e.detail;}
+        catch(const RequestError& e){seen=e.detail;}
+        catch(const runtime_error&){seen="Read failed";}
+        out.note+=string(bmc?"; BMC: ":"Host: ")+seen;
+        if(lost)break;
+    }
+    return out;
+}
 static PowerResult powerRequest(Client& c,const Node& node,const string& action){
     bool sent=false,accepted=false;
     string before,current,previous;
@@ -26,32 +90,11 @@ static PowerResult powerRequest(Client& c,const Node& node,const string& action)
         auto problem=rootProblem(node,c.lab);
         if(!problem.empty())return {problem=="identity or TLS"?"Skipped: "+problem:"Skipped: preflight failed; "+problem,{}};
         bool bmc=action=="BMC Reset";
-        string family=bmc?"Managers":"Systems";
-        string prefix="/redfish/v1/"+family;
-        auto root=c.get("/redfish/v1/");
-        auto path=field(cJSON_GetObjectItem(root.get(),family.c_str()),"@odata.id");
-        if(path!=prefix && path!=prefix+"/")return {"Skipped: no collection",{}};
-        auto collection=c.get(path);
-        auto members=cJSON_GetObjectItem(collection.get(),"Members");
-        if(cJSON_GetArraySize(members)!=1 || cJSON_GetObjectItem(collection.get(),"Members@odata.nextLink"))
-            return {"Skipped: ambiguous target",{}};
-        auto link=field(cJSON_GetArrayItem(members,0),"@odata.id");
-        if(!regex_match(link,regex(prefix+"/[A-Za-z0-9_.~-]+")))return {"Skipped: invalid resource",{}};
-        auto obj=c.get(link);
-        before=field(obj.get(),"PowerState");
-        string reset=bmc?"Manager.Reset":"ComputerSystem.Reset";
-        auto spec=cJSON_GetObjectItem(cJSON_GetObjectItem(obj.get(),"Actions"),("#"+reset).c_str());
-        auto url=field(spec,"target");
-        string type=bmc?"GracefulRestart":action;
-        if(url.empty())return {"Skipped: unsupported",before};
-        if(url!=link+"/Actions/"+reset&&url!=link+"/Actions/"+reset+"/")return {"Skipped: unexpected action address",before};
-        auto allowed=resetTypes(c,link,spec);
-        if(allowed.empty())return {"Skipped: reset options not listed",before};
-        if(find(allowed.begin(),allowed.end(),type)==allowed.end()){
-            string list;
-            for(auto& name:allowed)list+=(list.empty()?"":", ")+name;
-            return {"Skipped: unsupported; available: "+list,before};
-        }
+        auto found=findReset(c,bmc,before);
+        auto& [problemText,link,url,allowed,obj]=found;
+        if(!problemText.empty())return {problemText,before};
+        string type=bmc?bmcRestart(allowed):action;
+        if(find(allowed.begin(),allowed.end(),type)==allowed.end())return {"Skipped: unsupported; available: "+joined(allowed),before};
         if(!bmc){
             if(before!="On"&&before!="Off")return {"Skipped: unknown state",before};
             if(action=="On"&&before=="On")return {"Skipped: already on",before};

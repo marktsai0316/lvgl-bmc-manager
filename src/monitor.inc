@@ -81,28 +81,60 @@ void exportSensor(){
     }catch(const exception& e){feedback=e.what();}
     dirty=true;
 }
+// 門檻面板的數值，依序為 warn、critical、lowWarn、lowCritical。按住按鈕時直接更新，不重建畫面。
+lv_obj_t* limitTexts[4]={};
+string limitText(const Sensor& s,int i){
+    double v=i==0?s.warn:i==1?s.critical:i==2?s.lowWarn:s.lowCritical;
+    return tr(i%2?"Critical":"Warning")+"   "+fmt(s.unit=="C"?prefs::temperature(v):v);
+}
+// 絕對值 1 到 4 依序為 warn、critical、lowWarn、lowCritical，正負為方向。0 恢復 BMC 門檻。
 void adjust(int action){
     if(!permitted09('c',selected.uuid)){feedback="Access restricted";dirty=true;return;}
     try{
         auto& s=streams.at(selected.uuid).latest.at(focusIndex);
         Sensor updated=s;
-        double step=s.unit=="V"?0.1:s.unit=="RPM"?50:1;
+        double step=s.unit=="V"?0.01:s.unit=="RPM"?50:1;
         if(action){
             if(!updated.measured()) throw runtime_error("No reading");
-            double& target=abs(action)==1?updated.warn:updated.critical;
+            const int which=abs(action);
+            double& target=which==1?updated.warn:which==2?updated.critical:which==3?updated.lowWarn:updated.lowCritical;
             if(!isfinite(target)) target=updated.value;
             if(!isfinite(target)) throw runtime_error("No reading");
-            target+=action>0?step:-step;
-            if(updated.low?updated.warn<=updated.critical:updated.warn>=updated.critical||
-               updated.warn<=updated.lowWarn||updated.critical<=updated.lowCritical)
-                throw runtime_error("Warning and critical limits would overlap");
+            target=round((target+(action>0?step:-step))*1e6)/1e6;
+            // 由低到高排列，調整後不能碰到移動方向上的門檻。
+            vector<double*> order=updated.low?vector<double*>{&updated.critical,&updated.warn}:
+                vector<double*>{&updated.lowCritical,&updated.lowWarn,&updated.warn,&updated.critical};
+            bool above=false;
+            for(auto v:order){
+                if(v==&target){above=true;continue;}
+                if(above==(action>0)&&(above?*v<=target:*v>=target))throw runtime_error("Limits would overlap");
+            }
         }
-        limitsFor(selected.uuid,updated,!action);
+        limitsFor(selected.uuid,updated,!action,abs(action)>2);
         if(action) s=updated;
+        if(monitor)for(int i=0;i<4;i++)if(limitTexts[i])lv_label_set_text(limitTexts[i],limitText(s,i).c_str());
         feedback=action?"Local threshold saved. Applies to the next reading.":"Device limits apply on next reading.";
     }catch(const exception& e){feedback=e.what();}
     dirty=true;
 }
+// 按一下調一次，按住時連續調整。
+void limitButton(lv_obj_t* p,int x,int y,const char* sign,int action){
+    auto o=lv_obj_get_parent(button(p,x,y,42,sign,[](lv_event_t*){}));
+    for(auto code:{LV_EVENT_SHORT_CLICKED,LV_EVENT_LONG_PRESSED,LV_EVENT_LONG_PRESSED_REPEAT})
+        lv_obj_add_event_cb(o,[](lv_event_t* e){adjust(int(reinterpret_cast<intptr_t>(lv_event_get_user_data(e))));},
+            code,reinterpret_cast<void*>(intptr_t(action)));
+}
+// first 為這一列第一個門檻的編號，與 adjust 相同。
+void limitRow(lv_obj_t* p,int y,const Sensor& s,const char* title,int first){
+    label(p,20,y+11,title,muted);
+    for(int i=0;i<2;i++){
+        int x=92+243*i,which=first+i;
+        limitTexts[which-1]=label(p,x,y+11,limitText(s,which-1),i?0xff747b:0xf7bf65);
+        limitButton(p,x+133,y,"-",-which);
+        limitButton(p,x+181,y,"+",which);
+    }
+}
+bool pointerDown04();
 // 只建立看得到的列，捲動時單獨重畫清單。
 const int sensorRows=8;
 lv_obj_t *rowBox=nullptr,*rangeLabel;
@@ -138,7 +170,7 @@ void renderSensors(){
     dirty=false;
     auto& stream=streams[selected.uuid];
     auto& values=stream.latest;
-    rowBox=nullptr;
+    rowBox=nullptr;fill(begin(limitTexts),end(limitTexts),nullptr);
     lv_obj_clean(monitor);
     button(monitor,32,26,142,LV_SYMBOL_LEFT "   "+tr(fromList?"Monitoring":"Overview"),[](lv_event_t*){leaveSensors();},false,false);
     label(monitor,202,30,"Sensors",ink,28);
@@ -270,16 +302,11 @@ void renderSensors(){
         if(!extra.empty())label(area,365,418,other->name.substr(0,22),0x91acff);
     }else label(area,32,190,s.fixed=="Code"?"State code, not a measurement":"No data in this window",muted,20);
     auto controls=box(monitor,490,602,758,114,panel);
-    label(controls,24,17,s.low?"LOCAL LIMITS   /   LOW":"LOCAL LIMITS   /   HIGH",muted);
-    if(isfinite(s.lowWarn)||isfinite(s.lowCritical))
-        label(controls,315,17,tr("BMC LOW")+"   "+show(s.lowWarn)+"   /   "+show(s.lowCritical),muted);
-    label(controls,24,64,tr("Warning")+"   "+show(s.warn),0xf7bf65);
-    label(controls,315,64,tr("Critical")+"   "+show(s.critical),0xff747b);
-    button(controls,175,52,45,"-",[](lv_event_t*){adjust(-1);});
-    button(controls,230,52,45,"+",[](lv_event_t*){adjust(1);});
-    button(controls,455,52,45,"-",[](lv_event_t*){adjust(-2);});
-    button(controls,510,52,45,"+",[](lv_event_t*){adjust(2);});
-    button(controls,592,52,142,"Reset limits",[](lv_event_t*){adjust(0);});
+    const bool both=!s.low&&(isfinite(s.lowWarn)||isfinite(s.lowCritical));
+    limitRow(controls,both?10:37,s,s.low?"Lower":"Upper",1);
+    if(both)limitRow(controls,62,s,"Lower",3);
+    label(controls,592,21,"LOCAL LIMITS",muted);
+    button(controls,592,62,142,"Reset limits",[](lv_event_t*){adjust(0);});
     // 讀值不變時，仍可由時間確認取樣持續進行。
     if(values.taken)label(monitor,490,726,tr("Last sample")+"   /   "+time11(values.taken),live?teal:muted);
     label(monitor,34,749,lang10::say(feedback.empty()?to_string(prefs::days[prefs::saved[prefs::Retention]])+" days   /   Local limits only":feedback),muted);
@@ -291,7 +318,7 @@ void openSensors(){
     auto& st=streams[selected.uuid];
     try{if(st.latest.empty())st.latest=lastSamples(selected.uuid);}
     catch(const exception& e){st.error=e.what();}
-    rowBox=nullptr;listBar::top=0;listBar::held=false;
+    rowBox=nullptr;listBar::top=0;listBar::held=false;fill(begin(limitTexts),end(limitTexts),nullptr);
     focusIndex=0;frozenEnd=0;feedback.clear();comparing=false;
     monitor=box(lv_screen_active(),0,0,lv_pct(100),lv_pct(100),0x0a1525,0);
     dirty=true;
@@ -379,8 +406,8 @@ void pollStreams(){
     }
     if(refresh && !detail)draw();
     if(detail&&summaryShown!=summaryState(selected.uuid))showSummary();
-    // 拖曳捲軸時先不重建畫面，放開後再更新。
-    if(monitor&&dirty&&!listBar::held){
+    // 拖曳捲軸或按住滑鼠時先不重建畫面，放開後再更新。
+    if(monitor&&dirty&&!listBar::held&&!pointerDown04()){
         try{renderSensors();}
         catch(const exception& e){label(monitor,36,752,lang10::say(e.what()),0xff747b);}
     }

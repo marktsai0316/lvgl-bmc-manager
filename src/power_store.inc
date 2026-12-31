@@ -66,7 +66,7 @@ void logPower(long long id,const Target& t,const string& action,const string& ou
 // 結果開頭是固定文字，依此分類。改名的結果是新舊名稱，另以動作判斷。
 static const string auditMatch="FROM power_log l LEFT JOIN membership m ON m.uuid=l.uuid WHERE (?='' OR l.uuid=?) "
     "AND (?='' OR m.folder=? OR instr(m.folder,?||'/')=1) AND l.stamp>=CAST(? AS INTEGER) AND (?='' OR ?=CASE "
-    "WHEN l.action IN ('Rename device','Clear events') OR l.result LIKE 'Verified%' OR l.result LIKE 'Installed%' OR l.result LIKE 'Confirmed:%' "
+    "WHEN l.action IN ('Rename device','Clear events','Clear audit') OR l.result LIKE 'Verified%' OR l.result LIKE 'Installed%' OR l.result LIKE 'Confirmed:%' "
     "OR l.result LIKE 'Removed:%' OR l.result LIKE 'Sent to browser%' OR l.result LIKE 'editable %' OR l.result LIKE 'read only%' THEN 'Succeeded' "
     "WHEN l.result LIKE 'Accepted%' OR l.result LIKE 'Unknown%' OR l.result LIKE 'Unverified%' THEN 'Not confirmed' "
     "WHEN l.result LIKE 'Failed%' OR l.result LIKE 'Rejected%' OR l.result LIKE 'Stopped%' OR l.result LIKE 'Cannot %' THEN 'Failed or stopped' "
@@ -75,6 +75,21 @@ int powerLogCount(const AuditFilter& f){
     return stoi(query(("SELECT count(*) "+auditMatch).c_str(),{f.device,f.device,f.group,f.group,f.group,to_string(f.since),f.outcome,f.outcome},1)[0][0]);
 }
 LogRows powerLogs(int offset,const AuditFilter& f,int count){
-    return query(("SELECT l.stamp,l.job,l.endpoint,l.account,l.action,l.result,l.uuid "+auditMatch+"ORDER BY l.id DESC LIMIT ? OFFSET ?").c_str(),
-        {f.device,f.device,f.group,f.group,f.group,to_string(f.since),f.outcome,f.outcome,to_string(count),to_string(offset)},7);
+    return query(("SELECT l.stamp,l.job,l.endpoint,l.account,l.action,l.result,l.uuid,l.id "+auditMatch+"ORDER BY l.id DESC LIMIT ? OFFSET ?").c_str(),
+        {f.device,f.device,f.group,f.group,f.group,to_string(f.since),f.outcome,f.outcome,to_string(count),to_string(offset)},8);
+}
+// 清除紀錄本身一律保留，才看得出何時清除過。
+int clearPowerLogs(const vector<string>& ids,const string& note){
+    access09::require('a');
+    int removed=0;
+    query("BEGIN IMMEDIATE");
+    try{
+        for(auto& id:ids){
+            query("DELETE FROM power_log WHERE id=CAST(? AS INTEGER) AND action<>?",{id,clearedAudit});
+            removed+=stoi(query("SELECT changes()",{},1)[0][0]);
+        }
+        logPower(0,{"","-","-"},clearedAudit,to_string(removed)+" records / "+note);
+        query("COMMIT");
+    }catch(...){query("ROLLBACK");throw;}
+    return removed;
 }

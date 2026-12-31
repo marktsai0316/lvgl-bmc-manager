@@ -152,6 +152,10 @@ def capabilities(server):
         values=['On','GracefulShutdown','GracefulRestart']
     return values
 
+def bmc_resets(server):
+    """第 2 台的 BMC 只提供強制重新啟動。"""
+    return ['ForceRestart'] if server.server_port-cfg['base']==2 else ['GracefulRestart']
+
 media_uri=manager_uri+'/VirtualMedia/1'
 images08={'https://media.invalid/rescue.iso','https://media.invalid/boot.img'}
 
@@ -360,7 +364,7 @@ class Service(http.server.BaseHTTPRequestHandler):
             kind=json.loads(self.rfile.read(n)).get('ResetType')
             bmc=self.path==bmc_uri
             if cfg.get('sensor_cases') and self.server.server_port==cfg['base']+5:return self.denied(400,'ActionParameterNotSupported')
-            if kind not in (['GracefulRestart'] if bmc else capabilities(self.server)):
+            if kind not in (bmc_resets(self.server) if bmc else capabilities(self.server)):
                 return self.send_error(400)
             audit(f'power {self.server.server_port} {kind} {bmc}')
             stamp=datetime.datetime.now(datetime.timezone.utc).isoformat()
@@ -878,7 +882,7 @@ class Service(http.server.BaseHTTPRequestHandler):
             if self.path=='/redfish/v1/Managers':
                 data={'Members':[{'@odata.id':url}]}
             elif self.path==url:
-                data={'LastResetTime' :self.server.bmc_reset,'Actions':{'#Manager.Reset':{'target':bmc_uri,'ResetType@Redfish.AllowableValues':['GracefulRestart']}},'Model':'Lab Controller','ManagerType':'BMC','Name':'Lab Manager','EthernetInterfaces':{'@odata.id':url+'/EthernetInterfaces'},'UUID':manager_id(self.server.server_port-cfg['base']),'FirmwareVersion':self.server.config['BMC'],'Status':{'Health':'OK'}}
+                data={'LastResetTime' :self.server.bmc_reset,'Actions':{} if cfg.get('sensor_cases') and self.server.server_port-cfg['base']==3 else {'#Manager.Reset':{'target':bmc_uri,'ResetType@Redfish.AllowableValues':bmc_resets(self.server)}},'Model':'Lab Controller','ManagerType':'BMC','Name':'Lab Manager','EthernetInterfaces':{'@odata.id':url+'/EthernetInterfaces'},'UUID':manager_id(self.server.server_port-cfg['base']),'FirmwareVersion':self.server.config['BMC'],'Status':{'Health':'OK'}}
                 state=self.server.config
                 sign=-1 if state['offset'][0]=='-' else 1
                 zone=datetime.timezone(sign*datetime.timedelta(hours=int(state['offset'][1:3]),minutes=int(state['offset'][4:])))

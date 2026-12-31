@@ -34,6 +34,7 @@ struct Device {
     Reader sample;
     PowerCall power,indicate; // indicate 設定主機指示燈
     std::function<PowerResult()> powerState; // 只讀取主機電源狀態與 LastResetTime
+    std::function<PowerOptions()> powerOptions; // 只讀取 BMC 公告的電源動作
     EventReader events;
     Configure configure;
     fw::Call firmwareCall;
@@ -57,7 +58,7 @@ inline void haltSampling(const Device& d){if(d.halt)*d.halt=true;}
 // 登入結束後停用所有需要工作階段的功能，保留已儲存的裝置資料。
 inline void endSession(Device& d){
     haltSampling(d);
-    d.sample={};d.power={};d.powerState={};d.indicate={};d.events={};d.configure={};d.firmwareCall={};d.remote={};
+    d.sample={};d.power={};d.powerState={};d.powerOptions={};d.indicate={};d.events={};d.configure={};d.firmwareCall={};d.remote={};
     d.detect={};d.hardware={};d.remoteSupport={};d.setBoot={};d.install={};d.partVersion={};
 }
 // 有自訂名稱時優先顯示，node.name 保留裝置回報的名稱。

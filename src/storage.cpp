@@ -233,9 +233,11 @@ void sensorTables(){
 }
 static string number(double x){return isfinite(x)?to_string(x):"";}
 static double realValue(const string& x){return x.empty()?NAN:stod(x);}
-void limitsFor(const string& uuid,Sensor& s,bool reset){
-    if(reset) query("DELETE FROM limits WHERE uuid=? AND id=?",{uuid,s.id});
-    else query("INSERT OR REPLACE INTO limits VALUES(?,?,?,?)",{uuid,s.id,number(s.warn),number(s.critical)});
+// 同時有上下限時，下限另存一列。資料表不變，舊版與既有備份仍可使用。
+static string lowerKey(const string& id){return id+"|low";}
+void limitsFor(const string& uuid,Sensor& s,bool reset,bool lower){
+    if(reset) query("DELETE FROM limits WHERE uuid=? AND id IN (?,?)",{uuid,s.id,lowerKey(s.id)});
+    else query("INSERT OR REPLACE INTO limits VALUES(?,?,?,?)",{uuid,lower?lowerKey(s.id):s.id,number(lower?s.lowWarn:s.warn),number(lower?s.lowCritical:s.critical)});
 }
 void record(const string& uuid,Samples& batch,long long ms){
     query("BEGIN IMMEDIATE");
@@ -252,6 +254,10 @@ void record(const string& uuid,Samples& batch,long long ms){
         for(auto& s:batch){
             auto limits=query("SELECT w,c FROM limits WHERE uuid=? AND id=?",{uuid,s.id},2);
             if(!limits.empty()){s.warn=realValue(limits[0][0]);s.critical=realValue(limits[0][1]);}
+            if(!s.low){
+                limits=query("SELECT w,c FROM limits WHERE uuid=? AND id=?",{uuid,lowerKey(s.id)},2);
+                if(!limits.empty()){s.lowWarn=realValue(limits[0][0]);s.lowCritical=realValue(limits[0][1]);}
+            }
             auto last=query("SELECT state FROM samples WHERE uuid=? AND id=? ORDER BY ms DESC LIMIT 1",{uuid,s.id},1);
             string state=s.state(),prior=last.empty()?(s.measured()?"OK":state):last[0][0];
             // 辨識出未安裝、停用或狀態代碼，不等於感測器發生變化。

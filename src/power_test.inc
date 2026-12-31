@@ -392,7 +392,16 @@ navigate04(1);render04();moveGroup("QA","");if(!getGroups().begin()->second.grou
         d.power=[](const string&){return PowerResult{"Accepted: not verified","On"};};
         d.powerState=[&]()->PowerResult{if(++reads==1)throw runtime_error("busy");return {"",reads<4?"On":"Off"};};
     }
-    if(!tap("+")||draft.targets.size()!=1)problem=366;
+    // 選取裝置前不能選動作。選取後讀取支援的動作，只啟用 BMC 有公告的。
+    optionStep=1;int asked=0;PowerOptions offer{{"On","ForceOff","GracefulShutdown","GracefulRestart","ForceRestart","PowerCycle","BMC Reset"},true,true,false,"Host: On, ForceOff; BMC: GracefulRestart"};
+    options04.clear();
+    for(auto& [id,d]:devices)d.powerOptions=[&]{asked++;SDL_Delay(20);return offer;};
+    auto settle=[&]{for(int i=0;i<100&&any_of(draft.targets.begin(),draft.targets.end(),[](auto& t){return !options04[t.uuid].ready||options04[t.uuid].stale||options04[t.uuid].task.valid();});i++)cycle();cycle();};
+    if(offered04("BMC Reset")||!tap(tr("ForceOff"))||!draft.action.empty()||asked||offerNote04()!="Select devices with + on the left first.")problem=398;
+    else if(!tap("+")||draft.targets.size()!=1)problem=366;
+    else if(settle(),asked!=1||offerNote04()!="Unsupported actions are disabled.")problem=398;
+    else if(!tap(tr("Nmi"))||!draft.action.empty())problem=398;
+    else if(AuditFilter own{draft.targets[0].uuid};powerLogs(0,own,1)[0][4]!="Power / Read"||powerLogs(0,own,1)[0][5].find("Host: On, ForceOff; BMC: GracefulRestart / ")!=0)problem=398;
     else if(!tap(tr("ForceOff"))||draft.action!="ForceOff")problem=367;
     else if(!tap(tr("Review targets"))||!reviewing)problem=368;
     else{
@@ -551,8 +560,82 @@ navigate04(1);render04();moveGroup("QA","");if(!getGroups().begin()->second.grou
             }
         }
     }
+    if(!problem){
+        // 多台時只能選共有的動作。讀不到時保留可選。
+        auto was=draft;auto before=section;draft={};options04.clear();navigate04(0);
+        auto all=managed04();
+        if(all.size()<2)problem=399;
+        else{
+            auto &a=devices.at(all[0].uuid),&b=devices.at(all[1].uuid);
+            a.powerOptions=[]{return PowerOptions{{"On","BMC Reset"},true,true};};
+            b.powerOptions=[]{return PowerOptions{{"On","ForceOff"},true,true};};
+            a.power=b.power=[](const string&){return PowerResult{};};
+            auto nodes=report.nodes;report.nodes={a.node,b.node};
+            draft.targets={all[0]};settle();
+            if(!offered04("On")||!offered04("BMC Reset")||offered04("ForceOff"))problem=399;
+            draft.targets.push_back(all[1]);settle();
+            if(!offered04("On")||offered04("BMC Reset")||offered04("ForceOff")||offered04("Nmi")||
+               offerNote04()!="Only actions shared by all are enabled.")problem=399;
+            capture06("power-options.bmp");
+            draft.action="ForceOff";lastPower[all[0].uuid]=lastPower[all[1].uuid]="On";
+            if(mismatch04(all[0]).find("This device does not support")!=0||!mismatch04(all[1]).empty())problem=399;
+            try{review04();problem=399;}catch(const runtime_error& e){if(string(e.what())!="Not every selected device supports this action.")problem=399;}
+            // 電源狀態改變或重新選取時再讀一次，讀取期間沿用先前的結果。
+            b.powerOptions=[]()->PowerOptions{throw runtime_error("busy");};
+            draft.targets={all[1]};knownPower[all[1].uuid]="On";notePower(all[1].uuid,"Off");
+            if(offered04("Nmi"))problem=399;
+            settle();
+            // 讀取失敗時保留先前的清單。
+            if(!offered04("On")||!offered04("ForceOff")||offered04("GracefulRestart")||offered04("BMC Reset")||options04[all[1].uuid].tries!=optionTries)problem=399;
+            // 只讀到一部分時更新該部分，其餘保留。
+            b.powerOptions=[]{return PowerOptions{{"BMC Reset"},false,true,true};};
+            refreshOptions04(all[1].uuid);settle();
+            if(!offered04("ForceOff")||!offered04("BMC Reset")||offered04("Nmi")||!options04[all[1].uuid].found.forced)problem=399;
+            // 登出後沿用先前的清單。
+            {auto call=b.power;b.power={};if(!offered04("ForceOff")||offered04("Nmi"))problem=399;b.power=call;}
+            // 從未讀到時不能選，之後讀到就啟用。
+            int calls=0;options04.clear();
+            b.powerOptions=[&]{return ++calls<3?PowerOptions{}:PowerOptions{{"On","ForceOff"},true,true};};
+            settle();
+            if(calls!=3||!offered04("ForceOff")||offered04("GracefulRestart"))problem=399;
+            options04.clear();b.powerOptions=[]{return PowerOptions{};};settle();
+            if(any_of(actions.begin(),actions.end(),offered04)||offerNote04()!="Not read. Clear and select again to retry.")problem=399;
+            {auto call=b.power;b.power={};if(offerNote04()!="Sign in to read the supported actions.")problem=399;b.power=call;}
+            report.nodes=nodes;
+        }
+        reviewing=false;options04.clear();draft=was;navigate04(before);
+    }
     followStep=3000;followLimit=180000;restartLimit=300000;
-    stopQueue();devices=real;lv_indev_delete(pointer);
+    if(!problem){
+        // 只清除符合篩選條件的紀錄。先備份，清除紀錄本身不會被清除，視窗開啟後才寫入的也保留。
+        auto was=draft;auto before=section;
+        const Target spot{"","-","-"};
+        auto countAll=[]{return powerLogCount();};
+        auditDevice.clear();auditGroup.clear();auditKind=auditAge=0;
+        logPower(0,spot,"Wipe audit","One");logPower(0,spot,"Wipe audit","Two");
+        navigate04(3);auditTerm="Wipe audit";render04();
+        const int start=countAll();
+        openClear04();render04();
+        if(!clearOpen05()||clearing04.size()!=2||countAll()!=start)problem=400;
+        capture06("audit-clear.bmp");
+        SDL_Event esc{};esc.type=SDL_KEYDOWN;esc.key.keysym.sym=SDLK_ESCAPE;powerKey(esc);
+        if(clearOpen05()||countAll()!=start)problem=400;
+        openClear04();logPower(0,spot,"Wipe audit","Late");render04();handlers.back()();
+        auto entry=powerLogs(0,{},1)[0];
+        if(clearOpen05()||countAll()!=start||entry[4]!=clearedAudit||entry[5].find("2 records / All outcomes / All time / Wipe audit / Backup created: ")!=0||
+           powerMessage.find("2 audit records cleared.")!=0)problem=400;
+        auto name=entry[5].substr(entry[5].find("created: ")+9);name.resize(name.find(" / "));
+        if(!filesystem::is_regular_file(filesystem::u8path(exportDir+name)))problem=400;
+        // 清除紀錄不能再清除。沒有符合的紀錄時不開啟視窗。
+        auditTerm=clearedAudit;render04();openClear04();
+        if(clearOpen05()||powerMessage!="No matching records to clear."||clearPowerLogs({entry[7]},"Test")!=0)problem=401;
+        // 備份失敗時不刪除。
+        auditTerm="Late";render04();openClear04();
+        {auto dir=exportDir;exportDir+="missing/";try{clearNow04(clearing04,"Test");problem=401;}catch(const exception&){}exportDir=dir;}
+        if(clearing04.size()!=1||powerLogs(0,auditFilter,-1).empty()||foundAudit.size()!=1)problem=401;
+        closeClear05();auditTerm.clear();draft=was;navigate04(before);
+    }
+    optionStep=3000;options04.clear();stopQueue();devices=real;lv_indev_delete(pointer);
     cout<<"mouse flow "<<problem<<" targets "<<draft.targets.size()<<" action "<<draft.action<<" message "<<powerMessage<<endl;
     if(problem)return problem;
     draft=kept;navigate04(0);

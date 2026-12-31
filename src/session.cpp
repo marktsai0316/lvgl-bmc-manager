@@ -328,6 +328,7 @@ static Device verifyLogin(Node node,bool lab,string profile,string user,const st
     }catch(const runtime_error&){}
     d.macRead=true;
     d.halt=make_shared<atomic_bool>(false);
+    d.powerOptions=[session,halt=d.halt]{return readPowerOptions(*session,*halt);};
     d.renew=make_shared<atomic_bool>(true);
     auto renewals=make_shared<int>(0); // 上次完整讀取後自動登入的次數
     if(!chassis.empty()) d.sample=[session,chassis,gate,host,fetch,lab,node,profile,user,stored,renewals,halt=d.halt,renew=d.renew]{

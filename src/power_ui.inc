@@ -1,6 +1,7 @@
 extern string eventStatus,eventTerm,imeText;
 string auditTerm,auditDevice,auditGroup; // 稽核頁的篩選條件
 int auditKind=0,auditAge=0;
+vector<string> clearing04; // 等待確認清除的稽核紀錄編號
 bool freeText04(const string* v){return v==&eventTerm||v==&auditTerm;} // 搜尋欄可輸入中文等文字
 extern vector<string> openedEvent;
 bool clearOpen05();
@@ -97,8 +98,12 @@ void line04(int x,int y,int width,string s,int color=ink,int height=0){
     lv_obj_set_width(l,width);lv_label_set_long_mode(l,LV_LABEL_LONG_MODE_DOTS);
     if(height)lv_obj_set_height(l,height);
 }
+enum class Offer04 {No,Yes,Reading,Unknown};
+Offer04 offer04(const Target&,const string&);
 void review04(){
     if(draft.targets.empty()||draft.action.empty())throw runtime_error("Choose devices and an action first.");
+    if(any_of(draft.targets.begin(),draft.targets.end(),[](auto& t){return offer04(t,draft.action)==Offer04::No;}))
+        throw runtime_error("Not every selected device supports this action.");
     if(gap04.empty()||gap04.size()>4||gap04.find_first_not_of("0123456789")!=string::npos||stoi(gap04)>3600)
         throw runtime_error("Gap must be 0 to 3600 seconds.");
     draft.gap=stoi(gap04);
@@ -195,6 +200,7 @@ LogRows shownAudit;
 int totalAudit=0;
 AuditFilter auditFilter;
 LogRows foundAudit; // 有搜尋文字時符合的紀錄
+const char* const auditKinds[]={"All outcomes","Succeeded","Not confirmed","Failed or stopped","Skipped","Other"};
 // 畫面上的動作與結果是翻譯後的文字，原文與譯文都可搜尋。
 bool matchAudit(const vector<string>& r){
     auto lower=[](string s){for(char& c:s)if(c>='A'&&c<='Z')c+=32;return s;};
@@ -335,22 +341,59 @@ void chooseDevice04(const char* verb,function<void(const Target&)> pick,bool alw
 }
 #include "remote_ui.inc"
 #include "hardware_ui.inc"
+string auditFilters04(bool shown=false){
+    auto word=[&](const char* s){return shown?tr(s):string(s);};
+    auto text=word(auditKinds[auditKind])+" / "+word(ages05[auditAge].c_str());
+    if(!auditTerm.empty())text+=" / "+auditTerm;
+    if(!auditGroup.empty())text+=" / "+auditGroup;
+    if(!auditDevice.empty())text+=" / "+deviceName04(auditDevice);
+    return text;
+}
+// 開啟確認視窗時固定要清除的紀錄，之後新增的不會一併清除。
+void openClear04(){
+    access09::require('a');
+    findAudit();
+    clearing04.clear();
+    for(auto& r:auditTerm.empty()?powerLogs(0,auditFilter,-1):foundAudit)if(r[4]!=clearedAudit)clearing04.push_back(r[7]);
+    if(clearing04.empty())powerMessage="No matching records to clear.";
+}
+// 先備份再刪除。備份失敗時不刪除。
+void clearNow04(const vector<string>& ids,const string& filters){
+    auto file=save09(false);
+    int n=clearPowerLogs(ids,filters+" / Backup created: "+file);
+    offset04=0;powerDirty=true;
+    powerMessage=to_string(n)+" audit records cleared.   Backup created: "+file;
+}
+void clearAuditCard(){
+    auto card=overlay05(640,300);
+    label(card,28,24,"Clear audit records?",ink,20);
+    auto scope=label(card,28,70,to_string(clearing04.size())+"   /   "+auditFilters04(true),0xffbe68);
+    lv_obj_set_size(scope,584,20);lv_label_set_long_mode(scope,LV_LABEL_LONG_MODE_DOTS);
+    auto text=label(card,28,106,"Clears the audit records matching the current filters on this computer. The inventory is backed up first, and the clearing itself is recorded and kept. This cannot be undone here.",muted);
+    lv_obj_set_width(text,584);lv_label_set_long_mode(text,LV_LABEL_LONG_MODE_WRAP);
+    act(280,236,150,"Cancel",[]{closeClear05();});
+    act(442,236,170,"Clear",[]{
+        auto ids=clearing04;auto filters=auditFilters04();
+        closeClear05();
+        sensitive09('a',[ids,filters]{clearNow04(ids,filters);});
+    },true);
+}
 void renderAudit(){
     auto p=host04;
+    act(666,34,102,"Clear",openClear04);
     act(780,34,220,"Backup inventory",[]{
         sensitive09('a',[]{powerMessage="Backup created: "+save09(false);});
     });
     const char* names[]={"TIME","JOB","DEVICE","ACTION","OUTCOME"};
     edit04(14,104,200,auditTerm,"Search record / device");
     deviceMenus05(auditGroup,auditDevice);
-    const char* kinds[]={"All outcomes","Succeeded","Not confirmed","Failed or stopped","Skipped","Other"};
     vector<string> options;
-    for(auto name:kinds)options.push_back(tr(name));
+    for(auto name:auditKinds)options.push_back(tr(name));
     menu05(1,598,150,options,auditKind);
     menu05(2,756,130,{tr("All time"),tr("24 hours"),tr("1 hour")},auditAge);
     act(894,104,92,"Reset",[]{auditTerm.clear();auditDevice.clear();auditGroup.clear();auditKind=auditAge=offset04=0;});
     for(int i=0;i<5;i++)label(p,14+auditX[i],169,names[i],muted);
-    auditFilter={auditDevice,auditGroup,auditKind?kinds[auditKind]:"",auditAge?(nowMs()-ageMs05[auditAge])/1000:0};
+    auditFilter={auditDevice,auditGroup,auditKind?auditKinds[auditKind]:"",auditAge?(nowMs()-ageMs05[auditAge])/1000:0};
     findAudit();
     if(!totalAudit)label(p,22,236,"No matching records. Reset the filters.",muted);
     auditBox=box(p,14,195,964,454,panel,0);
@@ -368,6 +411,86 @@ vector<Target> managed04(){
     sort(items.begin(),items.end(),[](auto& a,auto& b){return a.endpoint<b.endpoint;});
     return items;
 }
+// 選取裝置時讀取 BMC 公告的電源動作。重新讀取期間沿用先前的結果，避免按鈕閃動。
+struct Options04 {
+    PowerOptions found;
+    bool ready=false,stale=true;
+    int tries=0;      // 這次選取後已讀取的次數
+    long long next=0; // 沒有讀完整時，下一次重讀的時間
+    string logged; // 已寫入稽核的內容，相同時不重複
+    future<PowerOptions> task;
+};
+map<string,Options04> options04;
+const int optionTries=6;
+long long optionStep=3000;
+void refreshOptions04(const string& uuid){
+    auto it=options04.find(uuid);
+    if(it!=options04.end()){it->second.stale=true;it->second.tries=0;it->second.next=0;}
+}
+void pollOptions04(){
+    int busy=0;
+    for(auto& [id,o]:options04){
+        if(!o.task.valid())continue;
+        if(o.task.wait_for(chrono::seconds(0))!=future_status::ready){busy++;continue;}
+        PowerOptions got;
+        try{got=o.task.get();}catch(const exception&){}
+        // 部分 BMC 會短暫拒絕讀取。沒讀到的部分保留先前的結果，隔幾秒再讀，次數有限。
+        const bool complete=got.host&&got.bmc;
+        auto bmcOnly=[](const string& name){return name=="BMC Reset";};
+        PowerOptions next=got;
+        if(!got.host&&o.found.host){
+            next.host=true;
+            for(auto& name:o.found.names)if(!bmcOnly(name))next.names.push_back(name);
+        }
+        if(!got.bmc&&o.found.bmc){
+            next.bmc=true;next.forced=o.found.forced;
+            if(any_of(o.found.names.begin(),o.found.names.end(),bmcOnly))next.names.push_back("BMC Reset");
+        }
+        o.found=next;
+        if(!complete&&++o.tries<optionTries&&!o.stale){o.stale=true;o.next=queueMs()+optionStep;}
+        o.ready=powerDirty=true;
+        auto it=devices.find(id);
+        if(it==devices.end()||o.found.note.empty()||o.found.note==o.logged)continue;
+        o.logged=o.found.note;
+        try{logPower(0,{id,it->second.node.endpoint,it->second.user},"Power / Read",o.logged);}
+        catch(const exception& e){powerMessage=e.what();}
+    }
+    if(!powerPanel||section!=0||reviewing)return;
+    for(auto& t:draft.targets){
+        if(busy>=4)break;
+        if(!checkTarget(t).empty()||!permitted09('p',t.uuid)||!devices.at(t.uuid).powerOptions)continue;
+        auto& o=options04[t.uuid];
+        if(!o.stale||o.task.valid()||queueMs()<o.next)continue;
+        o.stale=false;busy++;powerDirty=true;
+        o.task=async(launch::async,devices.at(t.uuid).powerOptions);
+    }
+}
+Offer04 offer04(const Target& t,const string& action){
+    auto it=devices.find(t.uuid);
+    // 登出後沿用先前讀到的清單。
+    bool live=checkTarget(t).empty()&&it->second.powerOptions;
+    auto o=options04.find(t.uuid);
+    if(o==options04.end()||!o->second.ready)return live?Offer04::Reading:Offer04::Unknown;
+    auto& f=o->second.found;
+    if(!(action=="BMC Reset"?f.bmc:f.host))return live&&(o->second.stale||o->second.task.valid())?Offer04::Reading:Offer04::Unknown;
+    return find(f.names.begin(),f.names.end(),action)==f.names.end()?Offer04::No:Offer04::Yes;
+}
+// 選取多台時，每一台都支援才能選。讀不到時也不能選，因為送出前需要相同的資料，同樣會被略過。
+bool offered04(const string& action){
+    return !draft.targets.empty()&&all_of(draft.targets.begin(),draft.targets.end(),[&](auto& t){
+        return offer04(t,action)==Offer04::Yes;
+    });
+}
+string offerNote04(){
+    if(draft.targets.empty())return "Select devices with + on the left first.";
+    bool reading=false,unknown=false,off=false,signedOut=false;
+    for(auto& t:draft.targets)signedOut|=checkTarget(t)=="Skipped: sign in required";
+    for(auto& a:actions){
+        off|=!offered04(a);
+        for(auto& t:draft.targets){auto o=offer04(t,a);reading|=o==Offer04::Reading;unknown|=o==Offer04::Unknown;}
+    }
+    return reading?"Reading the supported actions...":unknown?signedOut?"Sign in to read the supported actions.":"Not read. Clear and select again to retry.":!off?"":draft.targets.size()>1?"Only actions shared by all are enabled.":"Unsupported actions are disabled.";
+}
 // 選取按鈕，數字為執行順序。
 void pick04(int x,int y,int w,const Target& t){
     auto& v=draft.targets;
@@ -375,7 +498,7 @@ void pick04(int x,int y,int w,const Target& t){
     int n=it==v.end()?0:int(it-v.begin()+1);
     act(x,y,w,n?to_string(n):"+",[t,n]{
         auto& a=draft.targets;
-        if(n&&n<=int(a.size()))a.erase(a.begin()+n-1);else if(!n)a.push_back(t);
+        if(n&&n<=int(a.size()))a.erase(a.begin()+n-1);else if(!n){a.push_back(t);refreshOptions04(t.uuid);}
     },n);
 }
 // 群組與電源控制共用的裝置清單，點 + 依序選取。
@@ -520,6 +643,7 @@ int tone04(const string& text){
 }
 // 立即執行時，依目前的電源狀態提醒會被略過的動作。
 string mismatch04(const Target& t){
+    if(offer04(t,draft.action)==Offer04::No)return "This device does not support the action, so it will be skipped.";
     auto it=lastPower.find(t.uuid);
     if(mode04||it==lastPower.end()||draft.action=="BMC Reset")return "";
     if(it->second=="Off"&&draft.action!="On")return "Host is off, so this will be skipped. Choose On instead.";
@@ -537,6 +661,8 @@ void renderPower(){
             deviceCell04(host04,94,y+2,280,t.uuid,t.endpoint,t.account);
             auto problem=checkTarget(t);
             auto skipped=problem.empty()?mismatch04(t):"";
+            if(problem.empty()&&skipped.empty()&&draft.action=="BMC Reset"&&options04.count(t.uuid)&&options04[t.uuid].found.forced)
+                skipped="This BMC only offers a forced restart.";
             line04(390,y+11,588,tr(!skipped.empty()?skipped:problem.empty()?"Check capabilities at dispatch":problem),skipped.empty()?muted:0xffbb76);
         });
         act(0,690,120,"Edit",[]{navigate04(0);});
@@ -548,15 +674,20 @@ void renderPower(){
     const int x=622,w=356,half=172;
     if(!access09::user.can('p')){label(p,x,112,"Power controls restricted",muted);return;}
     label(p,x,112,draft.id?"Edit schedule":"Choose action",ink,20);
-    for(int i=0;i<8;i++)act(x+(w-half)*(i%2),146+46*(i/2),half,actions[i],[i]{draft.action=actions[i];},draft.action==actions[i]);
-    label(p,x,342,"Timing   /   local time",muted);
+    for(int i=0;i<8;i++){
+        bool on=offered04(actions[i]);
+        auto o=lv_obj_get_parent(act(x+(w-half)*(i%2),146+46*(i/2),half,actions[i],[i]{draft.action=actions[i];},draft.action==actions[i]));
+        if(!on){lv_obj_add_state(o,LV_STATE_DISABLED);lv_obj_set_style_opa(o,LV_OPA_40,0);}
+    }
+    line04(x,328,w,tr(offerNote04()),muted,20);
+    label(p,x,356,"Timing   /   local time",muted);
     const int modeX[]={0,108,190,280},modeW[]={104,78,86,76};
-    for(int i=0;i<4;i++)if(i||!draft.id)act(x+modeX[i],368,modeW[i],modes[i],[i]{
+    for(int i=0;i<4;i++)if(i||!draft.id)act(x+modeX[i],380,modeW[i],modes[i],[i]{
         mode04=i;if(when04.empty())when04=dateText(time(nullptr)+300);
     },mode04==i);
-    if(mode04)edit04(x,416,w,when04,"YYYY-MM-DD HH:MM:SS");
-    label(p,x,482,"Gap between devices (seconds)",muted);
-    edit04(x+w-90,470,90,gap04,"0");
+    if(mode04)edit04(x,426,w,when04,"YYYY-MM-DD HH:MM:SS");
+    label(p,x,486,"Gap between devices (seconds)",muted);
+    edit04(x+w-90,474,90,gap04,"0");
     act(x,540,100,"New",[]{draft={};mode04=0;gap04="5";when04.clear();});
     act(x+112,540,w-112,"Review targets",review04,true);
     line04(x,592,w,tr("Choosing an action does not run it. Press Review targets, then type YES."),muted,66);
@@ -615,6 +746,7 @@ void renderPage04(){
     line04(0,757,runs.empty()?1000:750,events?lang10::say(eventStatus):config||remote?say06(powerMessage):lang10::say(powerMessage),tone04(events?eventStatus:powerMessage));
     if(!runs.empty())act(770,747,230,"Stop pending",[]{for(auto& r:runs)r.cancel=true;});
     if(events)eventDialogs();
+    else if(section==3&&!clearing04.empty())clearAuditCard();
     host04=page;
 }
 void render04(){
@@ -651,7 +783,7 @@ void tickPower(){
         static int side=0;
         if(side!=railWidth11()){side=railWidth11();powerDirty=true;}
         poll06();tick07();pollSupport07();poll15();tickInstall07();poll08();pollSupport08();pollBoot08();if(!update07.id&&!work06.valid()&&!remotePanel.work.valid()&&!support08.write.valid())pumpPower();
-        followPower();
+        followPower();pollOptions04();
         if(powerPanel&&powerDirty&&!(listBar::events&&listBar::held)&&!groupBar::held&&!menuOpen05()&&!pointerDown04())render04();
     }catch(const exception& e){
         for(auto& r:runs)r.cancel=true;

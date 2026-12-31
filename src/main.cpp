@@ -762,6 +762,28 @@ int runGui(bool smoke){
                 fan.value=NAN;if(fan.state()!="Unknown")return 27;
                 adjust(1);if(st.latest[0].warn!=81)return 28;
                 adjust(-1);adjust(0);
+                {
+                    // 上下限分開調整。電壓每次 0.01，按住時連續調整，碰到相鄰門檻時停止。
+                    auto kept=st.latest[0];
+                    auto& r=st.latest[0];
+                    r.id="/test/rail";r.unit="V";r.value=12;r.warn=13.1;r.critical=13.18;r.lowWarn=10.87;r.lowCritical=10.8;
+                    renderSensors();
+                    auto press=[&](int i,int side,lv_event_code_t code){
+                        auto p=lv_obj_get_parent(limitTexts[i]);
+                        lv_obj_send_event(lv_obj_get_child(p,lv_obj_get_index(limitTexts[i])+side),code,nullptr);
+                    };
+                    press(0,2,LV_EVENT_SHORT_CLICKED);press(3,1,LV_EVENT_SHORT_CLICKED);
+                    if(r.warn!=13.11||r.critical!=13.18||r.lowWarn!=10.87||r.lowCritical!=10.79)return 402;
+                    for(int i=0;i<20;i++)press(2,1,LV_EVENT_LONG_PRESSED_REPEAT);
+                    if(r.lowWarn!=10.8||feedback!="Limits would overlap"||string(lv_label_get_text(limitTexts[2])).find("10.8")==string::npos)return 402;
+                    press(2,2,LV_EVENT_SHORT_CLICKED);press(1,2,LV_EVENT_CLICKED);
+                    if(r.lowWarn!=10.81||r.critical!=13.18)return 402;
+                    adjust(0);
+                    // 只有下限時調整的就是下限，並且只顯示一列。
+                    r.low=true;r.warn=11.5;r.critical=11.1;r.lowWarn=r.lowCritical=NAN;renderSensors();
+                    adjust(2);if(r.critical!=11.11||limitTexts[2])return 402;
+                    adjust(0);st.latest[0]=kept;feedback.clear();renderSensors();
+                }
                 frozenEnd=h.front().ms;
                 if(!rangeFor(st.latest[0]).empty())return 29;
                 frozenEnd=0;
@@ -848,6 +870,7 @@ int runGui(bool smoke){
                             if(step==3){st.error="Endpoint unreachable or timed out";st.reason="timeout at /redfish/v1/Chassis";}
                             if(step==4){st.error.clear();st.reason.clear();}
                             auto values=st.latest;
+                            if(step==1&&!st.latest[focusIndex].low){auto& s=st.latest[focusIndex];s.lowWarn=10.87;s.lowCritical=-10.85;}
                             if(step==4)st.latest.clear();
                             renderSensors();check(monitor,code+" sensors "+to_string(step));
                             if(step<2)shot("lang-"+code+"-sensors-"+to_string(step)+".bmp");
@@ -1003,7 +1026,7 @@ int runGui(bool smoke){
     if(ledWork.valid()){ledWork.wait();pollLed();}
     stopQueue();follows.clear();feeds.clear();if(sending.valid())sending.wait();closeNotifications();
     for(auto& entry:devices)haltSampling(entry.second);
-    streams.clear();devices.clear();
+    options04.clear();streams.clear();devices.clear();
     closeInventory();
     SDL_SetEventFilter(nullptr,nullptr);
     lv_obj_clean(lv_screen_active());lang10::fonts.reset();
