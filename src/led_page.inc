@@ -11,7 +11,7 @@ void renderLed16(){
         const Target t=items[i];y+=4;
         const bool ready=checkTarget(t).empty();
         const string led=ready?devices.at(t.uuid).led:"";
-        signInRow04(t,y);
+        deviceRow04(t,y);
         deviceCell04(host04,22,y+2,184,t.uuid,t.endpoint,t.account);
         groupCell04(214,y,124,t.uuid);
         sessionCell04(346,y,130,session04(t),ready);

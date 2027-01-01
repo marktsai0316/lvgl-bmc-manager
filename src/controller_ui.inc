@@ -36,14 +36,14 @@ int fieldGroup(lv_obj_t* parent,int y,const string& title,const vector<Field>& f
     lv_obj_update_layout(head);
     int from=28+lv_obj_get_width(head)+12;
     box(parent,from,y+9,512-from,1,0x203851,0);
-    y+=22;
+    y+=24;
     for(auto& f:fields){
         label(parent,28,y,f.title,muted);
         auto value=label(parent,160,y,!f.read?tr("Sign in again to read"):f.value.empty()?string("-"):f.value,
             !f.read?0xffc467:f.value.empty()?muted:ink);
         lv_label_set_long_mode(value,LV_LABEL_LONG_MODE_DOTS);
         lv_obj_set_size(value,352,22);
-        y+=22;
+        y+=24;
     }
     return y;
 }

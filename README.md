@@ -49,10 +49,13 @@ Windows 的 manager.exe 和 Demo.exe 內嵌 resources/icons/app.ico（16、24、
 
 - Dashboard 僅統計授權範圍內已納管裝置。首次使用可從 Discovery 選擇裝置並登入納管。Discovery 狀態欄的 Signed in（綠色）表示已納管且目前登入有效，Managed（藍色）表示已納管但尚未登入、登入已失效或離線，Discovered（灰色）表示尚未納管。既有的自動探索仍在背景執行。
 - 點擊統計卡開啟 Devices 並套用篩選。連線與健康分開計數，同一台可能同時在線且嚴重異常。未知卡表示健康未知，連線未知數另列於頁尾。
-- 在 Dashboard 或 Devices 清單點選尚未登入的裝置會開啟登入畫面，登入成功後回到清單。未登入時，這兩頁的韌體欄會顯示 Sign in 按鈕。已登入的裝置開啟詳情時不顯示登入表單，只列出認證設定檔與使用者名稱。要更換帳號、更新或刪除已存密碼時，按 Change account or password。
-- 具電源權限的帳號可在 Devices 點選加號跨頁選取。按下「批次電源控制」（Batch Power Control）只會帶入目標清單，仍須選擇動作、審核及確認。不同篩選條件會清除原選取。
+- 在 Dashboard 或 Devices 清單點選尚未登入的裝置會開啟登入畫面，登入成功後留在裝置畫面。未登入時，這兩頁的最右側會顯示 Sign in 按鈕。已登入的裝置開啟詳情時不顯示登入表單，只列出認證設定檔與使用者名稱。要更換帳號、更新或刪除已存密碼時，按 Change account or password。
+- 裝置畫面是單機管理的起點。上方按鈕可開啟 Sensors、Inventory、Power control、Locator LED、Configuration、Remote console、Firmware 與 Events，只處理這一台，沒有權限的功能不顯示。按 Back 回到裝置畫面，再按一次回到原來的清單。尚未登入時先登入，成功後直接開啟該功能，Sensors 與 Events 不必登入。同時管理多台時，從側欄開啟各功能。
+- 各頁的 Back 都在左上角，一次只退一步。審核或輸入步驟先回到編輯，單機管理的功能頁回到裝置畫面，側欄頁面中選取的裝置回到該頁的裝置清單。寫入裝置設定等操作完成前不能離開，讀取時可以離開。按 Esc 等同 Back。
+- 在 Devices 點選加號可跨頁選取。有管理與認證權限的帳號可按 Sign in to selected，以各裝置已儲存的密碼登入選取的裝置。每台只嘗試一次，失敗不重試，結果顯示在清單下方並記入 Audit。沒有已儲存密碼的裝置要逐台登入。
+- 具電源權限的帳號按下「批次電源控制」（Batch Power Control）只會帶入目標清單，仍須選擇動作、審核及確認。不同篩選條件會清除原選取。
 - 裝置清單將名稱、IP 位址與登入帳號放在同一欄，第一行為名稱，第二行為「IP / 帳號」。Discovery 與 Events 沒有帳號資料，只顯示名稱與位址。
-- Monitoring 點選裝置可查看感測器歷史，尚未登入的裝置則開啟登入畫面，登入成功後直接進入該裝置的感測器清單，按 Back 則回到 Monitoring。離線查看歷史可在登入畫面按 Sensors & history。清單的連線狀態與 Devices、Inventory 相同，會顯示就緒或無法使用的原因。CPU 溫度取可識別 CPU 感測器最高值，風扇取最低轉速。主機電源隨取樣更新，灰色表示最後已知狀態。缺值以橫線表示。
+- Monitoring 點選裝置可查看感測器歷史，尚未登入的裝置則開啟登入畫面，登入成功後直接進入該裝置的感測器清單，按 Back 則回到 Monitoring。離線查看歷史可在登入畫面按 Sensors。清單的連線狀態與 Devices、Inventory 相同，會顯示就緒或無法使用的原因。CPU 溫度取可識別 CPU 感測器最高值，風扇取最低轉速。主機電源隨取樣更新，灰色表示最後已知狀態。缺值以橫線表示。
 - ui_check.exe --preview 會以記憶體模擬資料驗證介面並輸出 dashboard-zh-TW.bmp 及 about-zh-TW.bmp，無需連線。
 
 ## v0.10.1 About
@@ -108,14 +111,14 @@ access_admin 不帶參數只顯示系統身分。全域 OS 管理員可新增 lo
 ## v0.8 Remote 本機展示
 
 1. 解壓完整 Windows 套件，執行 Demo.exe。以 operator 與畫面當次密碼登入 Lab BMC 01 或 02，返回清單。
-2. 從側欄開啟 Remote console，在裝置旁按 Open，程式會讀取支援功能與目前狀態。Change device 可換另一台。03 至 10 不支援。
+2. 從側欄開啟 Remote console，在裝置旁按 Open，程式會讀取支援功能與目前狀態。按左上角的 Back 可換另一台。03 至 10 不支援。
    實機模式會列出已納管裝置，按 Open web page 以瀏覽器開啟該台的 BMC 網頁，登入後使用網頁內建的遠端主控台。不必先在本程式登入，但需要主控台權限，每次開啟都記入稽核。網址只含 BMC 位址，不帶帳號或登入資料。在本程式確認過的憑證，瀏覽器仍可能顯示警告。
    點選尚未登入的裝置會開啟登入畫面。登入成功或按 Back 後回到 Remote console。沒有裝置管理權限的帳號不能從這裡登入。
    已登入的裝置可按 Check support，以唯讀方式檢查 BMC 是否透過 Redfish 回報遠端主控台、序列主控台（SOL）、虛擬媒體與單次開機。顯示「未回報」時，BMC 網頁仍可能提供該功能。檢查不變更設定，結果不儲存。實機的虛擬媒體仍未開放。
    序列主控台一列顯示 BMC 回報的連線方式，例如 SSH 或 IPMI，另列出 BMC 已啟用的服務與埠號。只有服務開啟不代表能連到主機的序列主控台，主機的 BIOS 也需要開啟序列埠重新導向。本程式尚未提供 SOL 連線。
    同一頁可設定單次開機。選項限 BMC 有列出的 PXE、CD / DVD、USB、硬碟與 BIOS 設定，確認後才送出並讀回，結果記入稽核。設定只影響主機下一次開機，程式不會重新啟動主機。Clear boot once 可取消。BMC 已設定永久開機覆寫時不變更。需要設定權限。
 3. Open in browser 開啟外部 HTML5 展示頁。模擬器只在回送介面提供此頁，鍵盤與滑鼠事件只在分頁內顯示，沒有遠端影像串流或主機控制。關閉 Demo 後請一併關閉分頁。
-4. Mount rescue.iso 或 Mount boot.img → Confirm change。模擬器只記錄唯讀範例映像的掛載狀態，不下載檔案。切換前先 Eject 並確認。Cancel 取消尚未送出的操作。
+4. Mount rescue.iso 或 Mount boot.img → Submit change。模擬器只記錄唯讀範例映像的掛載狀態，不下載檔案。切換前先 Eject 並確認。Cancel 取消尚未送出的操作。
 5. 在 Boot once 選 CD / DVD、USB 或 PXE，確認後回讀。此步驟不重啟主機。在模擬器的 Power 頁另行執行 GracefulRestart，再回 Remote 按 Reload，應顯示 Disabled。Audit 可查操作紀錄。
 6. 若狀態改變或結果不明，先 Reload，確認後再操作。專項測試請先關閉 Demo，在 Windows 套件目錄執行 `python tests/test_remote.py remote_check.exe`。
 
@@ -146,7 +149,7 @@ Windows x64 開發測試版。提供 Redfish 探索、工作階段驗證、裝�
 韌體派送僅支援本機模擬器。沒有正式廠商映像或金鑰，實機模式只提供唯讀偵測，不能安裝韌體。Windows x64 已編譯，執行測試受到環境限制，尚未通過 Windows 驗收。
 
 1. MinGW x64 可直接連結 Git for Windows 的 libcrypto-4-x64.dll，其他組態使用 OpenSSL 1.1.1 以上開發套件。Windows 使用與 UCRT64 工具鏈相容的版本，部署時須包含對應 DLL。維持 manager 與 Demo 的 Windows GUI 子系統。
-2. 在 Demo 登入 Lab BMC 01 與 02，從 Power 依順序選取，或從側欄 Groups 選取群組。接著開啟側欄的 Firmware（在 Power 頁需先按 Back），選 BMC 或 BIOS，檢查型號、版本、發行說明、SHA-256 和目標。輸入 UPDATE 再按 Update in order。變更選取後須重新選擇套件。
+2. 在 Demo 登入 Lab BMC 01 與 02，從 Power 依順序選取，或從側欄 Groups 選取群組。接著開啟側欄的 Firmware，選 BMC 或 BIOS，檢查型號、版本、發行說明、SHA-256 和目標。輸入 UPDATE 再按 Update in order。變更選取後須重新選擇套件。
 3. 第 04 台使用不相容型號，第 03 台模擬派送失敗。重開 Demo 重置版本。Audit 顯示逐台操作與讀回結果。停止或失敗不會自動回滾已完成的裝置。
 4. 測試命令為 ctest --test-dir build --output-on-failure。單獨執行 python tests/test_firmware.py build/firmware_check 可測試更新核心，Windows 加 .exe。測試與 Demo 不可同時占用相同回送連接埠。
 5. 目前僅有當次 Demo 產生的測試庫及順序派送。持久化廠商套件、更新排程、有限並行、正式信任來源及實機更新尚未實作。
@@ -165,7 +168,7 @@ Windows x64 開發測試版。提供 Redfish 探索、工作階段驗證、裝�
 ## v0.6 單台裝置設定
 
 1. 執行 Demo.exe，從 Discovery 選取 Lab BMC 01，以 operator 及畫面下方的當次密碼登入。開啟側欄的 Configuration，在該台裝置按 Configure，也可從裝置詳情按 Configuration。僅已探索、納管且已登入的裝置可用。
-2. BIOS 顯示版本、目前值與待生效值。按 Edit 後，從下方的下拉選單挑選新值。BMC 列出的設定都會顯示，項目多時以捲軸瀏覽，密碼項目不顯示內容，修改方式見下方。只有 BMC 提供待生效資源（`Bios/Settings` 或 `Bios/SD`）、ETag 與選項說明時才能修改，且限標示為可修改的選項型、開關型、數字與文字項目，數字須有 BMC 提供的上下限，文字須有長度上限。值的格式和說明檔的類型不同時，例如選項型的值是數字，只開放能由選項或上下限確定合法值的項目，並照原本的格式送回。其餘顯示不能修改的原因。文字只能使用英文、數字與符號，最長 120 字，不能清空，BMC 有格式規則時一併檢查。程式不檢查設定之間的相依關係，設定錯誤可能讓主機無法開機。沒有說明資料時顯示 BMC 的內部名稱。讀取失敗或整頁唯讀時，原因會記入 Audit 的 BIOS / Read，包含 BMC 回覆的代碼。部分廠牌需要另購授權才能讀取。按 Edit，在下方切換 Registry 允許的列舉值，按 Review change。核對帳號、UUID、端點、資源、原值與新值後輸入大寫 APPLY，按 Apply one change。程式讀回 Pending，不會重啟主機。模擬器不模擬 BIOS 實際開機套用。
+2. BIOS 顯示版本、目前值與待生效值。按 Edit 後，從下方的下拉選單挑選新值。BMC 列出的設定都會顯示，項目多時以捲軸瀏覽，密碼項目不顯示內容，修改方式見下方。只有 BMC 提供待生效資源（`Bios/Settings` 或 `Bios/SD`）、ETag 與選項說明時才能修改，且限標示為可修改的選項型、開關型、數字與文字項目，數字須有 BMC 提供的上下限，文字須有長度上限。值的格式和說明檔的類型不同時，例如選項型的值是數字，只開放能由選項或上下限確定合法值的項目，並照原本的格式送回。其餘顯示不能修改的原因。文字只能使用英文、數字與符號，最長 120 字，不能清空，BMC 有格式規則時一併檢查。程式不檢查設定之間的相依關係，設定錯誤可能讓主機無法開機。沒有說明資料時顯示 BMC 的內部名稱。讀取失敗或整頁唯讀時，原因會記入 Audit 的 BIOS / Read，包含 BMC 回覆的代碼。部分廠牌需要另購授權才能讀取。按 Edit，在下方切換 Registry 允許的列舉值，按 Next: review。核對帳號、UUID、端點、資源、原值與新值後輸入大寫 APPLY，按 Apply one change。程式讀回 Pending，不會重啟主機。模擬器不模擬 BIOS 實際開機套用。
    - 密碼項目：在該列按 Edit，輸入目前密碼與兩次新密碼。尚未設定密碼時，目前密碼留空。長度依 BMC 提供的範圍，只能使用英文、數字與符號，頭尾不能有空格，也不能用來清除密碼。
    - BMC 須提供 `Bios.ChangePassword` 動作並列出該項目，或標示該項目可修改且有長度上限，否則顯示不能修改的原因。採用後一種方式時沒有目前密碼欄位。
    - 密碼只送往該台 BMC，不寫入備份、稽核或匯出的 JSON，也不能由 JSON 匯入。BMC 不會回傳密碼，因此只能確認 BMC 已接受，請重新啟動主機後到 BIOS 設定畫面測試。忘記密碼時可能無法進入 BIOS 設定。
@@ -192,7 +195,7 @@ Windows x64 開發測試版。提供 Redfish 探索、工作階段驗證、裝�
 
 1. 在 Windows 解壓後啟動 Demo.exe。點 Lab BMC 01，使用 operator 及詳情頁下方的當次密碼登入。回清單點 Events。
 2. 模擬器先以 SSE 送出風扇異常，第二次連線回覆 HTTP 503。程式改讀 Manager 日誌，合併同一事件並記錄後續異常與恢復。預期三筆風扇事件，第一次異常與恢復各觸發一次通知。可搜尋 Fan 排除其他感測器變化。
-3. 搜尋支援裝置名稱、IP、UUID、訊息或來源資源。裝置、群組、嚴重度及事件時間以下拉選單篩選，選擇群組時包含子群組。清單依事件時間由新到舊排列，以本機時區顯示，裝置沒有提供時間或格式無法辨識時改用接收時間。裝置時鐘不準時，事件時間也會不準，可在全文畫面比對接收時間。清單每筆只顯示一行，過長的訊息以「…」結尾，點選該列可查看全文、事件時間與接收時間，按 Close 或 Esc 關閉。以右側捲軸或滑鼠滾輪瀏覽，右下角顯示目前範圍與總數。Ctrl+A 清空輸入欄。Ack 僅確認本機紀錄，不清除 BMC 的 SEL。Clear 經確認後清除這台電腦上符合目前篩選條件的事件，需要稽核權限（a），不會清除 BMC 的日誌。清除的內容不再顯示或匯出，但會留在資料庫直到保存期滿，避免 BMC 的舊日誌在下次登入時重新匯入。CSV 與 JSON 匯出全部符合條件的事件到資料庫所在資料夾。notify 表示符合通知條件，不代表已送達。
+3. 搜尋支援裝置名稱、IP、UUID、訊息或來源資源。裝置、群組、嚴重度及事件時間以下拉選單篩選，選擇群組時包含子群組。清單依事件時間由新到舊排列，以本機時區顯示，裝置沒有提供時間或格式無法辨識時改用接收時間。裝置時鐘不準時，事件時間也會不準，可在全文畫面比對接收時間。清單每筆只顯示一行，過長的訊息以「…」結尾，點選該列可查看全文、事件時間與接收時間，按 Close 或 Esc 關閉。以右側捲軸或滑鼠滾輪瀏覽，右下角顯示目前範圍與總數。Ctrl+A 清空輸入欄。Mark all read 將符合目前篩選條件的警告與嚴重事件全部標為已讀。標為已讀只影響本機紀錄，不清除 BMC 的 SEL。Clear 經確認後清除這台電腦上符合目前篩選條件的事件，需要稽核權限（a），不會清除 BMC 的日誌。清除的內容不再顯示或匯出，但會留在資料庫直到保存期滿，避免 BMC 的舊日誌在下次登入時重新匯入。CSV 與 JSON 匯出全部符合條件的事件到資料庫所在資料夾。notify 表示符合通知條件，不代表已送達。
 4. Windows 預設開啟系統匣通知，音效預設關閉，Events 頁的 Desktop 與 Sound 按鈕只影響本次執行，每次啟動的預設值在 Settings 的通知頁調整。Windows 的專注輔助開啟時，通知只收進通知中心，不會跳出，Events 頁會顯示提示。Desktop off 不會停用已設定的外部通知。
 5. 外部通知預設關閉，Demo 不對外傳送。實機模式啟動前設定 BMC_NOTIFY=1，再指定 BMC_WEBHOOK 為 HTTPS URL 或 BMC_SMTP 為 smtps://主機:465。接收端的憑證須受 Windows 信任，且名稱與網址相符。使用內部 CA 時，請先將 CA 憑證加入 Windows 的受信任根憑證。郵件需設定 BMC_MAIL_FROM 和 BMC_MAIL_TO 各一個地址，驗證時同時設定 BMC_MAIL_USER 及 BMC_MAIL_PASSWORD。使用受保護的程序環境，勿將秘密寫進版本庫或指令稿。傳送內容含裝置端點、嚴重度與事件訊息，請僅設定獲授權的接收端。未提供 STARTTLS、持久佇列或自動重送。
 6. 未公告 SSE 或串流失敗時以約 30 秒間隔輪詢。支援第一個 Manager 下最多四個 LogServices 的內嵌紀錄，逐頁讀取。首次讀取時分批補齊舊紀錄，之後只讀第一頁與最後一頁，每批最多 512 筆。超過 5 分鐘或時間無法辨識的補收日誌只保存，不推播。廠商自訂欄位、遠端清除與實體 BMC 仍待驗證。
@@ -202,15 +205,15 @@ Windows x64 開發測試版。提供 Redfish 探索、工作階段驗證、裝�
 
 1. 在 Demo.exe 內分別登入 Lab BMC 01 與 02。帳號為 operator，當次密碼顯示於詳情頁下方。回到清單，從側欄開啟 Power control。
 2. 依序按裝置旁的 +，數字代表執行順序。新增群組時開啟側欄 Groups，用 + 選取裝置（不需登入，點選尚未登入的裝置其他位置會開啟登入畫面，登入後回到原頁），輸入路徑（例如 Lab/Rack1）及選填的標籤（例如 west,test），按 Add to group。群組隨第一台裝置建立，標籤留空會清除裝置原有的標籤。Remove from group 將選取的裝置移出群組並保留標籤。Existing groups 列出既有群組與裝置數（含子群組），點選後填入路徑。Select matching 會依端點排序，空白群組代表全部，父路徑包含子群組。可用單一標籤縮小範圍。Rename 改名整個子樹，Detach group 只解除群組關係。
-3. 選取裝置時會讀取 BMC 公告的電源動作，只啟用支援的按鈕。選取多台時只啟用共有的動作，沒有選取裝置時全部停用。BMC Reset 使用 GracefulRestart，BMC 只提供 ForceRestart 時改用強制重新啟動，檢閱時會提醒。讀到的可用動作會記入 Audit 的 Power / Read。讀取失敗時保留先前讀到的清單，每隔幾秒重試，最多讀 6 次。從未讀到時停用按鈕，清除選取後重新選取可再讀一次。Lab BMC 02 不支援 ForceOff，以下步驟先取消選取它。在本機模擬器選 ForceOff、Now，設定間隔 0 至 3600 秒。按 Review targets，逐頁確認帳號、目標與順序後輸入大寫 YES，再按 Confirm and run。只選擇動作不會送出指令。送出後 2 分鐘內感測器讀取逾時只略過並記入 Audit，不結束登入，HTTP 401 和 403 不適用。平常連續三輪逾時才結束。清單的主機電源欄顯示最近一次讀到的狀態，未登入時顯示「-」。開機或關機較慢時先顯示 Accepted: not verified，之後開機、關機最多持續確認 3 分鐘，重新啟動最多 5 分鐘，確認後補記 Verified。主機已關機時，只有 On 會執行，其他電源動作會略過。Audit 預期 01 顯示 Verified，02 顯示 Skipped: unsupported 與該 BMC 可用的動作。BMC 沒有列出可用動作時顯示 reset options not listed，拒絕時顯示 HTTP 代碼與 Redfish 訊息代碼。Stop pending 取消尚未派送的操作，已送出的指令無法撤銷。實機操作可能中斷服務或遺失資料。
-4. Once、Daily、Weekly 使用本機時間 YYYY-MM-DD HH:MM:SS，週期從首次日期起算。點欄位後用 Ctrl+A 清空重填。排程固定當次清單，後續群組變更不影響目標。側欄 Schedules 列出排程，可暫停，再編輯並重新確認，或刪除。單次執行完保留停用紀錄。
+3. 選取裝置時會讀取 BMC 公告的電源動作，只啟用支援的按鈕。選取多台時只啟用共有的動作，沒有選取裝置時全部停用。BMC Reset 使用 GracefulRestart，BMC 只提供 ForceRestart 時改用強制重新啟動，檢閱時會提醒。讀到的可用動作會記入 Audit 的 Power / Read。讀取失敗時保留先前讀到的清單，每隔幾秒重試，最多讀 6 次。從未讀到時停用按鈕，清除選取後重新選取可再讀一次。Lab BMC 02 不支援 ForceOff，以下步驟先取消選取它。在本機模擬器選 ForceOff、Now，設定間隔 0 至 3600 秒。按 Next: review，逐頁確認帳號、目標與順序後輸入大寫 YES，再按 Confirm and run。只選擇動作不會送出指令。送出後 2 分鐘內感測器讀取逾時只略過並記入 Audit，不結束登入，HTTP 401 和 403 不適用。平常連續三輪逾時才結束。清單的主機電源欄顯示最近一次讀到的狀態，未登入時顯示「-」。開機或關機較慢時先顯示 Accepted: not verified，之後開機、關機最多持續確認 3 分鐘，重新啟動最多 5 分鐘，確認後補記 Verified。主機已關機時，只有 On 會執行，其他電源動作會略過。Audit 預期 01 顯示 Verified，02 顯示 Skipped: unsupported 與該 BMC 可用的動作。BMC 沒有列出可用動作時顯示 reset options not listed，拒絕時顯示 HTTP 代碼與 Redfish 訊息代碼。Stop pending 取消尚未派送的操作，已送出的指令無法撤銷。實機操作可能中斷服務或遺失資料。
+4. Once、Daily、Weekly 使用本機時間 YYYY-MM-DD HH:MM:SS，週期從首次日期起算。點欄位後用 Ctrl+A 清空重填。排程固定當次清單，後續群組變更不影響目標。側欄 Schedules 列出排程，按 New schedule 新增，也可暫停，再編輯並重新確認，或刪除。單次執行完保留停用紀錄。
 5. 關閉程式停止排程，重開需登入並重新確認。逾時超過 30 秒不補跑。無有效工作階段、身分不符、未發現、不支援或無法確認唯一資源時略過。重啟依 LastResetTime 核對，NMI 只記錄接受。未驗證或結果不明時請先獨立檢查設備，不要直接重送。
 6. Windows 套件內的 power.png 是操作畫面。群組採路徑輸入，尚未支援拖放、群組匯入匯出及上層認證繼承。僅在本機模擬器驗證。
 
 ## v0.3 監控與歷史
 
 1. 解壓後啟動 Demo.exe，選擇 Lab BMC 01，輸入詳情下方當次隨機產生的模擬密碼，按 Sign in & manage。測試時不必開啟 Save password。
-2. 按 Sensors & history。左側為最近一輪讀值，右側曲線與統計依查詢時段更新。模擬器提供 CPU、GPU、VRM、DIMM 溫度、12V 電壓、CPU 風扇及系統功耗。CPU 模擬器每 16 筆循環，依序測試正常、警告、嚴重、警告、恢復。
+2. 按 Sensors。左側為最近一輪讀值，右側曲線與統計依查詢時段更新。模擬器提供 CPU、GPU、VRM、DIMM 溫度、12V 電壓、CPU 風扇及系統功耗。CPU 模擬器每 16 筆循環，依序測試正常、警告、嚴重、警告、恢復。
 3. 點選感測器更換曲線，Compare 疊加另一個同單位感測器。輪詢間隔按鈕依序切換 5、10、30、1 秒，適用於所有使用中的裝置。按鈕只影響本次執行，重啟後回到 Settings 的取樣間隔（預設 5 秒）。最多四台並行輪詢。返回清單仍會監控，左側顯示使用中裝置、告警感測器及停止取樣數。
 4. 時段按鈕切換 5 分鐘、1 小時或 24 小時。Older、Newer 前後翻頁，Latest 回到當前。點 Export CSV 將所選感測器該時段的資料寫入儲存資料夾。CSV 時間為 Unix 毫秒，數值顯示至小數點後兩位，圖表用本地時間。圖形最多 320 個時間格，長時段可能略去短暫尖峰，統計採完整有效讀值。
 5. 以 + / - 調整本機 Warning、Critical，按住可連續調整。電壓每次 0.01 V，風扇 50 RPM，其他單位為 1。Reset limits 在下一輪恢復硬體公告門檻。設定依裝置 UUID 及感測器路徑保存，不會修改硬體。BMC 同時公告上下限時，兩側都會判斷，並可分別調整。只有一側時只調整該側。沒有讀值顯示 Unknown。
@@ -223,7 +226,7 @@ Windows x64 開發測試版。提供 Redfish 探索、工作階段驗證、裝�
 
 1. 點選清單中的裝置，開啟 Controller overview。模擬器帳號為 operator，測試密碼由展示啟動器每次隨機產生，顯示於詳情頁下方。重新啟動後請使用新的密碼。僅適用於本機模擬器。
 2. 填入 Profile name、Username、Password，按 Sign in & manage。程式先驗證憑證和裝置 UUID，再建立 Session、讀取第一個 Manager 的型號、韌體、健康狀態及 BMC MAC 位址，以及主機的製造商、型號、UUID 與 BIOS 版本，儲存本機紀錄，若有 Chassis 連結則保留記憶體中的 Session 供取樣使用。驗證失敗不自動重試。
-3. Save password 預設關閉。開啟時將成功驗證的密碼寫入 Windows Credential Manager 或 Linux Secret Service，覆寫同名設定檔與帳號的既有密碼。Next profile 循環選擇已納管紀錄中的設定檔和帳號。密碼留空可取用已保存的密碼，只在信任的裝置上使用。未提供獨立的設定檔編輯或刪除頁。
+3. Save password 預設關閉。開啟時將成功驗證的密碼寫入 Windows Credential Manager 或 Linux Secret Service，覆寫同名設定檔與帳號的既有密碼。Choose profile 選單列出已納管紀錄中的設定檔和帳號。密碼留空可取用已保存的密碼，只在信任的裝置上使用。未提供獨立的設定檔編輯或刪除頁。
 4. Controller overview 上方以三張狀態卡顯示健康狀態、主機電源與指示燈，登入期間隨取樣更新，停止取樣後電源與指示燈以灰色顯示最後已知狀態。下方分為 BMC（類型、名稱、型號、韌體、UUID、MAC）與主機系統（製造商、型號、BIOS 版本、UUID）。「-」表示裝置未提供，提示重新登入則表示該欄尚未讀取，常見於舊版納管的裝置。BMC MAC 取自 Manager 的 `EthernetInterfaces/eth0`，沒有 eth0 時改用目前連線 IP 所在的介面。
 5. 返回 Device list，點左側 Managed。重新啟動後仍可查閱上次成功讀取的控制器資訊與歷史取樣，重新登入才會繼續取樣。已納管裝置不在探索結果中也能登入，例如掃描尚未完成或 BMC 當下沒有回應。送出密碼前會核對憑證與 UUID，不符時顯示原因。掃描發現相同端點換了裝置、UUID 出現在其他端點或憑證未確認時，須重新探索或確認憑證。
 6. 登入後按 Set indicator LED，可將主機的識別指示燈設為 Lit（亮起）、Blinking（閃爍）或 Off（關閉），以便在機櫃中找到裝置。按下選項就會立即送出，Cancel 不送出。需要電源權限。程式先寫主機資源（Systems），讀回未改變時再改寫同一台主機的機箱（Chassis），各送一次並讀回確認。結果與 BMC 回應的錯誤碼顯示在頁面下方並記入稽核。側欄的 Locator LED（指示定位燈）列出所有裝置目前的燈號，已登入的裝置可在清單上直接切換，不必逐台開啟。
@@ -239,8 +242,8 @@ Profile 是自訂的登入標籤，用來區分和找回存在本機的密碼。
 | 帳號相同但密碼不同 | 使用不同的 Profile，例如 `RackA`、`RackB`，避免互相覆寫 |
 
 1. 第一次登入：自訂 Profile name，填入 BMC 的 Username 和 Password。需要保存密碼時開啟 Save password，按 Sign in & manage，再按 Verify and save。登入成功後才會儲存。
-2. 再次登入：已納管的裝置會帶入上次的 Profile 和 Username。顯示 Password saved: Yes 時，密碼留空即可登入。
-3. 在其他裝置沿用：按 Next profile 依序切換已納管裝置用過的 Profile 和 Username。切換時會清空密碼欄，不會自動登入。
+2. 再次登入：已納管的裝置會帶入上次的 Profile 和 Username。顯示 Password saved. Leave blank to use it. 時，密碼留空即可登入。
+3. 在其他裝置沿用：從 Choose profile 選單挑選已納管裝置用過的 Profile 和 Username。選擇後會清空密碼欄，不會自動登入。
 4. BMC 密碼變更後：輸入新密碼，按 Update password，確認後以新密碼登入，成功才取代原有的儲存值。這不會變更 BMC 上的密碼，共用同一組 Profile 和 Username 的裝置都會改用新值。
 5. 刪除已儲存的密碼：按 Forget password，核對共用裝置清單後按 Confirm forget。裝置紀錄和 BMC 帳號不受影響，共用的裝置下次登入都要重新輸入密碼。
 
@@ -253,7 +256,7 @@ Profile 是自訂的登入標籤，用來區分和找回存在本機的密碼。
 程式沒有單獨刪除 Profile 的按鈕。Profile 只是已存密碼與裝置紀錄中的名稱，依下列順序清除：
 
 1. 在裝置詳情填入要刪除的 Profile 和 Username，按 Forget password，核對共用裝置清單後按 Confirm forget，刪除已儲存的密碼。
-2. 將使用它的每台裝置改用其他 Profile 重新登入，或連按兩次 Remove from list 移除裝置。沒有裝置使用後，Next profile 就不再出現該名稱。
+2. 將使用它的每台裝置改用其他 Profile 重新登入，或連按兩次 Remove from list 移除裝置。沒有裝置使用後，Choose profile 就不再出現該名稱。
 
 移除裝置需要全域的裝置管理權限，並會一併刪除該裝置的自訂名稱、群組和機櫃位置。若已先改用其他 Profile，舊密碼仍留在本機，可在任一裝置詳情手動填回舊的 Profile 和 Username，再按 Forget password 刪除。
 

@@ -106,6 +106,8 @@ string rejectedField(const string& reply,const char* payload){
     return "";
 }
 struct UploadBody;
+thread_local const atomic_bool* readStop=nullptr;
+int checkStop(void*,long long,long long,long long,long long){return readStop&&*readStop;}
 const char* const signInPath="/redfish/v1/SessionService/Sessions";
 struct Client {
     Reply upload(const string& path,const string& type,UploadBody& body,unsigned long long length);
@@ -120,6 +122,7 @@ struct Client {
         return regex_match(q,regex("[A-Za-z0-9$%&=_.~,:+-]{1,256}"));
     }
     Reply request(string path,string method="GET",const char* payload=nullptr,bool stream=false,string etag="",string query="",bool large=false){
+        if(readStop&&*readStop)throw runtime_error("Reading stopped");
         // 僅在同一個已驗證端點內使用相對資源，不跟隨重新導向。
         if(path.find("/redfish/v1/")!=0 || path.find("..")!=string::npos ||
            path.find_first_of("?#\\\r\n")!=string::npos) throw runtime_error("Invalid Redfish resource");
@@ -150,6 +153,7 @@ struct Client {
         set("URL",url.c_str()); set("PROXY","");set("NOSIGNAL",1L);
         set("CONNECTTIMEOUT_MS",2500L);set("TIMEOUT_MS",large?20000L:6000L);
         if(large)set("ACCEPT_ENCODING","");
+        if(readStop){set("NOPROGRESS",0L);set("XFERINFOFUNCTION",&checkStop);}
         set("HEADERFUNCTION",&header);set("HEADERDATA",&r);
         set("WRITEFUNCTION",&body);set("WRITEDATA",&r);
         set("HTTPHEADER",list);
@@ -406,6 +410,7 @@ static Device verifyLogin(Node node,bool lab,string profile,string user,const st
     };
     return d;
 }
+void stopReading(const atomic_bool* stop){readStop=stop;}
 Device authenticate(Node node,bool lab,string profile,string user,string password,bool remember){
     const bool stored=remember||password.empty();
     return withPassword(profile,user,move(password),remember,vault,[&](const string& value){

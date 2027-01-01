@@ -52,7 +52,7 @@ string value06(const Option06& r,const string& v){
 string info06(const Option06& r){return r.property=="DateTime"?clockNote06(r.info):area06==2?roleText06(r.info):area06==0?tr(r.info)+(r.number||r.text?"     "+range06(r):""):r.info;}
 void open06(){
     if(!powerPanel)openPower();
-    navigate04(5);target06={};reset06();area06=0;
+    dropRead06();navigate04(5);target06={};reset06();area06=0;
     powerMessage="Choose a signed-in device. Changes require review and confirmation.";
 }
 void check06(){
@@ -62,10 +62,25 @@ void check06(){
     if(!devices.at(target06.uuid).configure)throw runtime_error("Sign in again");
     if(work06.valid())throw runtime_error("Request in progress");
 }
+// 讀取途中離開頁面時停止讀取，結果不再使用。寫入時 audit06 不為 0，不會停止。
+shared_ptr<atomic_bool> stopRead06;
+list<future<Config06>> dropped06;
+void dropRead06(){
+    if(!work06.valid()||audit06)return;
+    if(stopRead06)*stopRead06=true;
+    dropped06.push_back(move(work06));
+}
 void load06(int area){
     reset06();area06=area;check06();audit06=0;
     powerMessage="Reading settings...";
-    work06=async(launch::async,devices.at(target06.uuid).configure,area,Option06{},string{});
+    auto stop=stopRead06=make_shared<atomic_bool>(false);
+    work06=async(launch::async,[call=devices.at(target06.uuid).configure,area,stop]{
+        struct Stop{
+            Stop(const atomic_bool* flag){stopReading(flag);}
+            ~Stop(){stopReading(nullptr);}
+        } guard(stop.get());
+        return call(area,Option06{},string{});
+    });
 }
 void choose06(int i){
     auto& r=snapshot06.rows.at(i);
@@ -203,6 +218,7 @@ void pollAccount06(){
     catch(const exception& e){powerMessage=failure04=e.what();}
 }
 void poll06(){
+    dropped06.remove_if([](auto& f){return f.wait_for(chrono::seconds(0))==future_status::ready;});
     if(!work06.valid()||work06.wait_for(chrono::seconds(0))!=future_status::ready)return;
     auto request=audit06;audit06=0;
     int at=request?offset04:0;
@@ -353,7 +369,7 @@ void renderConfig(){
         if(items.empty())emptyList05();
         scrollList06(188,51,int(items.size()),[items](int i,int y){
             auto& t=items[i];y+=4; // 上方留給未登入裝置的底色
-            signInRow04(t,y);
+            deviceRow04(t,y,[t]{target06=t;load06(0);});
             deviceCell04(host04,22,y+2,236,t.uuid,t.endpoint,t.account);
             groupCell04(266,y,174,t.uuid);
             bool ok=checkTarget(t).empty();
@@ -368,7 +384,7 @@ void renderConfig(){
     if(reviewMode06){
         line04(628,112,350,target06.uuid,muted);
         auto& r=snapshot06.rows.at(index06);
-        label(p,22,166,tr("Review change")+"   /   "+tr(areas06[area06]),ink,28);
+        label(p,22,166,tr("Review")+"   /   "+tr(areas06[area06]),ink,28);
         line04(22,221,956,r.path,muted);
         line04(22,259,956,name06(r)+(name06(r)!=r.name&&area06==0?"   ("+r.name+")":"")+"     "+info06(r));
         int y=0;
@@ -433,11 +449,10 @@ void renderConfig(){
             }else act(846,y,132,"Edit",[i]{choose06(i);},i==index06);
         });
     }
-    act(0,690,120,"Devices",[]{open06();});
-    act(130,690,110,"Reload",[]{load06(area06);});
+    act(0,690,240,"Reload",[]{load06(area06);});
     if(index06>=0){
         if(typed06(snapshot06.rows.at(index06)))edit04(250,690,284,proposed06,"Enter new value");
         else valueList06(250,690,284);
-        act(544,690,196,"Review change",review06,true);
+        act(544,690,196,"Next: review",review06,true);
     }
 }

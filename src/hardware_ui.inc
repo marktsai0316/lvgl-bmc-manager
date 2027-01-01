@@ -80,10 +80,9 @@ void render15(){
     if(it==devices.end()||it->second.node.endpoint!=v.target.endpoint||!permitted09('v',v.target.uuid)){
         chooseDevice04("Open",[](const Target& t){read15(t);});return;
     }
-    act(0,690,130,"Devices",leave15);
     line04(22,106,956,displayName(it->second)+" / "+v.target.endpoint+(v.ready?" / "+dateText(v.at):""),teal);
     if(!v.ready){label(p,22,170,"Reading the hardware inventory...",ink,20);return;}
-    act(140,690,170,"Read again",[]{read15(hardware15.target);});
+    act(0,690,170,"Read again",[]{read15(hardware15.target);});
     auto& all=v.found.items;
     if(v.found.partial)line04(326,702,480,tr("Some items could not be read."),0xffbb76);
     if(all.empty()){label(p,22,170,v.found.partial?"The hardware inventory could not be read.":"The BMC lists no hardware.",muted,20);return;}

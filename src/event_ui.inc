@@ -194,6 +194,12 @@ void clearNow05(const ClearRequest& c,const string& filters){
     eventStatus=to_string(n)+" events cleared from this list. BMC logs unchanged.";
     logPower(0,{"","-","-"},"Clear events",to_string(n)+" events / "+filters);
 }
+void readAll05(){
+    int n=readEvents(eventTerm,eventGroup,levels05[level05],since05(),newestEvent(),eventDevice);
+    summaryDirty111=true;powerDirty=true;
+    eventStatus=n?to_string(n)+" events marked as read. BMC logs unchanged.":"No unread warnings or critical events match.";
+    if(n)logPower(0,{"","-","-"},"Mark events read",to_string(n)+" events / "+filters05());
+}
 void clearCard(){
     auto card=overlay05(640,300);
     label(card,28,24,"Clear events from this list?",ink,20);
@@ -232,7 +238,7 @@ void eventRow(lv_event_t* e,bool ack){
     if(i>=shownEvents.size())return;
     editing=nullptr;powerDirty=true;closeMenus05();
     if(!ack){openedEvent=shownEvents[i];return;}
-    try{acknowledge(shownEvents[i][0]);eventStatus="Acknowledged locally. Device log unchanged.";}
+    try{acknowledge(shownEvents[i][0]);eventStatus="Marked as read here. Device log unchanged.";}
     catch(const exception& ex){eventStatus=ex.what();}
 }
 void drawEvents(){
@@ -256,9 +262,9 @@ void drawEvents(){
         line(2,72,lang10::level(r[3]),r[3]=="Critical"?0xff8c88:r[3]=="Warning"?0xffbe68:r[3]=="OK"?teal:muted);
         line(3,64,tr(r[4]),muted);
         line(4,392,message05(r[4],r[5]),ink);
-        if(r[6]=="1")label(row,eventX[5]+2,15,"Reviewed",teal);
+        if(r[6]=="1")label(row,eventX[5]+2,15,"Marked read",teal);
         else if(r[3]=="Warning"||r[3]=="Critical")
-            lv_obj_add_event_cb(lv_obj_get_parent(button(row,eventX[5],3,98,"Ack",[](lv_event_t*){})),
+            lv_obj_add_event_cb(lv_obj_get_parent(button(row,eventX[5],3,98,"Mark read",[](lv_event_t*){})),
                 [](lv_event_t* e){eventRow(e,true);},LV_EVENT_CLICKED,data);
         else label(row,eventX[5]+2,15,"-",muted);
     }
@@ -394,17 +400,19 @@ void emptyList05(){
 }
 void renderEvents(){
     auto p=host04;
-    edit04(14,104,200,eventTerm,"Search message / device");
-    deviceMenus05(eventGroup,eventDevice);
+    const bool solo=!single04.empty(); // 單機管理固定為該裝置
+    edit04(14,104,solo?574:200,eventTerm,"Search message / device");
+    if(!solo)deviceMenus05(eventGroup,eventDevice);
     // OK 與清單的嚴重度欄寫法相同，不翻譯。
     menu05(1,598,150,{tr("All severities"),tr("Critical"),tr("Warning"),"OK",tr("Info")},level05);
     menu05(2,756,130,{tr("All time"),tr("24 hours"),tr("1 hour")},age05);
-    act(894,104,92,"Reset",[]{eventTerm.clear();eventGroup.clear();eventDevice.clear();level05=age05=offset04=0;});
-    const int right=raised04?632:756; // 避開 Back
+    act(894,104,92,"Reset",[solo]{eventTerm.clear();eventGroup.clear();if(!solo)eventDevice.clear();level05=age05=offset04=0;});
+    const int right=756;
+    if(access09::user.can('m'))act(right-188,30,180,"Mark all read",readAll05);
     act(right,30,60,"CSV",[]{export05(false);});
     act(right+68,30,66,"JSON",[]{export05(true);});
     if(access09::user.can('a'))act(right+142,30,102,"Clear",openClear05);
-    const char* names[]={"EVENT TIME","DEVICE","SEVERITY","SOURCE","MESSAGE","REVIEW"};
+    const char* names[]={"EVENT TIME","DEVICE","SEVERITY","SOURCE","MESSAGE","READ STATE"};
     for(int i=0;i<6;i++)label(p,14+eventX[i],169,names[i],muted);
     total05=eventCount(eventTerm,eventGroup,levels05[level05],since05(),eventDevice);
     if(!total05)label(p,22,236,"No matching events. Sign in from Discovery or reset the filters.",muted);
@@ -415,6 +423,7 @@ void renderEvents(){
     listBar::create(p,985,195,454,total05,eventLines,[]{offset04=listBar::top;drawEvents();});
     offset04=listBar::top;listBar::events=listBar::track!=nullptr;
     drawEvents();
+    if(solo)return; // 通知設定與接收狀態屬於所有裝置
     act(0,688,150,desktop05?"Desktop on":"Desktop off",[]{desktop05=!desktop05;if(!desktop05)sound05=false;},desktop05);
     act(160,688,140,sound05?"Sound on":"Sound off",[]{sound05=!sound05;if(sound05)desktop05=true;},sound05);
     if(quiet05&&desktop05)line04(0,733,1000,tr("Windows Focus assist is on, so notifications may not pop up. Press Win + A to see them."),0xffbe68,20);

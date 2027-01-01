@@ -13,21 +13,33 @@ string shownName(const Node& n){
     return name==customNames.end()?n.name:name->second;
 }
 bool managedOnly=false,confirmRemove=false;
-lv_obj_t *detail=nullptr,*profileInput,*userInput,*passwordInput,*note,*saveSwitch,*submitBtn,*summary,*listBtn,*nameLabel,*renameBtn,*ledBtn,*trustBtn,*certBtn,*removeBtn;
+lv_obj_t *detail=nullptr,*profileInput,*userInput,*passwordInput,*note,*saveSwitch,*submitBtn,*summary,*listBtn,*nameLabel,*renameBtn,*ledBtn,*powerBtn,*trustBtn,*certBtn,*removeBtn,*configBtn;
+lv_obj_t* savedRow=nullptr; // 已存密碼的按鈕，沒有已存密碼時隱藏
 lv_group_t* inputs;
 future<Device> pending;
 void draw();
-void configure113();
+// 裝置畫面的功能按鈕。page 是功能頁的 section，9 為指示燈，10 為感測器。
+struct Feature {int page;char right;const char *icon,*title;};
+const Feature features[]={{10,'v',LV_SYMBOL_CHARGE,"Sensors"},{8,'v',LV_SYMBOL_DRIVE,"Inventory"},{0,'p',LV_SYMBOL_POWER,"Power control"},{9,'p',LV_SYMBOL_GPS,"Locator LED"},
+    {5,'c',LV_SYMBOL_EDIT,"Configuration"},{7,'k',LV_SYMBOL_KEYBOARD,"Remote console"},{6,'f',LV_SYMBOL_DOWNLOAD,"Firmware"},{4,'v',LV_SYMBOL_BELL,"Events"}};
+lv_obj_t* featureBtn[8]={};
+void pressFeature(int);
+void startFeature(int);
+void recent04(lv_obj_t*,int,int,int,int,const string&);
 void removeTrust(const string& endpoint);
 void navigate11(int);
 extern string powerMessage;
 bool toSensors=false; // 從監控清單進入登入畫面，登入成功後直接開啟感測器
+int nextPage=-1; // 登入成功後要開啟的功能，-1 表示沒有
 int returnPage=0; // 從側欄頁面的裝置清單進入登入畫面，關閉後回到該頁。0 表示不是
 void showLogin();
 #include "monitor.inc"
 #include "controller_ui.inc"
 #include "rename_ui.inc"
 #include "led_ui.inc"
+// 已納管裝置使用過的登入設定，供登入畫面的選單挑選。
+lv_obj_t* profileMenu=nullptr;
+vector<pair<string,string>> profiles17;
 void closeDetail(){
     if(pending.valid()) return;
     lv_textarea_set_text(passwordInput,"");
@@ -49,12 +61,12 @@ void dropDevice(const string& uuid,const string& endpoint,bool pinned){
     lastPower.erase(uuid);streams.erase(uuid);devices.erase(uuid);
     if(detail&&selected.uuid==uuid)closeDetail();
 }
-lv_obj_t* input(int x,int y,const char* title,string value,bool hidden=false){
+lv_obj_t* input(int x,int y,const char* title,string value,bool hidden=false,int width=258){
     label(detail,x,y,title,muted);
     auto f=lv_textarea_create(detail);
     lv_textarea_set_one_line(f,true);
     lv_textarea_set_max_length(f,hidden?128:48);
-    lv_obj_set_pos(f,x,y+26);lv_obj_set_size(f,390,48);
+    lv_obj_set_pos(f,x,y+26);lv_obj_set_size(f,width,48);
     lv_obj_set_style_bg_color(f,lv_color_hex(prefs::color(0x0a1525)),0);
     lv_obj_set_style_text_color(f,lv_color_hex(prefs::color(ink)),0);
     lv_obj_set_style_border_color(f,lv_color_hex(prefs::color(0x385875)),0);
@@ -80,6 +92,7 @@ bool signedIn(){
 bool formCovered(){return detail&&signedCard&&!lv_obj_is_hidden(signedCard);}
 void showLogin(){
     formOpen=true;
+    lv_label_set_text(submitBtn,tr(devices.count(selected.uuid)?"Sign in":"Sign in & manage").c_str());
     if(signedCard)lv_obj_set_hidden(signedCard,true);
     focusLoginField(passwordInput);
 }
@@ -90,10 +103,11 @@ void coverForm(){
     if(!covered){lv_obj_set_hidden(signedCard,true);return;}
     auto& d=devices.at(selected.uuid);
     lv_obj_clean(signedCard);
-    label(signedCard,41,24,"Signed in",teal,20);
-    label(signedCard,41,80,"Credential profile",muted);label(signedCard,41,104,d.profile,ink);
-    label(signedCard,41,146,"Username",muted);label(signedCard,41,170,d.user,ink);
-    button(signedCard,41,226,330,"Change account or password",[](lv_event_t*){
+    label(signedCard,32,24,LV_SYMBOL_OK "   "+tr("Signed in"),teal,20);
+    label(signedCard,32,80,"Credential profile",muted);label(signedCard,32,104,d.profile,ink,20);
+    label(signedCard,310,80,"Username",muted);label(signedCard,310,104,d.user,ink,20);
+    recent04(signedCard,32,232,536,6,selected.uuid);
+    button(signedCard,32,160,536,"Change account or password",[](lv_event_t*){
         if(pending.valid())return;
         lv_textarea_set_text(passwordInput,"");
         lv_label_set_text(note,tr("Use a trusted BMC only. Saving replaces the same profile and account.").c_str());
@@ -110,11 +124,16 @@ void showSummary(){
     selected.name=reportedName;selected.name=shownName(selected);
     lv_label_set_text(nameLabel,selected.name.c_str());
     lv_obj_set_hidden(renameBtn,!canRename(selected));
-    lv_obj_set_hidden(ledBtn,it==devices.end()||!permitted09('p',selected.uuid));
-    // 只有以指紋確認過的端點才能取消，按鈕會佔用名稱右側的位置。
-    bool trusted=access09::user.can('a')&&!trust::find(selected.endpoint).pin.empty();
-    lv_obj_set_hidden(trustBtn,!trusted);
-    lv_obj_set_width(nameLabel,trusted?660:920);
+    lv_obj_set_hidden(removeBtn,it==devices.end());
+    // 功能按鈕依序靠左排列，不留空位。
+    int x=60;
+    for(int i=0;i<8;i++){
+        const bool shown=features[i].page==10||(it!=devices.end()&&permitted09(features[i].right,selected.uuid));
+        lv_obj_set_hidden(featureBtn[i],!shown);
+        if(shown){lv_obj_set_x(featureBtn[i],x);x+=146;}
+    }
+    // 只有以指紋確認過的端點才能取消。
+    lv_obj_set_hidden(trustBtn,!access09::user.can('a')||trust::find(selected.endpoint).pin.empty());
     coverForm();
 }
 lv_obj_t *savedLabel,*credentialDialog=nullptr;
@@ -122,9 +141,11 @@ void notice(const string& text){lv_label_set_text(note,lang10::say(text).c_str()
 string currentProfile(){return lv_textarea_get_text(profileInput);}
 string currentUser(){return lv_textarea_get_text(userInput);}
 void refreshSaved(){
+    lv_obj_set_hidden(savedRow,true);
     if(!access09::user.can('s')){lv_label_set_text(savedLabel,tr("Saved credentials restricted").c_str());return;}
     auto s=savedState(currentProfile(),currentUser());
-    lv_label_set_text(savedLabel,tr(s==SavedState::Saved?"Password saved: Yes":
+    lv_obj_set_hidden(savedRow,s!=SavedState::Saved);
+    lv_label_set_text(savedLabel,tr(s==SavedState::Saved?"Password saved. Leave blank to use it.":
         s==SavedState::Missing?"Password saved: No":"Password saved: Unavailable").c_str());
 }
 void resetSave(){
@@ -218,33 +239,49 @@ void reviewPassword(bool remove){
     },true);
 }
 bool installing07(const string&);
+bool queued17(const string&);
+// 按下 Esc 時，先關閉展開的選單或對話框，再依返回鍵退一步。
+void backDetail(){
+    for(auto o:{sensorMenus[0],sensorMenus[1],profileMenu})if(o&&lv_dropdown_is_open(o)){lv_dropdown_close(o);return;}
+    if(pending.valid())return;
+    if(credentialDialog){lv_obj_delete_async(credentialDialog);credentialDialog=nullptr;return;}
+    if(monitor){leaveSensors();return;}
+    closeDetail();
+}
 void signIn(){
+    if(queued17(selected.uuid)){notice("This device is already being signed in.");return;}
     // 更新程序仍使用原本的登入，結束後才能重新登入。
     if(installing07(selected.uuid)){lv_label_set_text(note,tr("A firmware update is in progress.").c_str());return;}
     if(saveSwitch && lv_obj_has_state(saveSwitch,LV_STATE_CHECKED) && *lv_textarea_get_text(passwordInput)) reviewPassword(false);
     else submit();
+}
+// 登入成功後保存裝置並開始取樣，逐台登入與一次登入多台共用。
+void adoptLogin(Device& d){
+    // 登入已核對身分，補回探索結果。
+    if(none_of(report.nodes.begin(),report.nodes.end(),[&](auto& x){return x.uuid==d.node.uuid||x.endpoint==d.node.endpoint;}))
+        report.nodes.push_back(d.node);
+    storeDevice(d);
+    if(devices.count(d.node.uuid))d.alias=devices.at(d.node.uuid).alias;
+    else if(customNames.count(d.node.uuid))d.alias=customNames.at(d.node.uuid); // 沿用納管前的命名
+    if(devices.count(d.node.uuid))haltSampling(devices.at(d.node.uuid));
+    streams.erase(d.node.uuid);refreshOptions04(d.node.uuid);
+    lastPower[d.node.uuid]=knownPower[d.node.uuid]=d.hostPower;
+    devices[d.node.uuid]=d;
 }
 void pollLogin(){
     if(!pending.valid() || pending.wait_for(chrono::seconds(0))!=future_status::ready) return;
     try{
         auto d=pending.get();
         if(!permitted09('m',d.node.uuid))throw runtime_error("Login access revoked");
-        // 登入已核對身分，補回探索結果。
-        if(none_of(report.nodes.begin(),report.nodes.end(),[&](auto& x){return x.uuid==d.node.uuid||x.endpoint==d.node.endpoint;}))
-            report.nodes.push_back(d.node);
-        storeDevice(d);
-        if(devices.count(d.node.uuid))d.alias=devices.at(d.node.uuid).alias;
-        else if(customNames.count(d.node.uuid))d.alias=customNames.at(d.node.uuid); // 沿用納管前的命名
-        if(devices.count(d.node.uuid))haltSampling(devices.at(d.node.uuid));
-        streams.erase(d.node.uuid);refreshOptions04(d.node.uuid);
-        lastPower[d.node.uuid]=knownPower[d.node.uuid]=d.hostPower;
-        devices[d.node.uuid]=d;
+        adoptLogin(d);
         formOpen=false;
         showSummary();
-        notice("Managed. Open Sensors for readings and history. Turn Live off to end polling.");
-        if(toSensors){toSensors=false;fromList=true;openSensors();} // 返回時回到監控清單
+        notice("Signed in. Choose a function above to manage this device.");
+        // 從裝置清單登入後留在這個畫面。從側欄的功能頁登入則回到該頁。
+        if(nextPage>=0){toSensors=false;startFeature(nextPage);}
+        else if(toSensors){toSensors=false;fromList=true;openSensors();} // 返回時回到監控清單
         else if(resumeSensors)openSensors();
-        else if(returnPage){closeDetail();powerMessage="Signed in";return;}
+        else if(returnPage&&returnPage!=4){closeDetail();powerMessage="Signed in";return;}
     }catch(const exception& e){
         notice(e.what());
         // 立即列入待確認，不必等下一次掃描。
@@ -339,33 +376,40 @@ void pollCert(){
 }
 void openDetail(Node n){
     if(detail) return;
-    selected=n;reportedName=n.name;resumeSensors=fromList=toSensors=false;returnPage=0;saveSwitch=nullptr;confirmRemove=false;
+    selected=n;reportedName=n.name;resumeSensors=fromList=toSensors=false;nextPage=-1;returnPage=0;saveSwitch=nullptr;confirmRemove=false;
     signedCard=nullptr;formOpen=false;
     detail=box(lv_screen_active(),0,0,lv_pct(100),lv_pct(100),0x0a1525,0);
-    button(detail,60,40,162,LV_SYMBOL_LEFT "   "+tr("Back"),[](lv_event_t*){closeDetail();},false,false);
-    button(detail,1010,40,210,"Sensors & history",[](lv_event_t*){fromList=false;openSensors();},true);
-    if(devices.count(n.uuid)&&access09::user.can('c'))
-        button(detail,736,40,250,"Configuration",[](lv_event_t*){configure113();});
-    certBtn=lv_obj_get_parent(button(detail,474,40,250,"View certificate",[](lv_event_t*){viewCert();}));
-    nameLabel=label(detail,60,120,n.name,ink,28);
+    // 上方是名稱，其下是這台裝置的功能，左側登入，右側為控制器資訊與移除。
+    button(detail,60,36,162,LV_SYMBOL_LEFT "   "+tr("Back"),[](lv_event_t*){closeDetail();},false,false);
+    for(int i=0;i<8;i++){
+        auto& f=features[i];
+        auto o=featureBtn[i]=box(detail,60,104,138,56,0x203851,8);
+        lv_obj_set_clickable(o,true);
+        lv_obj_set_style_bg_color(o,lv_color_hex(0x3b8a93),LV_STATE_PRESSED);
+        lv_obj_align(label(o,0,0,string(f.icon),teal,20),LV_ALIGN_TOP_MID,0,6);
+        lv_obj_align(label(o,0,0,f.title,ink),LV_ALIGN_TOP_MID,0,32);
+        lv_obj_add_event_cb(o,[](lv_event_t* e){pressFeature(int(intptr_t(lv_event_get_user_data(e))));},LV_EVENT_CLICKED,reinterpret_cast<void*>(intptr_t(f.page)));
+        if(f.page==0)powerBtn=o;
+        if(f.page==9)ledBtn=o;
+        if(f.page==5)configBtn=o;
+    }
+    certBtn=lv_obj_get_parent(button(detail,838,36,200,"View certificate",[](lv_event_t*){viewCert();}));
+    nameLabel=label(detail,246,28,n.name,ink,28);
     lv_label_set_long_mode(nameLabel,LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_set_size(nameLabel,920,lv_font_get_line_height(lang10::font(28)));
-    renameBtn=lv_obj_get_parent(button(detail,1010,112,210,LV_SYMBOL_EDIT "   "+tr("Rename"),[](lv_event_t*){
+    lv_obj_set_size(nameLabel,580,lv_font_get_line_height(lang10::font(28)));
+    renameBtn=lv_obj_get_parent(button(detail,1050,36,170,LV_SYMBOL_EDIT "   "+tr("Rename"),[](lv_event_t*){
         if(!pending.valid()&&canRename(selected))renameDialog::open(reportedName,selected.name==reportedName?"":selected.name);
     },false,false));
-    trustBtn=lv_obj_get_parent(button(detail,736,112,250,"Remove certificate trust",[](lv_event_t*){
-        if(!pending.valid())trustDialog::openRemoval(selected.endpoint,trust::find(selected.endpoint));
-    }));
-    string source=n.announced?"SSDP + HTTPS":tr("Unknown");
+    string source=n.announced?"SSDP + HTTPS":"";
     for(auto& entry:report.nodes)if(entry.uuid==n.uuid&&entry.endpoint==n.endpoint)
         source=entry.announced?"SSDP + HTTPS":"HTTPS";
-    label(detail,60,172,n.endpoint+"     /     "+n.uuid+"     /     "+source,muted);
-    box(detail,625,230,595,460,panel);
-    summary=box(detail,60,230,540,460,panel);
-    ledBtn=lv_obj_get_parent(button(detail,322,632,250,"Set indicator LED",[](lv_event_t*){openLed();}));
-    showSummary();
-    removeBtn=nullptr;
-    if(devices.count(n.uuid)) removeBtn=lv_obj_get_parent(button(detail,88,632,215,"Remove from list",[](lv_event_t*){
+    label(detail,246,70,n.endpoint+"     /     "+n.uuid+(source.empty()?"":"     /     "+source),muted);
+    box(detail,60,172,600,518,panel);
+    summary=box(detail,680,172,540,518,panel);
+    trustBtn=lv_obj_get_parent(button(detail,708,634,250,"Remove certificate trust",[](lv_event_t*){
+        if(!pending.valid())trustDialog::openRemoval(selected.endpoint,trust::find(selected.endpoint));
+    }));
+    removeBtn=lv_obj_get_parent(button(detail,977,634,215,"Remove from list",[](lv_event_t*){
         if(pending.valid()) return;
         if(installing07(selected.uuid)){lv_label_set_text(note,tr("A firmware update is in progress.").c_str());return;}
         if(!permitted09('m',selected.uuid)||!access09::user.global()){notice("Removal requires global device management");return;}
@@ -380,44 +424,61 @@ void openDetail(Node n){
             else{status=e.what();draw();}
         }
     }));
+    showSummary();
     if(!access09::user.can('m')){
-        label(detail,666,254,"Read only   /   Saved sensor history",teal,20);
-        passwordInput=input(666,478,"","",true);
+        label(detail,92,196,"Read only   /   Saved sensor history",teal,20);
+        passwordInput=input(92,338,"","",true);
         lv_obj_set_hidden(passwordInput,true);
         note=label(detail,60,708,"Device sign-in is restricted for this role.",muted);
         return;
     }
-    label(detail,666,254,"Credential profile",teal,20);
+    label(detail,92,196,"Sign in to this device",teal,20);
     Device d=devices.count(n.uuid)?devices.at(n.uuid):Device{};
-    if(!devices.empty()) button(detail,1000,244,175,"Next profile",[](lv_event_t*){
-        if(pending.valid()) return;
-        vector<pair<string,string>> profiles;
-        for(auto& item:devices) profiles.emplace_back(item.second.profile,item.second.user);
-        sort(profiles.begin(),profiles.end());
-        profiles.erase(unique(profiles.begin(),profiles.end()),profiles.end());
-        pair<string,string> key{lv_textarea_get_text(profileInput),lv_textarea_get_text(userInput)};
-        auto it=upper_bound(profiles.begin(),profiles.end(),key);
-        if(it==profiles.end()) it=profiles.begin();
-        lv_textarea_set_text(profileInput,it->first.c_str());
-        lv_textarea_set_text(userInput,it->second.c_str());
-        lv_textarea_set_text(passwordInput,"");
-        resetSave();
-    });
-    profileInput=input(666,310,"Profile name",d.profile.empty()?(scope.lab?"Lab":""):d.profile);
-    userInput=input(666,394,"Username",d.user.empty() && scope.lab?"operator":d.user);
-    passwordInput=input(666,478,"Password   /   Leave blank to use saved credentials","",true);
-    saveSwitch=passwordSwitch(detail,666,565,access09::user.can('s'));
-    submitBtn=button(detail,900,565,195,"Sign in & manage",[](lv_event_t*){signIn();},true);
-    savedLabel=label(detail,666,611,"",muted);
-    button(detail,666,632,212,"Update password",[](lv_event_t*){reviewPassword(false);});
-    button(detail,900,632,195,"Forget password",[](lv_event_t*){reviewPassword(true);});
+    profileMenu=nullptr;
+    profiles17.clear();
+    for(auto& item:devices)if(!item.second.user.empty())profiles17.emplace_back(item.second.profile,item.second.user);
+    sort(profiles17.begin(),profiles17.end());
+    profiles17.erase(unique(profiles17.begin(),profiles17.end()),profiles17.end());
+    if(!profiles17.empty()){
+        auto o=profileMenu=lv_dropdown_create(detail);
+        lv_obj_set_pos(o,428,188);lv_obj_set_size(o,200,40);
+        dash11::style112(o);
+        if(auto list=lv_dropdown_get_list(o))lv_obj_set_style_text_font(list,lang10::font(14),0);
+        string options=tr("Choose profile");
+        for(auto& [profile,user]:profiles17)options+="\n"+profile+" / "+user;
+        for(char& c:options)if(static_cast<unsigned char>(c)<32&&c!='\n')c=' ';
+        lv_dropdown_set_options(o,options.c_str());
+        lv_obj_add_event_cb(o,[](lv_event_t* e){
+            auto o=static_cast<lv_obj_t*>(lv_event_get_current_target(e));
+            auto n=lv_dropdown_get_selected(o);
+            lv_dropdown_set_selected(o,0); // 恢復成提示文字，同一項可以再選一次
+            if(pending.valid()||!n||n>profiles17.size())return;
+            lv_textarea_set_text(profileInput,profiles17[n-1].first.c_str());
+            lv_textarea_set_text(userInput,profiles17[n-1].second.c_str());
+            lv_textarea_set_text(passwordInput,"");
+            resetSave();
+        },LV_EVENT_VALUE_CHANGED,nullptr);
+        lv_obj_add_event_cb(o,[](lv_event_t*){profileMenu=nullptr;},LV_EVENT_DELETE,nullptr);
+    }
+    profileInput=input(92,244,"Profile name",d.profile.empty()?(scope.lab?"Lab":""):d.profile);
+    userInput=input(370,244,"Username",d.user.empty() && scope.lab?"operator":d.user);
+    passwordInput=input(92,338,"Password","",true,536);
+    saveSwitch=passwordSwitch(detail,92,456,access09::user.can('s'));
+    submitBtn=button(detail,92,508,536,devices.count(n.uuid)?"Sign in":"Sign in & manage",[](lv_event_t*){signIn();},true);
+    lv_obj_set_height(lv_obj_get_parent(submitBtn),48);lv_obj_center(submitBtn);
+    savedLabel=label(detail,92,422,"",muted);
+    savedRow=box(detail,92,580,536,96,panel,0);
+    box(savedRow,0,0,536,1,0x203851,0);
+    label(savedRow,0,16,"Saved password",muted);
+    button(savedRow,0,44,258,"Update password",[](lv_event_t*){reviewPassword(false);});
+    button(savedRow,278,44,258,"Forget password",[](lv_event_t*){reviewPassword(true);});
     for(auto f:{profileInput,userInput})
         lv_obj_add_event_cb(f,[](lv_event_t*){
             resetSave();lv_textarea_set_text(passwordInput,"");refreshSaved();
         },LV_EVENT_VALUE_CHANGED,nullptr);
     refreshSaved();
     note=label(detail,60,708,scope.lab?tr("Simulation only")+"   /   operator   /   "+labCode():tr("Use a trusted BMC only. Saving replaces the same profile and account."),teal);
-    signedCard=box(detail,625,230,595,460,panel);
+    signedCard=box(detail,60,172,600,518,panel);
     lv_obj_set_clickable(signedCard,true); // 擋住下方的欄位
     lv_obj_set_hidden(signedCard,true);
     coverForm();

@@ -536,7 +536,7 @@ navigate04(1);render04();moveGroup("QA","");if(!getGroups().begin()->second.grou
     else if(!tap(tr("Nmi"))||!draft.action.empty())problem=398;
     else if(AuditFilter own{draft.targets[0].uuid};powerLogs(0,own,1)[0][4]!="Power / Read"||powerLogs(0,own,1)[0][5].find("Host: On, ForceOff; BMC: GracefulRestart / ")!=0)problem=398;
     else if(!tap(tr("ForceOff"))||draft.action!="ForceOff")problem=367;
-    else if(!tap(tr("Review targets"))||!reviewing)problem=368;
+    else if(!tap(tr("Next: review"))||!reviewing)problem=368;
     else{
         for(auto c:{"Y","E","S"})type(c);
         cycle();

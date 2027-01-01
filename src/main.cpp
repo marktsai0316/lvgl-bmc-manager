@@ -1,5 +1,7 @@
 #include "preferences.h"
 #include <deque>
+#include <list>
+#include <set>
 #include <iomanip>
 #include <sstream>
 #define SDL_MAIN_HANDLED
@@ -95,7 +97,10 @@ void discovery11();
 bool canRange11();
 string scan11(string text);
 bool lab11(){return scope.lab;}
+int needSignIn11(const vector<string>& ids); // 選取的裝置中可以登入的台數
+void signIn11(const vector<string>& ids);
 bool canBatch11(){return access09::user.can('p');}
+bool canPick11(){return canBatch11()||(access09::user.can('m')&&access09::user.can('s'));}
 void batch11(const vector<string>& ids){
     if(ids.empty()||!access09::user.can('p')||!access09::unchanged())return;
     vector<Target> targets;
@@ -116,21 +121,25 @@ int page11(){
     return paged04()?items[section]:-1;
 }
 // 設定與關於視窗關閉後回到原頁，其他項目先關閉目前的頁面。
-// 讀寫裝置設定或模擬器依序更新韌體時不能離開，回傳 false。
-bool leavePage11(int j){
-    if(!powerPanel)return true;
-    if(work06.valid()){
+// 寫入裝置設定或模擬器依序更新韌體時不能離開。讀取設定時可以離開。
+bool busy11(){
+    if(work06.valid()&&audit06){
         powerMessage="Wait for the settings request to finish before leaving this page.";powerDirty=true;
-        return false;
+        return true;
     }
     if(remotePanel.work.valid()||support08.write.valid()){
         powerMessage="Wait for the remote request to finish before leaving this page.";powerDirty=true;
-        return false;
+        return true;
     }
     if(update07.id){
         powerMessage="Wait for the firmware updates to finish before leaving this page.";powerDirty=true;
-        return false;
+        return true;
     }
+    return false;
+}
+bool leavePage11(int j){
+    if(!powerPanel)return true;
+    if(busy11())return false;
     if(j==9||j==10){editing=nullptr;powerDirty=true;return true;}
     update07=FirmwareJob{};closePower04();
     return true;
@@ -193,6 +202,7 @@ Trend112 online112(){
     return cache;
 }
 #include "dashboard.inc"
+#include "batch_login.inc"
 #include "text_test.inc"
 vector<dash11::Summary> dash11::snapshot11(){
     vector<Summary> result;
@@ -277,7 +287,7 @@ void clearName(const Node& node,const string& account){
 // 刪除確認紀錄與自訂名稱，並結束該端點的登入。其他裝置紀錄保留，下次登入前要重新通過憑證驗證。
 void removeTrust(const string& endpoint){
     if(active||checkingTrust())throw runtime_error(tr("Wait for discovery to finish"));
-    if(pending.valid()||ledWork.valid()||powerWork.valid()||work06.valid()||remotePanel.work.valid()||
+    if(pending.valid()||!signing17.jobs.empty()||ledWork.valid()||powerWork.valid()||work06.valid()||remotePanel.work.valid()||
        install07.task.valid()||support07.task.valid()||hardware15.task.valid()||support08.task.valid()||support08.write.valid()||update07.id)throw runtime_error(tr("Wait for other work to finish"));
     auto old=trust::find(endpoint);
     if(old.pin.empty())return;
@@ -560,6 +570,7 @@ int runGui(bool smoke){
             if(accountDialog::shade){accountDialog::key(ev);continue;}
             if(powerPanel){powerKey(ev);continue;}
             if(!detail){dash11::key112(ev);continue;}
+            if(ev.type==SDL_KEYDOWN&&ev.key.keysym.sym==SDLK_ESCAPE){if(!ev.key.repeat)backDetail();continue;}
             if(monitor || credentialDialog || pending.valid() || !access09::user.can('m')||formCovered()) continue;
             auto field=lv_group_get_focused(inputs);
             if(!field) continue;
@@ -585,22 +596,23 @@ int runGui(bool smoke){
                 action();
             }catch(const exception& e){
                 if(settings::overlay)settings::feedback(e.what());
-                else if(detail)notice(e.what());
                 else if(powerPanel)powerMessage=e.what();
+                else if(detail)notice(e.what());
                 else{status=e.what();draw();}
             }
             powerDirty=true;
         }
         arrange11();
-        pollTrust();pollLogin();pollRename();pollLed();pollCert();pollAccount06();pollIp();tickClock();pollOpen10();
+        pollTrust();pollLogin();poll17();pollRename();pollLed();pollCert();pollAccount06();pollIp();tickClock();pollOpen10();
         int turns=wheelTurns.exchange(0);
         bool deviceList=dash11::listTrack&&!dash11::menuOpen()&&!detail&&!powerPanel&&!settings::overlay&&!about10&&!trustDialog::shade;
         bool eventList=(listBar::events||groupBar::events)&&powerPanel&&!menuOpen05()&&openedEvent.empty()&&!clearOpen05()&&!about10&&!trustDialog::shade&&!settings::overlay;
+        const bool sensorMenu=sensorMenuOpen();
         if(turns&&powerPanel&&menuOpen05())scrollMenu05(turns);
         else if(turns&&!powerPanel&&!detail&&dash11::menuOpen())dash11::scrollMenu(turns);
         if(turns&&about10&&!exitDialog::shade&&!trustDialog::shade)about::wheelBom(turns);
         if(turns&&eventList&&!exitDialog::shade&&!groupBar::held&&overGroups04())groupBar::move(groupBar::top-turns);
-        else if(turns&&((monitor&&rowBox)||deviceList||(eventList&&listBar::events))&&!exitDialog::shade&&!listBar::held)
+        else if(turns&&((monitor&&rowBox&&!sensorMenu)||deviceList||(eventList&&listBar::events))&&!exitDialog::shade&&!listBar::held)
             listBar::move(listBar::top-turns*(deviceList&&dash11::view==dash11::Home?1:3)); // 儀表板只顯示 3 台，一次捲一台
         pollStreams();tickFeeds();tickPower();
         if(dash11::view==dash11::Home&&nowMs()>=trendDeadline112)summaryDirty111=true;
@@ -819,7 +831,7 @@ int runGui(bool smoke){
                 if(!monitor||!detail)return 181;
                 renderSensors();lv_obj_update_layout(monitor);
                 auto title=lv_obj_get_child(lv_obj_get_child(monitor,0),0);
-                if(string(lv_label_get_text(title)).find(tr("Monitoring"))==string::npos||lv_obj_get_width(title)>134)return 182;
+                if(string(lv_label_get_text(title)).find(tr("Back"))==string::npos||lv_obj_get_width(title)>134)return 182;
                 back();
                 if(monitor||detail||dash11::view!=dash11::Monitoring)return 181;
                 {
@@ -839,7 +851,7 @@ int runGui(bool smoke){
                     for(auto& code:lang10::codes){
                         kept.push_back(move(lang10::fonts));
                         if(!lang10::load(code))return 329;
-                        openDetail(node);showLogin();check(detail,code+" detail");shot("lang-"+code+"-detail.bmp");
+                        openDetail(node);showLogin();if(crowded(detail))return 428;check(detail,code+" detail");shot("lang-"+code+"-detail.bmp");
                         {
                             // 已登入時顯示登入資訊，不顯示登入表單。
                             auto& now=devices.at(node.uuid);auto kept=now.power;
@@ -849,7 +861,7 @@ int runGui(bool smoke){
                             now.power=kept;showSummary();
                             if(formCovered()!=bool(kept))return 363;
                         }
-                        for(string text:{"The BMC rejected the username or password.","Managed. Open Sensors for readings and history. Turn Live off to end polling.","Enter a password to save."}){
+                        for(string text:{"The BMC rejected the username or password.","Signed in. Choose a function above to manage this device.","Enter a password to save."}){
                             notice(text);check(note,code+" note");
                             if(lv_obj_get_x(note)+lv_obj_get_width(note)>1250)bad+=code+" note too long: "+text+"\n";
                         }
@@ -925,9 +937,11 @@ int runGui(bool smoke){
                     if(trustDialog::shade||certWork.valid())return 412;
                     trust::remember(node.endpoint,trust::inspect(node.endpoint));
                     openDetail(node);lv_obj_update_layout(detail);
-                    if(lv_obj_is_hidden(trustBtn)||lv_obj_get_x(nameLabel)+lv_obj_get_width(nameLabel)>lv_obj_get_x(trustBtn))return 220;
+                    if(lv_obj_is_hidden(trustBtn))return 220;
+                    showLogin();if(crowded(detail))return 428;
+                    formOpen=false;showSummary();
                     if(SDL_getenv("BMC_CAPTURE")&&!shot("trust-button.bmp"))return 220;
-                    if(lv_obj_get_x(certBtn)<222||!view()||trustDialog::issue.previous!=trustDialog::issue.cert.fingerprint||!closeView())return 413;
+                    if(!view()||trustDialog::issue.previous!=trustDialog::issue.cert.fingerprint||!closeView())return 413;
                     bool heard=any_of(report.nodes.begin(),report.nodes.end(),[&](auto& x){return x.uuid==id&&x.announced;});
                     if(!heard)return 242;
                     lv_obj_send_event(trustBtn,LV_EVENT_CLICKED,nullptr);
@@ -1023,8 +1037,11 @@ int runGui(bool smoke){
     if(trustWork.valid()) trustWork.wait();
     if(recheckWork.valid()) recheckWork.wait();
     if(pending.valid()) pending.wait();
+    for(auto& j:signing17.jobs)j.second.wait();
+    signing17={};
     if(update07.task.valid()){update07.task.wait();tick07();}
     if(remotePanel.work.valid()){remotePanel.work.wait();poll08(true);}
+    dropRead06();for(auto& f:dropped06)f.wait();
     if(work06.valid()){work06.wait();poll06();}
     stop07=true;if(support07.task.valid())support07.task.wait();
     stop15=true;if(hardware15.task.valid())hardware15.task.wait();

@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <cstdlib>
 #include <map>
 #include <regex>
@@ -77,4 +78,6 @@ struct Config06 {
     Accounts06 accounts;
 };
 using Configure=std::function<Config06(int,Option06,std::string)>;
+// 目前執行緒之後送出的要求在 stop 為 true 時中止。只用於讀取，寫入不可中途停止。
+void stopReading(const std::atomic_bool* stop);
 void backup06(const Target&,int,const Config06&,long long);

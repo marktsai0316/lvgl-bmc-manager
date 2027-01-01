@@ -53,7 +53,7 @@ def check_texts():
         'SSE   ','Add ','Delete ','Firmware ','Failed: version is ','Unknown: closed before the version was checked','Skipped: access denied','Indicator LED ','SSDP + HTTPS','Every ','Last ','Stopped: Live turned off','Redfish   /   ','Preferences saved'}
     missing=[]
     for name in ('config_ui.inc','config_json.inc','config_entry.inc','account_ui.inc','account_rules.h','account_redfish.inc','config_reader.inc','bios_reader.inc','time_redfish.inc','time_values.h','remote_ui.inc','remote_reader.inc','remote_support.inc','boot_redfish.inc','hardware_ui.inc','led_page.inc',
-        'event_ui.inc','power_ui.inc','firmware_ui.inc','firmware_install_ui.inc','detail.inc','monitor.inc','dashboard.inc','query112.inc','watch_filter.inc','settings_runtime.inc','overview.inc'):
+        'event_ui.inc','power_ui.inc','firmware_ui.inc','firmware_install_ui.inc','detail.inc','monitor.inc','dashboard.inc','query112.inc','watch_filter.inc','solo_ui.inc','batch_login.inc','settings_runtime.inc','overview.inc'):
         for text in re.findall(r'"((?:[^"\\]|\\.)*)"',(root/'src'/name).read_text(encoding='utf-8')):
             if re.match(r'[A-Z][A-Za-z]*[ ,.:]',text) and text not in words and text not in internal:missing.append(name+': '+text)
     assert not missing,missing

@@ -45,8 +45,8 @@ const int colors[]={ink,0x65e3ac,muted,0xffc467,0xff818a,0xb7c5dc};
 const char* navText[]={"Dashboard","Discovery","Devices","Groups","Monitoring","Power control","Firmware","Remote console","Events","Settings","About","Rack View","Audit","Configuration","Schedules","Inventory","Locator LED"};
 const char* symbols[]={LV_SYMBOL_HOME,LV_SYMBOL_REFRESH,LV_SYMBOL_LIST,LV_SYMBOL_DIRECTORY,LV_SYMBOL_CHARGE,LV_SYMBOL_POWER,LV_SYMBOL_DOWNLOAD,LV_SYMBOL_KEYBOARD,LV_SYMBOL_BELL,LV_SYMBOL_SETTINGS,"i",LV_SYMBOL_BARS,LV_SYMBOL_FILE,LV_SYMBOL_EDIT,LV_SYMBOL_LOOP,LV_SYMBOL_DRIVE,LV_SYMBOL_GPS};
 // 側欄由上到下的項目，分成裝置、操作、紀錄與系統四組，組間以細線隔開。
-const int navCount=17,navStep=31,navGap=7,navGroups=4,navOrder[navCount]={0,1,2,3,15,4,5,16,14,13,7,6,8,12,11,9,10};
-int navGroup(int i){return i==9||i==10?3:i==8||i==11||i==12?2:i<4||i==15?0:1;}
+const int navCount=17,navStep=31,navGap=7,navGroups=4,navOrder[navCount]={0,1,2,3,4,15,5,16,13,7,6,8,14,12,11,9,10};
+int navGroup(int i){return i==9||i==10?3:i==8||i==11||i==12||i==14?2:i<3?0:1;}
 bool match(const Summary& r,int i){
     return i==0||(i<3?r.link:r.health)==titles[i];
 }
@@ -55,7 +55,7 @@ int pages[5]={},filter=0;
 bool folded=false;
 vector<string> picked;
 vector<Summary> visible;
-lv_obj_t *area,*rail,*nav[navCount],*navLabel[navCount],*navIcon[navCount],*navRing,*divider[navGroups],*railBase,*stats[6],*numbers[6],*heading,*caption,*mode,*head,*clearBtn,*batch,*foldBtn,*brand,*scopeText,*mark,*foot,*environment,*rule,*clockText,*dateLabel,*ipName,*ipText;
+lv_obj_t *area,*rail,*nav[navCount],*navLabel[navCount],*navIcon[navCount],*navRing,*divider[navGroups],*railBase,*stats[6],*numbers[6],*heading,*caption,*mode,*head,*clearBtn,*batch,*signBtn,*foldBtn,*brand,*scopeText,*mark,*foot,*environment,*rule,*clockText,*dateLabel,*ipName,*ipText;
 int currentView(){return view==Rack?11:view==Monitoring?4:int(view);}
 // 事件與稽核頁開啟時，側欄標示該頁。
 int painted=-1;
@@ -123,10 +123,16 @@ void cellAt(lv_obj_t* parent,int x,int y,int width,const string& text,int color)
     lv_obj_set_height(t,22);
 }
 void cell(lv_obj_t* parent,int x,int width,const string& text,int color=ink){cellAt(parent,x,12,width,text,color);}
+// 一次登入多台的進度或結果，顯示在清單下方。
+string signNote;
+bool signing=false;
 void selection(){
+    const int guests=view==InventoryView&&canPick11()?needSignIn11(picked):0;
+    lv_label_set_text(signBtn,(tr("Sign in to selected")+"  ("+to_string(guests)+")").c_str());
+    lv_obj_set_hidden(lv_obj_get_parent(signBtn),!guests||signing);
     lv_label_set_text(batch,(tr("Batch Power Control")+"  ("+to_string(picked.size())+")").c_str());
     lv_obj_set_hidden(lv_obj_get_parent(batch),!canBatch11()||view!=InventoryView||picked.empty());
-    lv_obj_set_hidden(lv_obj_get_parent(clearBtn),!canBatch11()||view!=InventoryView||picked.empty());
+    lv_obj_set_hidden(lv_obj_get_parent(clearBtn),!canPick11()||view!=InventoryView||picked.empty());
 }
 #include "overview.inc"
 #include "rack.inc"
@@ -136,8 +142,8 @@ vector<string> signedIn; // 已納管且目前登入中
 // 裝置清單的欄位，由左到右。id 供排序辨識，7 是連線狀態。
 // 名稱與 IP 位址（含帳號）顯示在同一欄的上下兩行，標題分開以便各自排序。
 struct Column11 {int id,x;const char* title;};
-const Column11 columns11[]={{0,56,"NAME"},{1,136,"IP address"},{7,262,"SESSION"},{2,400,"Host power"},{3,520,"Health"},{4,630,"CPU temp"},{5,740,"Fan RPM"},{6,872,"BMC FW"}};
-const int columnCount11=8,columnEnd11=994;
+const Column11 columns11[]={{0,56,"NAME"},{1,136,"IP address"},{7,246,"SESSION"},{2,358,"Host power"},{3,470,"Health"},{4,564,"CPU temp"},{5,662,"Fan RPM"},{6,770,"BMC FW"}};
+const int columnCount11=8,columnEnd11=876; // 右側留給登入按鈕
 int columnWidth11(int i){return (i+1<columnCount11?columns11[i+1].x:columnEnd11)-columns11[i].x;}
 // 監控清單的裝置欄與 Groups 頁相同：名稱在上、端點與帳號在下，旁邊是群組與標籤。
 const int monitorX[]={56,262,386,500,598,682,768,880,994};
@@ -181,13 +187,14 @@ void drawList(){
             }
         }else{
             auto& r=visible[index];
-            if(view==InventoryView&&canBatch11()){
+            if(view==InventoryView&&canPick11()){
                 bool chosen=find(picked.begin(),picked.end(),n.uuid)!=picked.end();
                 auto b=button(row,5,1,40,chosen?LV_SYMBOL_OK:"+",[](lv_event_t*){},chosen);
                 lv_obj_add_event_cb(lv_obj_get_parent(b),[](lv_event_t* e){
                     auto k=reinterpret_cast<uintptr_t>(lv_event_get_user_data(e));
                     if(k>=rows.size())return;
                     auto& id=rows[k].uuid;
+                    if(!signing&&!signNote.empty()){signNote.clear();update112=true;}
                     auto it=find(picked.begin(),picked.end(),id);
                     bool add=it==picked.end();
                     if(add)picked.push_back(id);else picked.erase(it);
@@ -227,9 +234,9 @@ void drawList(){
             }else for(int i=2;i<columnCount11;i++){
                 int id=columns11[i].id,width=columnWidth11(i)-6;
                 if(id==7)stateCell(columns11[i].x,12,width);
-                else if(id!=6||!enter)cell(row,columns11[i].x,width,fields[id],shade(id));
+                else cell(row,columns11[i].x,width,fields[id],shade(id));
             }
-            // 尚未登入時，登入按鈕取代韌體版本欄，點選該列也會進入登入畫面。
+            // 尚未登入時，登入按鈕顯示在最右側，點選該列也會進入登入畫面。
             if(enter){
                 auto b=lv_obj_get_parent(button(row,876,4,110,"Sign in",[](lv_event_t*){},true));
                 lv_obj_set_height(b,33);
@@ -329,7 +336,9 @@ void render(){
     }
     string line=view==Scan?lang10::say(rangeBad?rangeError:status):tr("Last sample")+"   /   "+(last?time11(last):tr("Not sampled"));
     if(view!=Scan)line+="     /     "+tr("Connection")+" "+tr("Unknown")+"   "+to_string(values[0]-values[1]-values[2]);
-    lv_label_set_text(statusLabel,line.c_str());
+    const bool told=view==InventoryView&&!signNote.empty();
+    lv_label_set_text(statusLabel,(told?signNote:line).c_str());
+    lv_obj_set_style_text_color(statusLabel,lv_color_hex(prefs::color(told?teal:muted)),0);
     string title=tr(view==Scan?"Device nodes":view==Monitoring?"Select a device for sensor history":
         view==InventoryView?titles[filter]:"Managed devices")+"   /   "+to_string(rows.size());
     lv_label_set_text(mode,title.c_str());
@@ -438,7 +447,8 @@ void create(){
     toolsCreate112();watchCreate();rangeCreate();
     overview=box(area,0,225,1000,344,0x0a1525,0);
     mode=label(area,0,241,"",ink,20);
-    clearBtn=button(area,604,27,106,"Clear",[](lv_event_t*){picked.clear();render();});
+    clearBtn=button(area,604,27,106,"Clear",[](lv_event_t*){picked.clear();if(!signing)signNote.clear();render();});
+    signBtn=button(area,340,27,250,"Sign in to selected",[](lv_event_t*){signIn11(picked);},true);
     batch=button(area,725,27,275,"Batch Power Control",[](lv_event_t*){batch11(picked);},true);
     filterLabel=button(area,814,232,186,"All sources",[](lv_event_t*){
         if(view==Scan){filterMode=(filterMode+1)%3;page=0;render();}

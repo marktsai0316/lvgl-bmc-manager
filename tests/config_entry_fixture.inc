@@ -27,11 +27,11 @@ void test(){
     selected={"A","Lab A","192.0.2.1",false};
     devices["A"]={selected,"operator",true,true};
     devices["B"]={{"B","Lab B","192.0.2.2",false},"other",true,true};
-    configure113();check(reads==0);
-    authorized=true;selected.endpoint="192.0.2.2";configure113();check(reads==0);
-    selected=devices.at("B").node;configure113();check(reads==0);
-    selected=devices.at("A").node;configure113();
-    check(reads==1&&target06.uuid=="A"&&target06.endpoint==selected.endpoint&&target06.account=="operator");
+    auto refused=[]{try{boot113();}catch(const runtime_error&){return true;}return false;};
+    target06={"A","192.0.2.1","operator"};
+    check(refused()&&section==0);
+    authorized=true;target06.uuid="B";check(refused()&&section==0);
+    target06.uuid="A";
     // 實機改到遠端主控台頁檢查同一台裝置。
     scope.lab=false;boot113();
     check(section==7&&checked08.uuid=="A"&&remotePanel.configurationTarget.uuid.empty());

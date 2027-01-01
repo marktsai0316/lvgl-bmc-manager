@@ -90,6 +90,13 @@ int clearEvents(string term,string group,string level,long long since,long long 
         {to_string(last),scope,scope,scope,term,group,group,group,level,level,to_string(since/1000),to_string(since/1000),uuid,uuid});
     return stoi(query("SELECT changes()",{},1)[0][0]);
 }
+int readEvents(string term,string group,string level,long long since,long long last,string uuid){
+    access09::require('m');
+    auto& scope=access09::user.scope;
+    query(("UPDATE events SET ack=1 WHERE ack=0 AND level IN ('Warning','Critical') AND seq<=CAST(? AS INTEGER) AND seq IN (SELECT e.seq "+eventMatch+")").c_str(),
+        {to_string(last),scope,scope,scope,term,group,group,group,level,level,to_string(since/1000),to_string(since/1000),uuid,uuid});
+    return stoi(query("SELECT changes()",{},1)[0][0]);
+}
 void cleanEvents(long long ms){
     query("DELETE FROM events WHERE seq IN (SELECT seq FROM events WHERE ms<? LIMIT 500)",{to_string(ms-90LL*86400000)});
     query("DELETE FROM power_log WHERE id IN (SELECT id FROM power_log WHERE stamp<? LIMIT 500)",{to_string(ms/1000-365LL*86400)});

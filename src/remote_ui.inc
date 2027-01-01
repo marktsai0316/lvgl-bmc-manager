@@ -144,9 +144,9 @@ void renderBoot08(){
     for(auto& choice:rc::choices)if(rc::has(b.options,choice)){choose(x,384,choice);x+=192;}
     line04(22,440,956,tr("Changes the next host boot only. The host is not restarted."),muted);
     if(v.review.empty())return;
-    line04(22,508,956,tr("Confirm change")+"   /   "+tr("Boot once")+": "+tr(bootNames08.at(v.review))+"   /   "+displayName(devices.at(v.target.uuid))+"   /   "+v.target.endpoint,0xffbb76);
+    line04(22,508,956,tr("Review")+"   /   "+tr("Boot once")+": "+tr(bootNames08.at(v.review))+"   /   "+displayName(devices.at(v.target.uuid))+"   /   "+v.target.endpoint,0xffbb76);
     act(22,548,170,"Cancel",[]{support08.review.clear();powerMessage="Cancelled";});
-    act(212,548,246,"Confirm change",[]{sensitive09('c',[]{setBoot08();});},true);
+    act(212,548,246,"Submit change",[]{sensitive09('c',[]{setBoot08();});},true);
 }
 void pollSupport08(){
     auto& v=support08;
@@ -168,11 +168,10 @@ bool renderSupport08(){
     auto it=devices.find(v.target.uuid);
     if(it==devices.end()||it->second.node.endpoint!=v.target.endpoint||!permitted09('k',v.target.uuid))return false;
     if(v.write.valid()){line04(22,112,956,displayName(it->second)+" / "+v.target.endpoint,teal);label(p,22,175,"Waiting for device...",teal,20);return true;}
-    act(0,690,130,"Devices",leaveSupport08);
-    act(140,690,186,"Open web page",[]{openWeb08(support08.target);},true);
+    act(0,690,186,"Open web page",[]{openWeb08(support08.target);},true);
     line04(22,112,956,displayName(it->second)+" / "+v.target.endpoint+(v.ready?" / "+dateText(v.at):""),teal);
     if(!v.ready){label(p,22,175,"Checking remote functions...",ink,20);return true;}
-    act(336,690,170,"Check again",[]{check08(support08.target);});
+    act(196,690,170,"Check again",[]{check08(support08.target);});
     auto serial=v.found.serial;
     if(!v.found.services.empty())serial.detail+=(serial.detail.empty()?"":"   /   ")+tr("BMC services on")+": "+v.found.services;
     const pair<const char*,const rc::Feature*> rows[]={{"Remote console",&v.found.console},{"Serial console (SOL)",&serial},{"Virtual media",&v.found.media},{"Boot once",&v.found.boot}};
@@ -205,7 +204,6 @@ void render08(){
     if(t.uuid.empty()){chooseDevice04("Open",[](const Target& d){remotePanel.configurationTarget=d;execute08("Reload");});return;}
     line04(22,112,570,deviceName04(t.uuid)+" / "+t.endpoint+" / "+t.account,teal);
     if(r.work.valid()){label(p,22,175,"Waiting for device...",teal);return;}
-    act(610,101,190,"Change device",[]{remotePanel=RemotePanel{};offset04=0;powerMessage.clear();});
     act(812,101,166,"Reload",[]{execute08("Reload");});
     if(r.state.revision.empty()){label(p,22,175,"Reload to check capabilities and current state.",muted);return;}
     auto& s=r.state;
@@ -225,8 +223,8 @@ void render08(){
     choose(262,368,"Cd");choose(462,368,"Usb");choose(662,368,"Pxe");
     label(p,22,440,"Read-only simulated images. Boot once changes the next host boot only.",muted);
     if(!r.review.empty()){
-        line04(22,508,956,tr("Confirm change")+"   /   "+tr(operations08.at(r.review))+"   /   "+t.endpoint+"   /   "+s.revision,0xffbb76);
+        line04(22,508,956,tr("Review")+"   /   "+tr(operations08.at(r.review))+"   /   "+t.endpoint+"   /   "+s.revision,0xffbb76);
         act(22,548,170,"Cancel",[]{remotePanel.review.clear();powerMessage="Cancelled";});
-        act(212,548,246,"Confirm change",[]{sensitive09('c',[]{execute08(remotePanel.review);});},true);
+        act(212,548,246,"Submit change",[]{sensitive09('c',[]{execute08(remotePanel.review);});},true);
     }
 }

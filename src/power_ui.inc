@@ -32,7 +32,13 @@ void arrange11();
 bool covered11();
 bool raised04=false; // 暫時蓋在裝置詳情或其他視窗上，按 Back 返回
 bool paged04(){return powerPanel&&!raised04;}
+string single04; // 單機管理中的裝置，空白表示側欄頁面
+void restoreSolo04();
+void dropRead06();
+bool planBack04=false; // 電源控制頁從排程頁開啟，返回時回到排程頁
 void navigate04(int n){
+    if(n!=5)dropRead06();
+    if(n||section)planBack04=false;
     section=n;offset04=0;editing=nullptr;openedEvent.clear();closeClear05();reviewing=false;powerDirty=true;
     // 移到側欄下層，側欄才能顯示並接受點選。
     if(paged04()&&lv_obj_get_index(powerPanel)>lv_obj_get_index(rail11()))lv_obj_move_to_index(powerPanel,lv_obj_get_index(rail11()));
@@ -40,16 +46,17 @@ void navigate04(int n){
 // 從側欄離開時使用，不可在面板自己的事件中呼叫。
 void closePower04(){
     if(!powerPanel)return;
-    lv_obj_delete(powerPanel);powerPanel=host04=nullptr;raised04=false;
+    lv_obj_delete(powerPanel);powerPanel=host04=nullptr;raised04=false;dropRead06();restoreSolo04();
     editing=nullptr;openedEvent.clear();closeClear05();listBar::events=groupBar::events=groupBar::held=false;
 }
 void openPower(){
-    raised04=false;
+    raised04=planBack04=false;
     powerPanel=host04=box(lv_screen_active(),0,0,lv_pct(100),lv_pct(100),0x091626,0);
     navigate04(0);
 }
 bool menuOpen05();
 void closeMenus05();
+void escape04();
 void powerKey(SDL_Event& e){
     if(menuOpen05()&&e.type==SDL_KEYDOWN&&e.key.keysym.sym==SDLK_ESCAPE){closeMenus05();return;}
     if(clearOpen05()){
@@ -58,6 +65,10 @@ void powerKey(SDL_Event& e){
     }
     if(!openedEvent.empty()){
         if(e.type==SDL_KEYDOWN&&e.key.keysym.sym==SDLK_ESCAPE){openedEvent.clear();powerDirty=true;}
+        return;
+    }
+    if(e.type==SDL_KEYDOWN&&e.key.keysym.sym==SDLK_ESCAPE){
+        if(!e.key.repeat&&imeText.empty())escape04();
         return;
     }
     if(!editing)return;
@@ -134,12 +145,24 @@ void approve04(){
         savePlan(draft);plans[draft.id]=draft;stamp(draft,"Scheduled");
         powerMessage="Scheduled while this application stays open.";
     }else enqueue(draft);
+    if(!single04.empty()){
+        // 單機管理留在原頁，結果顯示在最近的操作。
+        auto targets=draft.targets;
+        navigate04(0);draft={};draft.targets=targets;mode04=0;
+        return;
+    }
     navigate04(draft.due?2:access09::user.can('a')?3:0); // 沒有稽核權限時留在電源頁
     draft={};mode04=0;
 }
 void editJob(Schedule j){
     draft=j;mode04=j.repeat+1;gap04=to_string(j.gap);when04=dateText(j.due);
-    navigate04(0);
+    navigate04(0);planBack04=single04.empty();
+}
+// 從排程頁新增，時間模式先選擇單次。
+void newPlan04(){
+    draft={};mode04=1;gap04="5";when04=dateText(time(nullptr)+300);
+    navigate04(0);planBack04=true;
+    powerMessage="Choose devices, an action and a time for the schedule.";
 }
 // 目前的裝置名稱。裝置移除後只剩端點可供辨識。
 string deviceName04(const string& uuid){
@@ -299,14 +322,16 @@ void signIn04(const Target& t){
     openDetail(node);
     returnPage=max(0,page);
 }
-// 尚未登入的裝置點選該列時進入登入畫面。
+// 點選整列時，尚未登入的裝置進入登入畫面，已登入的裝置執行 open。
 struct SignInSpot {int x,width;};
 const SignInSpot wideSpot{14,964},sharedSpot{14,770},pickSpot{74,532};
-void signInRow04(const Target& t,int y,const SignInSpot& s=wideSpot){
-    if(checkTarget(t)!="Skipped: sign in required"||!permitted09('m',t.uuid))return;
+void deviceRow04(const Target& t,int y,function<void()> open={},const SignInSpot& s=wideSpot){
+    const auto status=checkTarget(t);
+    const bool enter=status=="Skipped: sign in required"&&permitted09('m',t.uuid);
+    if(!enter&&(!status.empty()||!open))return;
     auto row=box(host04,s.x,y-4,s.width,48,0x192e45,6);
     lv_obj_set_clickable(row,true);
-    onClick04(row,[t]{signIn04(t);});
+    onClick04(row,enter?[t]{signIn04(t);}:move(open));
 }
 // 原因較長時分成兩行。
 void sessionCell04(int x,int y,int width,const string& status,bool ready){
@@ -360,7 +385,8 @@ void chooseDevice04(const char* verb,function<void(const Target&)> pick,bool alw
     scrollList06(188,51,int(items.size()),[=](int i,int y){
         const Target t=items[i];y+=4;
         auto status=checkTarget(t);
-        signInRow04(t,y,always?sharedSpot:wideSpot);
+        // 有兩個按鈕時，第一個會離開程式，點選整列執行留在程式內的第二個。
+        deviceRow04(t,y,[t,pick,other]{other?other(t):pick(t);},always?sharedSpot:wideSpot);
         deviceCell04(host04,22,y+2,two?184:236,t.uuid,t.endpoint,t.account);
         groupCell04(group,y,two?124:174,t.uuid);
         sessionCell04(at,y,two?130:216,session04(t),status.empty());
@@ -373,6 +399,8 @@ void chooseDevice04(const char* verb,function<void(const Target&)> pick,bool alw
 #include "remote_ui.inc"
 #include "hardware_ui.inc"
 #include "led_page.inc"
+void refreshOptions04(const string&);
+#include "solo_ui.inc"
 string auditFilters04(bool shown=false){
     auto word=[&](const char* s){return shown?tr(s):string(s);};
     auto text=word(auditKinds[auditKind])+" / "+word(ages05[auditAge].c_str());
@@ -521,7 +549,7 @@ string offerNote04(){
         off|=!offered04(a);
         for(auto& t:draft.targets){auto o=offer04(t,a);reading|=o==Offer04::Reading;unknown|=o==Offer04::Unknown;}
     }
-    return reading?"Reading the supported actions...":unknown?signedOut?"Sign in to read the supported actions.":"Not read. Clear and select again to retry.":!off?"":draft.targets.size()>1?"Only actions shared by all are enabled.":"Unsupported actions are disabled.";
+    return reading?"Reading the supported actions...":unknown?signedOut?"Sign in to read the supported actions.":!single04.empty()?"Not read. Go back and open this page again.":"Not read. Clear and select again to retry.":!off?"":draft.targets.size()>1?"Only actions shared by all are enabled.":"Unsupported actions are disabled.";
 }
 // 選取按鈕，數字為執行順序。
 void pick04(int x,int y,int w,const Target& t){
@@ -539,7 +567,7 @@ void deviceList04(){
     auto items=managed04();
     const auto picked=to_string(draft.targets.size())+" "+tr("selected");
     // 篩選列占用標題的位置，選取數量與清除按鈕移到頁首右側。
-    const int end=raised04?880:1000;
+    const int end=1000;
     act(end-104,34,104,"Clear",[]{draft.targets.clear();});
     auto count=label(p,end-460,42,(section==0&&draft.id?tr("Edit schedule")+"   /   ":"")+picked,draft.targets.empty()?muted:teal);
     lv_obj_set_width(count,340);lv_obj_set_style_text_align(count,LV_TEXT_ALIGN_RIGHT,0);
@@ -551,7 +579,7 @@ void deviceList04(){
     scrollList06(188,51,int(items.size()),[items](int i,int y){
         auto& t=items[i];y+=4;
         pick04(22,y,48,t);
-        signInRow04(t,y,pickSpot);
+        deviceRow04(t,y,{},pickSpot);
         deviceCell04(host04,82,y+2,176,t.uuid,t.endpoint,t.account);
         groupCell04(260,y,114,t.uuid);
         bool ok=checkTarget(t).empty();
@@ -697,7 +725,8 @@ void renderPower(){
         act(344,690,260,draft.due?"Confirm schedule":"Confirm and run",[]{sensitive09('p',approve04);},true);
         return;
     }
-    deviceList04();
+    const bool solo=!single04.empty();
+    if(solo)soloPower04();else deviceList04();
     const int x=622,w=356,half=172;
     if(!access09::user.can('p')){label(p,x,165,"Power controls restricted",muted);return;}
     for(int i=0;i<8;i++){
@@ -712,25 +741,29 @@ void renderPower(){
         mode04=i;if(when04.empty())when04=dateText(time(nullptr)+300);
     },mode04==i);
     if(mode04)edit04(x,440,w,when04,"YYYY-MM-DD HH:MM:SS");
-    label(p,x,500,"Gap between devices (seconds)",muted);
-    edit04(x+w-90,488,90,gap04,"0");
-    act(x,554,100,"New",[]{draft={};mode04=0;gap04="5";when04.clear();});
-    act(x+112,554,w-112,"Review targets",review04,true);
-    line04(x,602,w,tr("Choosing an action does not run it. Press Review targets, then type YES."),muted,66);
-    line04(0,702,740,tr("Select devices in execution order. Ctrl+A clears the active field."),muted);
+    if(solo)act(x,554,w,"Next: review",review04,true);
+    else{
+        label(p,x,500,"Gap between devices (seconds)",muted);
+        edit04(x+w-90,488,90,gap04,"0");
+        act(x,554,100,"New",[]{draft={};mode04=0;gap04="5";when04.clear();});
+        act(x+112,554,w-112,"Next: review",review04,true);
+    }
+    line04(x,602,w,tr("Choosing an action does not run it. Press Next: review, then type YES."),muted,66);
+    if(!solo)line04(0,702,740,tr("Select devices in execution order. Ctrl+A clears the active field."),muted);
 }
 bool canSchedule04(){return access09::user.can('p')&&access09::user.global();}
-// 排程由電源控制頁建立，這裡檢視、暫停與刪除。
+// 新增與編輯都在電源控制頁進行，這裡檢視、暫停與刪除。
 void renderSchedules(){
     auto p=host04;
     vector<Schedule> items;
     for(auto& [id,j]:plans)items.push_back(j);
+    act(838,30,162,"New schedule",newPlan04,true);
     filterPlans05(items);
     line04(0,680,740,tr("Pause before editing. To resume, review and confirm again. A running batch must be stopped separately."),muted,42);
     const char* heads[]={"TIME","REPEAT","ACTION","DEVICES","STATUS"};
     const int x[]={22,200,300,460,560},w[]={170,90,150,90,106};
     for(int i=0;i<5;i++)label(p,x[i],165,heads[i],muted);
-    if(plans.empty())label(p,22,211,"No schedules. Create one in Power control by choosing devices, an action and a time.",teal);
+    if(plans.empty())label(p,22,211,"No schedules yet. Click New schedule to create one.",teal);
     else if(items.empty())label(p,22,211,"No matching schedules. Reset the filters.",muted);
     if(!items.empty())scrollList06(188,51,int(items.size()),[items](int i,int y){
         const int x[]={22,200,300,460,560},w[]={170,90,150,90,106};
@@ -753,14 +786,25 @@ void renderPage04(){
     const bool allowed=planning?canSchedule04():access09::user.can(power||remote||inventory||leds?'v':grouping?'g':events?'v':config?'c':firmware?'f':'a');
     host04=box(powerPanel,0,0,1000,800,0x091626,0);
     lv_obj_align(host04,LV_ALIGN_CENTER,raised04?0:railWidth11()/2,0);
-    if(raised04)act(888,30,112,"Back",[]{lv_obj_delete_async(powerPanel);powerPanel=host04=nullptr;raised04=false;});
-    label(host04,0,24,power?"Power control":inventory?"Inventory":leds?"Locator LED":planning?"Schedules":remote?"Remote console":grouping?"Groups":events?"Events":config?"Configuration":firmware?"Firmware":"Audit",ink,28);
-    if(power)label(host04,0,64,tr(scope.lab?"Simulator":"Management")+"   /   "+tr("Commands run in the selected order after confirmation."),muted);
-    else if(config)label(host04,0,64,tr(scope.lab?"Simulator":"Management")+"   /   "+tr("One change at a time, reviewed before it is sent."),muted);
-    else if(!firmware)label(host04,0,64,inventory?"Read-only. Read from the BMC and not saved.":leds?"Light the LED to find a device in the rack. Changes are sent at once.":planning?"Schedules run only while this application stays open.":remote?scope.lab?"HTML5 console, virtual media and one-time boot source.":"Open the BMC web page in your browser to use its remote console.":grouping?"For batch actions, filters and limiting account access.":events?"Click a row to show the full text.":"Click an outcome to show the full text below.",muted);
-    else if(allowed)label(host04,0,64,note07(),muted);
+    const bool solo=!single04.empty();
+    auto back=allowed||raised04?back04():function<void()>{};
+    // 沒有側欄時返回鍵與標題對齊裝置畫面，返回鍵超出內容左側，因此放在整個面板上。
+    const int left=raised04?106:back?140:0;
+    if(back){
+        auto page=host04;
+        if(raised04)host04=powerPanel;
+        act(raised04?60:0,28,raised04?162:124,LV_SYMBOL_LEFT "   "+tr("Back"),back,false,false);
+        host04=page;
+    }
+    label(host04,left,24,power?"Power control":inventory?"Inventory":leds?"Locator LED":planning?"Schedules":remote?"Remote console":grouping?"Groups":events?"Events":config?"Configuration":firmware?"Firmware":"Audit",ink,28);
+    if(solo&&(power||events))line04(left,64,860,displayName(devices.at(single04))+"   /   "+devices.at(single04).node.endpoint,muted);
+    else if(power)label(host04,left,64,tr(scope.lab?"Simulator":"Management")+"   /   "+tr("Commands run in the selected order after confirmation."),muted);
+    else if(config)label(host04,left,64,tr(scope.lab?"Simulator":"Management")+"   /   "+tr("One change at a time, reviewed before it is sent."),muted);
+    else if(!firmware)label(host04,left,64,inventory?"Read-only. Read from the BMC and not saved.":leds?"Light the LED to find a device in the rack. Changes are sent at once.":planning?"Schedules run only while this application stays open.":remote?scope.lab?"HTML5 console, virtual media and one-time boot source.":"Open the BMC web page in your browser to use its remote console.":grouping?"For batch actions, filters and limiting account access.":events?"Click a row to show the full text.":"Click an outcome to show the full text below.",muted);
+    else if(allowed)label(host04,left,64,note07(),muted);
     box(host04,0,88,1000,578,panel);
     if(!allowed)label(host04,22,125,"Access denied for this role or group.",muted,20);
+    else if(lostSolo04())renderLost04();
     else if(power)renderPower();
     else if(planning)renderSchedules();
     else if(inventory)render15();

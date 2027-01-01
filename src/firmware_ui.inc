@@ -56,7 +56,7 @@ void renderSupport07(){
         filterList05(items);
         scrollList06(188,51,int(items.size()),[items](int i,int y){
             const Target t=items[i];y+=4;
-            signInRow04(t,y);
+            deviceRow04(t,y,[t]{check07(t);});
             deviceCell04(host04,22,y+2,236,t.uuid,t.endpoint,t.account);
             groupCell04(266,y,174,t.uuid);
             auto status=checkTarget(t);
@@ -67,10 +67,9 @@ void renderSupport07(){
         if(items.empty())emptyList05();
         return;
     }
-    act(0,690,130,"Devices",leave07);
     line04(22,112,956,lang10::clip(displayName(it->second),40)+" / "+v.target.endpoint+" / "+v.target.account,teal);
     if(!v.ready){label(p,22,170,"Reading firmware information...",ink,20);return;}
-    act(140,690,150,"Check again",[]{check07(support07.target);});
+    act(0,690,150,"Check again",[]{check07(support07.target);});
     auto& s=v.found;
     auto reason=fw::blocked(s);
     label(p,22,146,reason.empty()?"The BMC supports firmware updates.":reason.c_str(),reason.empty()?teal:0xffbb76,20);

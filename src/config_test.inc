@@ -3,23 +3,27 @@ auto wait06=[]{
     work06.wait();poll06();render04();
     cout<<"Settings: "<<powerMessage<<endl;
 };
-function<void(const char*)> capture06=[&](const char* file){
+// 檢查對比並存檔。
+auto shot06=[&](const char* file){
     if(auto poor=lowContrast(lv_screen_active());!poor.empty()){
         cout<<file<<" low contrast\n"<<poor;
         throw runtime_error("Low contrast");
     }
     if(!SDL_getenv("BMC_CAPTURE"))return;
-    // 繁中畫面另存一份淺色主題，供人工檢視。
-    if(!prefs::saved[prefs::Theme]&&string(file).find("zh-TW")!=string::npos){
-        prefs::saved[prefs::Theme]=1;render04();capture06(("light-"+string(file)).c_str());
-        prefs::saved[prefs::Theme]=0;render04();
-    }
     lv_refr_now(disp);
     auto renderer=SDL_GetRenderer(window);
     auto surface=SDL_CreateRGBSurfaceWithFormat(0,1280,800,32,SDL_PIXELFORMAT_ARGB8888);
     if(!renderer||!surface||SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,
        surface->pixels,surface->pitch)||SDL_SaveBMP(surface,file))throw runtime_error("Capture failed");
     SDL_FreeSurface(surface);
+};
+function<void(const char*)> capture06=[&](const char* file){
+    // 繁中畫面另存一份淺色主題，供人工檢視。
+    if(SDL_getenv("BMC_CAPTURE")&&!prefs::saved[prefs::Theme]&&string(file).find("zh-TW")!=string::npos){
+        prefs::saved[prefs::Theme]=1;render04();shot06(("light-"+string(file)).c_str());
+        prefs::saved[prefs::Theme]=0;render04();
+    }
+    shot06(file);
 };
 {
     // 讀取失敗與整頁唯讀的原因都要顯示或記入稽核。
@@ -668,10 +672,10 @@ if(powerMessage!="Verified by readback."||clockGap06(snapshot06.rows.at(0).info)
         press(13);
         if(page11()!=13||section!=5||!target06.uuid.empty()||dash11::painted!=13||lv_obj_is_hidden(dash11::rail))return 201;
         capture06("config-devices.bmp");
-        promise<Config06> hold;work06=hold.get_future();
+        promise<Config06> hold;work06=hold.get_future();audit06=1;
         press(4);press(8);press(9);
         if(page11()!=13||powerMessage.find("settings request")==string::npos)return 202;
-        hold.set_value({});work06={};press(4);
+        hold.set_value({});work06={};audit06=0;press(4);
         if(powerPanel||dash11::painted!=4)return 202;
         // 指示定位燈頁直接切換燈號，結果寫入稽核並反映在清單。
         press(16);
@@ -759,7 +763,10 @@ if(powerMessage!="Verified by readback."||clockGap06(snapshot06.rows.at(0).info)
             auto& owner=devices.at(guest.uuid);
             for(bool live:{true,false}){
                 scope.lab=!live;remotePanel=RemotePanel{};offset04=0;render04();lv_obj_update_layout(host04);
-                if(row())return 342; // 已登入時維持原本的按鈕
+                // 已登入時點選整列開啟程式內的功能，不會開啟瀏覽器。
+                if(!row()||(live?support08.target:remotePanel.configurationTarget).uuid!=guest.uuid)return 342;
+                while(support08.task.valid()||remotePanel.work.valid()){pollSupport08();poll08();SDL_Delay(5);}
+                leaveSupport08();remotePanel=RemotePanel{};
                 auto call=owner.power;owner.power={};render04();lv_obj_update_layout(host04);
                 bool entered=row()&&detail&&!powerPanel&&selected.uuid==guest.uuid;
                 arrange11();entered=entered&&lv_obj_is_hidden(dash11::rail);
@@ -929,14 +936,278 @@ if(powerMessage!="Verified by readback."||clockGap06(snapshot06.rows.at(0).info)
                     if(sensors){
                         // 監控登入後直接進入該裝置的感測器，返回時回到監控清單。
                         renderSensors();
-                        if(selected.uuid!=guest.uuid||!fromList||string(lv_label_get_text(lv_obj_get_child(lv_obj_get_child(monitor,0),0))).find(tr("Monitoring"))==string::npos)return 394;
+                        if(selected.uuid!=guest.uuid||!fromList||string(lv_label_get_text(lv_obj_get_child(lv_obj_get_child(monitor,0),0))).find(tr("Back"))==string::npos)return 394;
                         leaveSensors();
+                    }else{
+                        // 儀表板與已納管裝置登入後留在裝置畫面。
+                        if(!detail||powerPanel||!formCovered()||returnPage!=4)return 394;
+                        closeDetail();
                     }
                 }else closeDetail();
                 lv_timer_handler();arrange11();
                 if(detail||powerPanel||returnPage||dash11::view!=view||lv_obj_is_hidden(dash11::rail))return 350;
             }
             if(!owner.power||checkTarget({guest.uuid,guest.endpoint,owner.user})!="")return 350;
+        }
+        {
+            // 單機管理：裝置畫面開啟的功能只處理這一台，返回時回到裝置畫面，側欄頁面的選取與篩選條件不變。
+            const auto guest=managed04().front(),other=managed04().back();
+            auto& owner=devices.at(guest.uuid);
+            auto kept=draft;draft={};draft.targets={other};
+            auto event=eventDevice;eventDevice=other.uuid;
+            auto tap=[](int page){for(int i=0;i<8;i++)if(features[i].page==page)lv_obj_send_event(featureBtn[i],LV_EVENT_CLICKED,nullptr);};
+            auto press04=[](const string& text){
+                // 返回鍵在內容之外，直接放在面板上。
+                for(auto page:{host04,powerPanel})for(uint32_t i=0;i<lv_obj_get_child_count(page);i++){
+                    auto o=lv_obj_get_child(page,int(i));
+                    if(lv_obj_get_child_count(o)!=1||!lv_obj_check_type(lv_obj_get_child(o,0),&lv_label_class)||lv_label_get_text(lv_obj_get_child(o,0))!=text)continue;
+                    // 超出上層的部分會被切掉。
+                    lv_area_t at,frame;lv_obj_update_layout(powerPanel);lv_obj_get_coords(o,&at);lv_obj_get_coords(page,&frame);
+                    if(at.x1<frame.x1||at.x2>frame.x2||at.y1<frame.y1||at.y2>frame.y2)return false;
+                    lv_obj_send_event(o,LV_EVENT_CLICKED,nullptr);return true;
+                }
+                return false;
+            };
+            const auto back=[]{return LV_SYMBOL_LEFT "   "+tr("Back");};
+            auto login=[](const string& password){
+                lv_textarea_set_text(userInput,"operator");lv_textarea_set_text(passwordInput,password.c_str());
+            };
+            auto wait=[]{while(pending.valid()){pollLogin();SDL_Delay(5);}lv_timer_handler();arrange11();};
+            auto settle=[]{
+                while(work06.valid()||support07.task.valid()||support08.task.valid()||hardware15.task.valid()||remotePanel.work.valid()){
+                    poll06();pollSupport07();pollSupport08();poll15();poll08();SDL_Delay(5);
+                }
+                lv_timer_handler();arrange11();render04();
+            };
+            auto opened=[&](int page){
+                arrange11();
+                return detail&&powerPanel&&raised04&&single04==guest.uuid&&section==page&&page11()==-1&&nextPage==-1&&
+                    lv_obj_is_hidden(dash11::rail)&&lv_obj_get_index(powerPanel)>lv_obj_get_index(detail);
+            };
+            auto returned=[&]{
+                lv_timer_handler();arrange11();
+                return detail&&!powerPanel&&!raised04&&single04.empty()&&draft.targets.size()==1&&draft.targets[0].uuid==other.uuid&&
+                    eventDevice==other.uuid&&target06.uuid.empty()&&hardware15.target.uuid.empty()&&support07.target.uuid.empty();
+            };
+            press(4);openDetail(owner.node);returnPage=4;
+            if(lv_obj_is_hidden(powerBtn)||!formCovered())return 423;
+            for(int page:{8,0,5,7,6,4}){
+                tap(page);
+                if(!opened(page))return 423;
+                if(page==5){ // 讀取設定時可以離開，寫入時不行。離開後再次開啟會重新讀取
+                    render04();audit06=1;press04(back());if(!opened(page)||!work06.valid())return 424;
+                    audit06=0;render04();press04(back());if(!returned()||work06.valid()||dropped06.empty())return 424;
+                    tap(page);if(!opened(page))return 424;
+                }
+                settle();
+                if(lostSolo04()||shows(powerPanel,tr("Devices"))||shows(powerPanel,tr("All devices")))return 424;
+                if(page==0&&(draft.targets.size()!=1||draft.targets[0].uuid!=guest.uuid||!shows(powerPanel,tr("Recent operations"))))return 424;
+                if(page==4&&eventDevice!=guest.uuid)return 424;
+                if(!press04(back())||!returned()||returnPage!=4||!formCovered())return 425;
+            }
+            // 審核步驟按返回時只退一步。
+            tap(5);settle();choose06(1);proposed06=snapshot06.rows.at(1).current=="Enabled"?"Disabled":"Enabled";review06();render04();
+            if(!reviewMode06||!press04(back())||reviewMode06||!opened(5))return 432;
+            render04();press04(back());if(!returned())return 432;
+            tap(7);settle();remotePanel.review="Cd";render04();
+            if(!press04(back())||!remotePanel.review.empty()||!opened(7))return 432;
+            render04();press04(back());if(!returned())return 432;
+            tap(0);settle();draft.action="On";mode04=0;review04();render04();
+            if(!reviewing||!press04(back())||reviewing||!opened(0))return 432;
+            render04();press04(back());if(!returned())return 432;
+            // Esc 與返回鍵相同，輸入中先結束輸入。
+            auto escape=[]{SDL_Event e{};e.type=SDL_KEYDOWN;e.key.keysym.sym=SDLK_ESCAPE;powerKey(e);};
+            tap(0);settle();draft.action="On";mode04=1;when04=dateText(time(nullptr)+3600);editing=&when04;escape();
+            if(editing||!opened(0))return 435;
+            review04();escape();if(reviewing||!opened(0))return 435;
+            {
+                // 裝置畫面列出這台裝置的排程，可直接暫停。
+                auto before=plans;
+                Schedule j;j.id=920001;j.action="On";j.due=time(nullptr)+7200;j.targets={guest};plans={{j.id,j}};render04();
+                if(!shows(powerPanel,tr("Schedules")+"   1"))return 436;
+                shot06("power-zh-TW-solo-plans.bmp");
+                if(!press04(tr("Pause"))||plans.at(j.id).enabled)return 436;
+                render04();if(!press04(tr("Edit / enable"))||draft.id!=j.id||planBack04||!opened(0))return 436;
+                removePlan(j.id);plans=before;draft={};draft.targets={guest};mode04=0;
+            }
+            escape();if(!returned())return 435;
+            tap(10);renderSensors();lv_timer_handler();backDetail();if(monitor||!detail)return 435;
+            tap(10);if(!monitor||fromList)return 425;
+            // 取樣間隔與圖表範圍改用選單，展開時不重畫。
+            renderSensors();lv_timer_handler();
+            {
+                const int was=period,span=windowIndex;
+                auto choose=[](int i,int n){lv_dropdown_set_selected(sensorMenus[i],n);lv_obj_send_event(sensorMenus[i],LV_EVENT_VALUE_CHANGED,nullptr);};
+                choose(0,3);choose(1,2);
+                if(period!=30||minutes[windowIndex]!=1440||!dirty)return 437;
+                renderSensors();lv_timer_handler();
+                if(lv_dropdown_get_selected(sensorMenus[0])!=3||lv_dropdown_get_selected(sensorMenus[1])!=2)return 437;
+                lv_dropdown_open(sensorMenus[0]);if(!sensorMenuOpen())return 437;
+                shot06("power-zh-TW-solo-sensors.bmp");
+                backDetail();if(sensorMenuOpen()||!monitor)return 437;
+                period=was;windowIndex=span;renderSensors();lv_timer_handler();
+            }
+            leaveSensors();lv_timer_handler();if(!detail||!returned())return 425;
+            // 電源控制確認後留在原頁。稍後才執行，這裡只建立排程再刪除。
+            tap(0);settle();
+            draft.action="On";mode04=1;when04=dateText(time(nullptr)+3600);gap04="5";review04();confirm04="YES";
+            {
+                auto before=plans;approve04();
+                if(!opened(0)||reviewing||draft.targets.size()!=1||draft.targets[0].uuid!=guest.uuid||plans.size()!=before.size()+1)return 426;
+                for(auto& [id,j]:plans)if(!before.count(id))removePlan(id);
+                plans=before;
+            }
+            // 登入中斷時提供登入按鈕，登入後回到同一個功能。
+            auto call=owner.power;owner.power={};render04();
+            if(!press04(tr("Sign in"))||powerPanel||nextPage!=0||!returned()||formCovered())return 426;
+            login(labCode());submit();wait();
+            if(!opened(0)||!checkTarget(draft.targets[0]).empty())return 426;
+            settle();press04(back());returned();
+            // 沒有密碼時提示登入，登入失敗後仍可重試。從清單登入後留在裝置畫面。
+            owner.power={};showSummary();
+            tap(8);
+            if(pending.valid()||powerPanel||nextPage!=8||string(lv_label_get_text(note)).find(tr("Sign in to open:")+" "+tr("Inventory"))!=0||lv_group_get_focused(inputs)!=passwordInput)return 427;
+            capture06("power-login.bmp");
+            login("wrong");submit();wait();
+            if(!detail||nextPage!=8||powerPanel)return 427;
+            login(labCode());tap(8);
+            if(!pending.valid())return 427; // 已輸入密碼時直接登入
+            wait();if(!opened(8))return 427;
+            settle();press04(back());returned();
+            owner.power={};showSummary();login(labCode());submit();wait();
+            if(!detail||powerPanel||returnPage!=4||!formCovered())return 429;
+            // 事件不必登入。
+            owner.power={};showSummary();tap(4);
+            if(!opened(4))return 429;
+            settle();press04(back());returned();
+            closeDetail();lv_timer_handler();arrange11();
+            if(detail||powerPanel||returnPage||lv_obj_is_hidden(dash11::rail))return 429;
+            {
+                // 一次登入選取的裝置：只用已儲存的密碼，每台一次，失敗不重試。
+                const auto was=owner.profile;
+                const string profile="BMC Manager batch check";
+                struct Clean{string p;~Clean(){try{forgetPassword(p,"operator");}catch(...){}}} clean{profile};
+                auto run=[&](const vector<string>& ids){
+                    signIn11(ids);
+                    for(int n=0;n<1500&&dash11::signing;n++){poll17();SDL_Delay(5);}
+                    return !dash11::signing;
+                };
+                owner.power={};owner.profile=profile;
+                if(needSignIn11({guest.uuid,other.uuid,"gone-device"})!=1)return 438;
+                press(2);dash11::picked={guest.uuid,other.uuid};dash11::render();
+                if(lv_obj_is_hidden(lv_obj_get_parent(dash11::signBtn)))return 438;
+                shot06("power-zh-TW-solo-batch.bmp");
+                if(!run({guest.uuid})||signing17.missing!=1||signing17.good||signing17.failed||owner.power)return 438;
+                authenticate(owner.node,true,profile,"operator",labCode(),true);
+                if(!run({guest.uuid,other.uuid})||signing17.good!=1||signing17.total!=1||signing17.missing||!checkTarget(guest).empty()||needSignIn11({guest.uuid}))return 438;
+                if(powerLogs(0,{guest.uuid},1)[0][4]!="Sign in")return 438;
+                dash11::render();if(dash11::signNote!=lv_label_get_text(statusLabel)||!lv_obj_is_hidden(lv_obj_get_parent(dash11::signBtn)))return 438;
+                shot06("power-zh-TW-solo-signed.bmp");
+                // 端點沒有回應時列為失敗，其他裝置不受影響。
+                owner.power={};auto place=owner.node.endpoint;owner.node.endpoint="127.0.0.1:18450";
+                if(!run({guest.uuid})||signing17.failed!=1||signing17.last.empty()||owner.power)return 438;
+                owner.node.endpoint=place;
+                if(!run({guest.uuid})||signing17.good!=1)return 438;
+                owner.profile=was;storeDevice(owner);dash11::signNote.clear();dash11::picked.clear();dash11::render();
+                call=owner.power;
+            }
+            {
+                // 從排程頁新增後，返回鍵回到排程頁。
+                press(14);render04();
+                if(section!=2||!press04(tr("New schedule"))||section!=0||mode04!=1||!planBack04||draft.id)return 439;
+                render04();shot06("power-zh-TW-solo-newplan.bmp");
+                draft.targets={guest};
+                if(!press04(back())||section!=2||!draft.targets.empty()||mode04)return 439;
+                // 全部標為已讀只處理符合篩選條件的警告與嚴重事件。
+                const auto now=nowMs();
+                for(int i=0;i<4;i++)saveNotice(guest.uuid,{"bulk-"+to_string(i),"Bulk "+to_string(i),i==3?"OK":i?"Warning":"Critical",i==2?"Other bulk":"Unread bulk","Log",""},now);
+                if(eventCount("Unread bulk","","All",0,guest.uuid)!=3)return 440;
+                navigate04(4);eventTerm="Unread bulk";eventDevice=guest.uuid;eventGroup.clear();level05=age05=0;render04();
+                shot06("power-zh-TW-solo-read.bmp");
+                if(!press04(tr("Mark all read")))return 440;
+                int read=0;for(auto& r:eventRows("bulk","","All",0,9,0,guest.uuid))read+=r[6]=="1";
+                if(read!=2||eventStatus.rfind("2 events marked as read",0)||readEvents("Unread bulk","","All",0,newestEvent(),guest.uuid))return 440;
+                clearEvents("bulk","","All",0,newestEvent(),guest.uuid);eventTerm.clear();eventStatus.clear();
+                // 同一次操作只列一筆，排程的每次執行分開列出。
+                auto log=[](const char* job,const char* action,const char* result){return vector<string>{"1",job,"","",action,result,"","1"};};
+                LogRows merged{log("0","Sign in","Signed in"),log("0","Sign in","Failed: x"),log("7","On","Verified: On"),log("7","On","Accepted"),log("7","On","Dispatching"),log("7","On","Queued"),
+                    log("7","On","Skipped: x"),log("7","On","Queued"),log("7","On","Scheduled"),log("0","Indicator LED Lit","Verified: x"),log("0","Indicator LED Lit","Dispatching"),log("8","On","Dispatching"),log("8","On","Queued")};
+                mergeRuns04(merged);
+                string left;for(auto& r:merged)left+=r[5]+"|";
+                if(left!="Signed in|Failed: x|Verified: On|Skipped: x|Scheduled|Verified: x|Dispatching|"){cout<<left<<endl;return 441;}
+            }
+            // 側欄頁面選取裝置後，左上角的返回鍵回到裝置清單，清單本身沒有返回鍵。
+            for(auto [page,part]:{pair<int,int>{13,5},{6,6},{7,7},{15,8}}){
+                const Target t{guest.uuid,owner.node.endpoint,owner.user};
+                owner.power=call;press(page);
+                if(part==6){leave07();support07.open=true;}
+                render04();if(press04(back()))return 433;
+                if(part==5){target06=t;load06(0);}
+                if(part==6)check07(t);
+                if(part==7){remotePanel=RemotePanel{};remotePanel.configurationTarget=t;execute08("Reload");}
+                if(part==8)read15(t);
+                settle();
+                if(shows(host04,tr("Devices")))return 433;
+                shot06(("power-zh-TW-solo-side-"+to_string(part)+".bmp").c_str());
+                if(!press04(back())||!paged04()||page11()!=page)return 433;
+                render04();if(press04(back()))return 433;
+            }
+            support07.open=kept04.support;
+            // 從側欄的功能頁登入後回到該頁。
+            owner.power={};
+            press(3);signIn04(guest);login(labCode());submit();wait();
+            if(detail||page11()!=3||powerMessage!="Signed in")return 430;
+            // 尚未納管的裝置與沒有權限的帳號不顯示按鈕。
+            auto fresh=owner.node;fresh.uuid="00000000-0000-0000-0000-000000000002";
+            press(4);openDetail(fresh);
+            int seen=0;for(auto o:featureBtn)seen+=!lv_obj_is_hidden(o);
+            if(seen!=1||!lv_obj_is_hidden(removeBtn)||lv_label_get_text(submitBtn)!=tr("Sign in & manage"))return 430;
+            closeDetail();lv_timer_handler();
+            auto user=access09::user;
+            auto without=[&](char right){auto& r=access09::user.rights;r=user.rights;r.erase(remove(r.begin(),r.end(),right),r.end());};
+            without('p');openDetail(owner.node);
+            bool ok=lv_obj_is_hidden(powerBtn)&&lv_obj_is_hidden(ledBtn)&&!lv_obj_is_hidden(configBtn);
+            closeDetail();lv_timer_handler();
+            // 不能登入裝置的帳號只顯示提示。
+            without('m');call=owner.power;owner.power={};openDetail(owner.node);
+            ok=ok&&!lv_obj_is_hidden(powerBtn);tap(0);
+            ok=ok&&detail&&nextPage==-1&&!pending.valid()&&lv_label_get_text(note)==tr("Sign in to this device first.");
+            closeDetail();owner.power=call;access09::user=user;lv_timer_handler();
+            if(!ok)return 430;
+            // 各語言與深淺色的文字、重疊與對比。
+            // 其他頁面仍使用原本的字型，結束後換回。
+            auto language=lang10::code;string bad;
+            vector<decltype(lang10::fonts)> fonts;
+            for(auto& code:lang10::codes)for(int theme=0;theme<(code=="zh-TW"?2:1);theme++){
+                fonts.push_back(move(lang10::fonts));
+                if(!lang10::load(code))return 431;
+                prefs::saved[prefs::Theme]=theme;
+                const string tag="power-"+code+(theme?"-solo-light-":"-solo-");
+                openDetail(owner.node);lv_obj_update_layout(detail);
+                wideText(detail,tag,bad);
+                for(auto o:featureBtn)if(lv_obj_get_width(lv_obj_get_child(o,1))>136)bad+=tag+" tile "+to_string(lv_obj_get_width(lv_obj_get_child(o,1)))+"\n";
+                shot06((tag+"home.bmp").c_str());
+                for(int page:{8,0,5,7,6,4}){
+                    tap(page);settle();lv_obj_update_layout(powerPanel);
+                    // BMC 回報的型號與 BIOS 選項維持原文。
+                    string raw;istringstream lines;
+                    rawText(powerPanel,tag+to_string(page),raw);lines.str(raw);
+                    for(string line;getline(lines,line);){
+                        auto text=line.substr(line.rfind(": ")+2);
+                        if(!(page==8&&text=="Server")&&!(page==5&&(text=="Enabled"||text=="Disabled")))bad+=line+"\n";
+                    }
+                    wideText(powerPanel,tag+to_string(page),bad);
+                    shot06((tag+to_string(page)+".bmp").c_str());
+                    press04(back());returned();
+                }
+                closeDetail();lv_timer_handler();
+            }
+            prefs::saved[prefs::Theme]=0;
+            fonts.push_back(move(lang10::fonts));lang10::load(language);
+            lang10::fonts.swap(fonts.front());
+            if(!bad.empty()){cout<<bad;return 431;}
+            arrange11();
+            draft=kept;eventDevice=event;powerMessage.clear();
         }
         press(15);
         // 點選未登入的裝置會進入登入畫面，返回或登入成功後回到原頁。
@@ -955,7 +1226,16 @@ if(powerMessage!="Verified by readback."||clockGap06(snapshot06.rows.at(0).info)
                 }
                 return false;
             };
-            if(row())return 346;
+            // 已登入的裝置點選整列直接開啟該功能，電源控制與群組則用來選取。
+            if(row()!=(part>=5)||detail)return 434;
+            if(part>=5){
+                while(work06.valid()||support07.task.valid()||hardware15.task.valid()){poll06();pollSupport07();poll15();SDL_Delay(5);}
+                if((part==5?target06:part==6?support07.target:hardware15.target).uuid.empty())return 434;
+                press(page);
+                if(page==6){leave07();support07.open=true;}
+                if(part==5)open06();
+                if(part==8)leave15();
+            }
             for(bool enter:{false,true}){
                 owner.power={};
                 // 這些頁面沒有登入按鈕，點選該列登入。

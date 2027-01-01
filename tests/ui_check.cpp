@@ -468,8 +468,8 @@ int main(int argc,char** argv){
             {
                 // 與裝置詳情頁相同的位置與大小。
                 auto page=box(lv_screen_active(),0,0,1280,800,0x0a1525,0);
-                auto area=box(page,60,230,540,460,panel);
-                auto removal=lv_obj_get_parent(button(page,88,632,215,"Remove from list",[](lv_event_t*){}));
+                auto area=box(page,680,172,540,518,panel);
+                auto removal=lv_obj_get_parent(button(page,977,634,215,"Remove from list",[](lv_event_t*){}));
                 Device d{{"00000000-0000-4000-8000-000000000001","AMI","192.0.2.30",false},"Lab","operator","Lab Controller","2.0.1","OK"};
                 vector<string> texts;
                 // 文字不可超出面板或彼此重疊，也不可碰到下方按鈕。
@@ -500,7 +500,7 @@ int main(int argc,char** argv){
                 auto save=[&](const string& name){
                     if(argc!=2||string(argv[1])!="--preview"||width!=1280)return;
                     lv_refr_now(display);
-                    auto image=SDL_CreateRGBSurfaceWithFormatFrom(&screen[230][60],540,460,32,1440*4,SDL_PIXELFORMAT_RGB888);
+                    auto image=SDL_CreateRGBSurfaceWithFormatFrom(&screen[172][680],540,518,32,1440*4,SDL_PIXELFORMAT_RGB888);
                     check(image&&SDL_SaveBMP(image,(name+"-"+id+".bmp").c_str())==0);
                     SDL_FreeSurface(image);
                 };

@@ -24,6 +24,8 @@ LogRows eventRows(std::string,std::string,std::string,long long,int,int,std::str
 int eventCount(std::string,std::string,std::string,long long,std::string={});
 void acknowledge(const std::string&);
 long long newestEvent();
+// 將符合條件且尚未讀取的警告與嚴重事件標為已讀，回傳筆數。last 之後收到的不受影響。
+int readEvents(std::string,std::string,std::string,long long,long long,std::string={});
 int clearEvents(std::string,std::string,std::string,long long,long long,std::string={});
 void cleanEvents(long long);
 void bindNotificationWindow(unsigned);

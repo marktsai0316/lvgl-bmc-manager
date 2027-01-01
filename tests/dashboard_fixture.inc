@@ -15,6 +15,10 @@ bool canScan11(){return true;}
 bool labFixture=true;
 bool lab11(){return labFixture;}
 bool canBatch11(){return true;}
+bool canPick11(){return true;}
+int guestFixture=0,asked11=0;
+int needSignIn11(const vector<string>&){return guestFixture;}
+void signIn11(const vector<string>& ids){asked11=int(ids.size());}
 string name11(const Node& n){return n.name;}
 bool saved11(string id){return !id.empty()&&isdigit((unsigned char)id[0]);} // A、B 等英文代號為未納管
 string scopeName11(){return "Administrator / *";}
@@ -130,10 +134,10 @@ function<void(const char*)> scrollPreview;
 void testDashboard11(){
     using namespace dash11;
     auto expect=[](bool v,int line=__builtin_LINE()){if(!v)throw runtime_error("Dashboard check failed "+to_string(line));};
-    // 側欄由上到下的順序：韌體在遠端主控台之後，稽核與機櫃檢視在事件與設定之間，依用途分成四組，組內間距一致，不碰到下方文字。
-    const int order[]={0,1,2,3,15,4,5,16,14,13,7,6,8,12,11,9,10};
+    // 側欄由上到下的順序：硬體清單在監控之後，韌體在遠端主控台之後，排程在事件之後，稽核與機櫃檢視在事件與設定之間，依用途分成四組，組內間距一致，不碰到下方文字。
+    const int order[]={0,1,2,3,4,15,5,16,13,7,6,8,14,12,11,9,10};
     lv_obj_update_layout(rail);
-    auto starts=[](int i){return i==4||i==8||i==9;}; // 各組的第一項
+    auto starts=[](int i){return i==3||i==8||i==9;}; // 各組的第一項
     for(int k=1;k<navCount;k++)expect(lv_obj_get_y(nav[order[k]])-lv_obj_get_y(nav[order[k-1]])==navStep+(starts(order[k])?navGap:0));
     // 圖示與文字各自對齊同一直線，收合時只留置中的圖示。
     for(bool fold:{true,false}){
@@ -145,7 +149,7 @@ void testDashboard11(){
             else expect(lv_obj_get_x(navLabel[i])==42&&lv_obj_get_x(navLabel[i])+lv_obj_get_width(navLabel[i])<=lv_obj_get_width(nav[i])-6);
         }
         for(int g=1;g<navGroups;g++){
-            int first=g==1?4:g==2?8:9,line=lv_obj_get_y(divider[g]);
+            int first=g==1?3:g==2?8:9,line=lv_obj_get_y(divider[g]);
             expect(line<lv_obj_get_y(nav[first])&&line>=lv_obj_get_y(nav[first])-navGap&&lv_obj_get_x(divider[g])*2+lv_obj_get_width(divider[g])==lv_obj_get_width(rail));
         }
         expect(lv_obj_is_hidden(railBase)==fold);
@@ -281,6 +285,15 @@ void testDashboard11(){
     click(lv_obj_get_child(lv_obj_get_child(tableBox,0),0));
     expect(string(lv_label_get_text(batch))==tr("Batch Power Control")+"  (2)");
     click(lv_obj_get_parent(batch));expect(staged==2);
+    // 選取的裝置中有可以登入的才顯示登入按鈕，登入途中隱藏。結果顯示在清單下方。
+    expect(lv_obj_is_hidden(lv_obj_get_parent(signBtn)));
+    guestFixture=2;selection();
+    expect(!lv_obj_is_hidden(lv_obj_get_parent(signBtn))&&string(lv_label_get_text(signBtn))==tr("Sign in to selected")+"  (2)");
+    lv_obj_update_layout(signBtn);expect(lv_obj_get_width(signBtn)+12<=lv_obj_get_width(lv_obj_get_parent(signBtn)));
+    click(lv_obj_get_parent(signBtn));expect(asked11==2);
+    signing=true;signNote="Signing in   1 / 2";render();
+    expect(lv_obj_is_hidden(lv_obj_get_parent(signBtn))&&signNote==lv_label_get_text(statusLabel));
+    signing=false;signNote.clear();guestFixture=0;render();
     picked.resize(1000);selection();lv_obj_update_layout(batch);
     expect(lv_obj_get_width(batch)+16<=lv_obj_get_width(lv_obj_get_parent(batch)));
     picked.resize(2);selection();

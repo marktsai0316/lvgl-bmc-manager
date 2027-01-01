@@ -15,6 +15,8 @@ bool dirty=false,comparing=false,resumeSensors=false;
 size_t focusIndex=0;
 bool showInactive=false;
 int windowIndex=0,period=5;
+lv_obj_t* sensorMenus[2]={}; // 取樣間隔與圖表時間範圍
+bool sensorMenuOpen(){return monitor&&any_of(begin(sensorMenus),end(sensorMenus),[](auto o){return o&&lv_dropdown_is_open(o);});}
 long long frozenEnd=0;
 const int minutes[]={5,60,1440};
 string feedback;
@@ -162,6 +164,18 @@ void drawRows(){
 // 從監控清單直接進入時返回清單，從裝置詳情進入時返回詳情。
 bool fromList=false;
 void closeDetail();
+namespace dash11 {void style112(lv_obj_t*);}
+void sensorMenu(int i,int x,int w,const string& options,int chosen,lv_event_cb_t changed){
+    auto o=sensorMenus[i]=lv_dropdown_create(monitor);
+    lv_obj_set_pos(o,x,26);lv_obj_set_size(o,w,40);
+    dash11::style112(o);
+    if(auto list=lv_dropdown_get_list(o))lv_obj_set_style_text_font(list,lang10::font(14),0);
+    lv_dropdown_set_options(o,options.c_str());lv_dropdown_set_selected(o,uint32_t(chosen));
+    lv_obj_add_event_cb(o,changed,LV_EVENT_VALUE_CHANGED,nullptr);
+    lv_obj_add_event_cb(o,[](lv_event_t* e){
+        for(auto& slot:sensorMenus)if(slot==lv_event_get_current_target(e))slot=nullptr;
+    },LV_EVENT_DELETE,nullptr);
+}
 void leaveSensors(){
     lv_obj_delete_async(monitor);monitor=nullptr;
     if(fromList)closeDetail();
@@ -172,17 +186,24 @@ void renderSensors(){
     auto& values=stream.latest;
     rowBox=nullptr;fill(begin(limitTexts),end(limitTexts),nullptr);
     lv_obj_clean(monitor);
-    button(monitor,32,26,142,LV_SYMBOL_LEFT "   "+tr(fromList?"Monitoring":"Overview"),[](lv_event_t*){leaveSensors();},false,false);
+    button(monitor,32,26,142,LV_SYMBOL_LEFT "   "+tr("Back"),[](lv_event_t*){leaveSensors();},false,false);
     label(monitor,202,30,"Sensors",ink,28);
     label(monitor,350,39,lang10::clip(selected.name,18),muted);
     bool live=devices.count(selected.uuid)&&devices.at(selected.uuid).sample && stream.error.empty();
-    button(monitor,830,26,110,lang10::say("Every "+to_string(period)+" s"),[](lv_event_t*){
-        period=period==5?10:period==10?30:period==30?1:5;
-        for(auto& e:streams)e.second.due=0;
+    string every,last;
+    int chosen=0;
+    for(int i=0;i<4;i++){
+        every+=(i?"\n":"")+lang10::say("Every "+to_string(prefs::periods[i])+" s");
+        if(prefs::periods[i]==period)chosen=i;
+    }
+    last=lang10::say("Last "+to_string(minutes[0])+" min")+"\n"+tr("1 hour")+"\n"+tr("24 hours"); // 順序與 minutes 相同
+    sensorMenu(0,808,134,every,chosen,[](lv_event_t* e){
+        period=prefs::periods[min(3u,lv_dropdown_get_selected(static_cast<lv_obj_t*>(lv_event_get_current_target(e))))];
+        for(auto& s:streams)s.second.due=0;
         dirty=true;
     });
-    button(monitor,954,26,130,lang10::say("Last "+to_string(minutes[windowIndex])+" min"),[](lv_event_t*){
-        windowIndex=(windowIndex+1)%3;frozenEnd=0;dirty=true;
+    sensorMenu(1,950,140,last,windowIndex,[](lv_event_t* e){
+        windowIndex=int(min(2u,lv_dropdown_get_selected(static_cast<lv_obj_t*>(lv_event_get_current_target(e)))));frozenEnd=0;dirty=true;
     });
     button(monitor,1098,26,150,"Export CSV",[](lv_event_t*){exportSensor();},true);
     liveSwitch(monitor,access09::user.can('m'),live,[](lv_event_t* e){
@@ -406,8 +427,8 @@ void pollStreams(){
     }
     if(refresh && !detail)draw();
     if(detail&&summaryShown!=summaryState(selected.uuid))showSummary();
-    // 拖曳捲軸或按住滑鼠時先不重建畫面，放開後再更新。
-    if(monitor&&dirty&&!listBar::held&&!pointerDown04()){
+    // 拖曳捲軸、按住滑鼠或展開選單時先不重建畫面，放開後再更新。
+    if(monitor&&dirty&&!listBar::held&&!pointerDown04()&&!sensorMenuOpen()){
         try{renderSensors();}
         catch(const exception& e){label(monitor,36,752,lang10::say(e.what()),0xff747b);}
     }
