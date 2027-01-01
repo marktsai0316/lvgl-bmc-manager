@@ -14,7 +14,7 @@
 
 ![繁中機櫃檢視，使用模擬資料](docs/rack-zh-TW.png)
 
-完整操作步驟請參閱 v0.16 繁體中文手冊（[PDF](docs/BMC-Manager-v0.16-zh-TW.pdf)／[離線 HTML](docs/BMC-Manager-v0.16-zh-TW.html)）。第 11 節示範機櫃檢視、設備配置與位置衝突排除。舊版的 R7 與 v0.12 手冊仍留在 docs，只適用當時的版本。
+各頁面的用途、欄位與操作步驟請參閱 v0.16 繁體中文使用手冊（[PDF](docs/BMC-Manager-v0.16-zh-TW.pdf)／[離線 HTML](docs/BMC-Manager-v0.16-zh-TW.html)）。第 22 節說明機櫃檢視。舊版的 R7 與 v0.12 手冊仍留在 docs，只適用當時的版本。
 
 ## Dashboard 監控摘要（補齊 v0.11.1）
 
