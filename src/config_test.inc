@@ -920,8 +920,21 @@ if(powerMessage!="Verified by readback."||clockGap06(snapshot06.rows.at(0).info)
                 auto last=lv_obj_get_child(o,-1);
                 const bool plain=lv_obj_check_type(last,&lv_label_class);
                 if(plain!=(view==dash11::Monitoring)||(plain&&string(lv_label_get_text(last))!=owner.firmware))return 349;
-                if(step==1&&!plain)o=last;
-                lv_obj_send_event(o,LV_EVENT_CLICKED,nullptr);
+                if(step==1&&!plain){
+                    // 以滑鼠按住登入按鈕，此時讀值更新要求重畫，放開後仍要開啟登入畫面。
+                    static lv_point_t mouse;static bool down;
+                    static lv_indev_t* pointer=nullptr;
+                    if(!pointer){
+                        pointer=lv_indev_create();
+                        lv_indev_set_type(pointer,LV_INDEV_TYPE_POINTER);lv_indev_set_display(pointer,disp);lv_indev_set_mode(pointer,LV_INDEV_MODE_EVENT);
+                        lv_indev_set_read_cb(pointer,[](lv_indev_t*,lv_indev_data_t* d){d->point=mouse;d->state=down?LV_INDEV_STATE_PRESSED:LV_INDEV_STATE_RELEASED;});
+                    }
+                    arrange11();lv_obj_update_layout(lv_screen_active());
+                    lv_area_t a;lv_obj_get_coords(last,&a);
+                    mouse={(a.x1+a.x2)/2,(a.y1+a.y2)/2};
+                    down=true;lv_indev_read(pointer);draw();lv_indev_read(pointer);
+                    down=false;lv_indev_read(pointer);
+                }else lv_obj_send_event(o,LV_EVENT_CLICKED,nullptr);
                 if(monitor||!detail||formCovered()||selected.uuid!=guest.uuid||returnPage!=4)return 349;
                 if(step>=2){
                     auto login=[](const string& password){

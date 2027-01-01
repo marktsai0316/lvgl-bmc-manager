@@ -220,7 +220,11 @@ vector<dash11::Summary> dash11::snapshot11(){
     }
     return result;
 }
-void draw(){dash11::render();}
+void draw(){
+    // 滑鼠按住時不重建清單，否則登入按鈕或該列被換掉，放開後收不到點擊。放開後由主迴圈補畫。
+    if(pointerDown04()){dash11::update112=true;return;}
+    dash11::render();
+}
 lv_obj_t* rail11(){return dash11::rail;}
 int railWidth11(){return dash11::folded?76:220;}
 // 網路或掃描範圍可能隨時變更，每 5 秒重新查詢，範圍改變時立即查詢。
