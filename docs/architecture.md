@@ -1,10 +1,10 @@
 # LVGL BMC Manager 系統架構
 
-> 適用於 v0.15.1-dev · 程式基準 [617a8a1](https://github.com/marktsai0316/lvgl-bmc-manager/commit/617a8a1) · 讀者為開發、測試與部署維護人員
+> 適用於 v0.16.0-dev · 程式基準 [13d595b](https://github.com/marktsai0316/lvgl-bmc-manager/commit/13d595b) · 讀者為開發、測試與部署維護人員
 
 LVGL BMC Manager 是一套在管理者電腦執行的桌面應用程式。它直接與 BMC 通訊，在本機保存設備清單、量測歷史與作業紀錄。理解整個系統的關鍵是區分三件事：**認得哪台設備、目前能否操作它、操作者是否有權這樣做**。三者分別由設備 UUID、登入後取得的功能與本機授權規則決定。
 
-本文從執行中的程式出發。操作步驟見[使用手冊](BMC-Manager-v0.12-zh-TW.html)，後續規劃見[開發計畫](../plan.md)。
+本文從執行中的程式出發。操作步驟見[使用手冊](BMC-Manager-v0.16-zh-TW.html)，後續規劃見[開發計畫](../plan.md)。
 
 ## 1. 系統邊界與部署
 
@@ -57,14 +57,18 @@ flowchart TD
     M[main.cpp] --> D[detail.inc]
     D --> Mon[monitor.inc]
     M --> Dash[dashboard.inc]
+    M --> Batch[batch_login.inc]
     Dash --> Q[query112.inc / overview.inc]
     Dash --> R[rack.inc]
     M --> P[dispatch.inc / power_ui.inc]
-    P --> Ops[event_ui / config_ui / firmware_ui / remote_ui]
+    P --> Ops[event_ui / config_ui / firmware_ui / remote_ui / hardware_ui / led_page]
+    P --> Solo[solo_ui.inc]
     M -. 探索 .-> Disc[discovery.cpp]
     D -. authenticate .-> S[session.cpp]
+    Batch -. authenticate .-> S
     S --> Read[readings / event_reader / power_redfish]
     S --> Change[config_reader / remote_reader]
+    S --> Look[hardware_reader / remote_support / firmware_reader]
     M -. 載入與保存 .-> DB[storage.cpp]
     R -. placeRack .-> DB
     DB --> Tables[event_store / power_store]
@@ -80,6 +84,9 @@ flowchart TD
 | [main.cpp](../src/main.cpp)、[widgets.inc](../src/widgets.inc) | 啟動、輸入、畫面生命週期與事件迴圈 | 收取背景結果，調用各功能的輪詢函式 |
 | [discovery.cpp](../src/discovery.cpp)、[discovery.h](../src/discovery.h) | 限定探索範圍、解析回應、確認服務根節點 | 產生 `Report` 與 `Node`，登入前可再次確認設備 |
 | [manage.h](../src/manage.h)、[session.cpp](../src/session.cpp) | 定義 `Device`、建立已驗證的工作階段 | 將工作階段封裝在操作回呼中，供監控、電源及設定等模組使用 |
+| [detail.inc](../src/detail.inc)、[solo_ui.inc](../src/solo_ui.inc) | 裝置畫面、登入表單與單機管理 | 從裝置畫面開啟的功能頁只處理該裝置，開啟前保留側欄頁面的選取與篩選，返回時還原 |
+| [batch_login.inc](../src/batch_login.inc) | 以已儲存的密碼登入多台裝置 | 與單台登入共用 `authenticate()`，每台一次，失敗不重試 |
+| [hardware_ui.inc](../src/hardware_ui.inc)、[led_page.inc](../src/led_page.inc) | 唯讀硬體清單與指示燈 | 沿用側欄頁面的裝置清單與篩選列 |
 | [access.h](../src/access.h)、[access.cpp](../src/access.cpp) | 解析角色、動作權限與群組範圍 | 對清單、群組、作業與管理功能施加限制 |
 | [storage.cpp](../src/storage.cpp) | SQLite、認證庫、快照與還原 | 提供查詢與寫入函式，亦引入事件及電源資料表實作 |
 | [monitor.inc](../src/monitor.inc)、[event_ui.inc](../src/event_ui.inc) | 取樣、閾值狀態、事件與確認 | 透過設備回呼讀取，結果供歷史查詢及通知使用 |
@@ -99,6 +106,10 @@ flowchart TD
 | 設備位置 `RackLayout` | `rack_slots` 與畫面取得的快照 | 重新整理時根據可見設備重建顯示 |
 
 `pollLogin()`、`pollStreams()`、`tickFeeds()` 與 `tickPower()` 把多種作業接回同一主迴圈。`std::async` 和 `future` 用於移出網路等待時間。同一工作階段的多個回呼共用互斥鎖，限制同時使用連線的操作。感測器輪詢另有最多四個進行中工作的限制，該限制只適用於取樣。
+
+側欄頁面與裝置畫面使用同一組功能頁。側欄頁面負責多台裝置，從裝置畫面開啟時由 `openSolo04()` 鎖定單一目標，`restoreSolo04()` 在返回時還原。返回鍵與 Esc 一次只退一步。
+
+**讀取可以中斷，寫入不行**。離開裝置設定頁時，`dropRead06()` 透過 `stopReading()` 讓背景執行緒中止之後的要求，並保留 `future` 直到工作結束。寫入期間 `busy11()` 會擋下離開，避免結果沒有人接收。新增寫入流程時要維持這個區分。
 
 **新增背景功能時**，讓工作接收穩定的設備識別與必要參數，回傳資料或錯誤。主迴圈收件後再確認畫面仍存在、選取目標仍相符，最後更新元件。這可避免把已關閉對話框的指標交給尚未完成的工作。
 
@@ -136,6 +147,11 @@ sequenceDiagram
 
 [login_password.h](../src/login_password.h) 的 `withPassword()` 定義讀寫次序。空白欄位只觸發讀取，若認證不存在即停止。輸入新密碼但關閉儲存開關時，該次登入不覆寫也不刪除舊值。要清除已保存的認證，需走 `forgetPassword()`。
 
+除了手動登入，另有兩條路徑會使用已儲存的密碼。
+
+- **批次登入**。使用者在已納管裝置頁選取多台並按下按鈕後，`signIn11()` 排入沒有有效登入且有已存密碼的裝置，`poll17()` 同時最多處理四台。每台只嘗試一次，完成時再核對端點、帳號與權限，條件改變就捨棄該次登入。
+- **自動重新登入**。只有讀取感測器時登入檢查得到 HTTP 401，而且這次登入使用已儲存的密碼，才會在核對身分與憑證後重新登入。密碼被拒就停止。排程不會自動登入。
+
 認證鍵由前綴、`profile`、`user` 組成。若兩台設備使用相同的鍵，變更其中一台保存的密碼也會影響另一台下次的空白登入。需要隔離時，應採用不同的設定檔名稱。Windows 使用 Credential Manager，Linux 使用 libsecret。認證庫無法使用時，畫面應區分讀取失敗與 BMC 拒絕登入。
 
 ## 6. 監控、歷史與告警
@@ -148,7 +164,7 @@ sequenceDiagram
 | 哪個感測器異常？ | [readings.inc](../src/readings.inc) 讀值、`limits`、`samples`、`alerts` | 必須同時保留感測器識別、單位與觀測時間 |
 | 控制器記錄了什麼？ | [event_reader.inc](../src/event_reader.inc) 與 [event_store.inc](../src/event_store.inc) | 控制器事件與本機閾值轉換有不同來源，確認事件不能代替重新取樣 |
 
-感測器畫面透過 `Device.sample` 取樣。取樣失敗以 `SampleError` 或 `Unreachable11` 帶回錯誤碼與路徑，由 `logSampling()` 寫入稽核。BMC 拒絕單一請求但工作階段仍有效時略過該輪，連續三輪才停止。主迴圈收取結果，更新記憶體中的最新讀值，並經儲存模組維護歷史。儀表板與機櫃檢視消費已有狀態，切換畫面無須另建一組設備連線。機櫃顯示時先判斷離線，再使用健康狀態，避免把舊的正常讀值當成當下狀態。
+感測器畫面透過 `Device.sample` 取樣。取樣失敗以 `SampleError` 或 `Unreachable11` 帶回錯誤碼與路徑，由 `logSampling()` 寫入稽核。BMC 拒絕單一請求但工作階段仍有效，或讀取逾時，都只略過該輪，連續三輪才停止。送出開關機或重新啟動後的 2 分鐘內，逾時只略過並記入稽核，不計次數，HTTP 401 與 403 不適用。主迴圈收取結果，更新記憶體中的最新讀值，並經儲存模組維護歷史。儀表板與機櫃檢視消費已有狀態，切換畫面無須另建一組設備連線。機櫃顯示時先判斷離線，再使用健康狀態，避免把舊的正常讀值當成當下狀態。
 
 ### 6.2 Online Trend 如何計算
 
@@ -175,14 +191,18 @@ sequenceDiagram
 | 操作 | 執行路徑 | 失敗與支援邊界 |
 | --- | --- | --- |
 | 電源與排程 | [dispatch.inc](../src/dispatch.inc) → `Device.power` → [power_redfish.inc](../src/power_redfish.inc) | 派送前重新比對權限、UUID 對應的端點、帳號、登入及探索狀態。目標變更會跳過，背景工作異常可記為 `Unknown` |
-| 指示燈 | [detail.inc](../src/detail.inc) → `Device.indicate` → [led_redfish.inc](../src/led_redfish.inc) | 與電源使用相同的權限與派送前檢查。先寫主機資源，讀回未改變時改寫同一台主機的機箱，拒絕存取時停止。有 ETag 時附上 `If-Match`，主機資源讀回相符才記為 `Verified`，其餘記下狀態碼與訊息代碼 |
-| 單台設定 | [config_ui.inc](../src/config_ui.inc) → `Device.configure` → [config_reader.inc](../src/config_reader.inc) | 依控制器支援的資源處理。變更管理位址會影響後續連線，須在新端點核對設備身分 |
-| BMC／BIOS 韌體 | [firmware_ui.inc](../src/firmware_ui.inc) → [firmware.h](../src/firmware.h) → `Device.firmwareCall` | 目前只對指定實驗環境建立派送回呼，未提供實機刷寫介面 |
+| 指示燈 | [detail.inc](../src/detail.inc)、[led_page.inc](../src/led_page.inc) → `Device.indicate` → [led_redfish.inc](../src/led_redfish.inc) | 與電源使用相同的權限與派送前檢查。先寫主機資源，讀回未改變時改寫同一台主機的機箱，拒絕存取時停止。有 ETag 時附上 `If-Match`，主機資源讀回相符才記為 `Verified`，其餘記下狀態碼與訊息代碼 |
+| 單台設定 | [config_ui.inc](../src/config_ui.inc) → `Device.configure` → [config_reader.inc](../src/config_reader.inc) | BIOS、網路、帳號與時間各自有讀寫規則，每次一項，送出後讀回。BIOS 只開放能確定合法值的項目。密碼不寫入備份、稽核或匯出檔。變更管理位址會影響後續連線，須在新端點核對設備身分 |
+| BMC／BIOS 韌體 | [firmware_ui.inc](../src/firmware_ui.inc) → [firmware.h](../src/firmware.h) → `Device.firmwareCall` | 目前只對指定實驗環境建立派送回呼，未提供實機刷寫介面。實機可透過 `Device.detect` 唯讀偵測更新能力 |
 | 遠端主控台與虛擬媒體 | [remote_ui.inc](../src/remote_ui.inc) → `Device.remote` → [remote_reader.inc](../src/remote_reader.inc) | 依賴模擬器的 OEM 欄位、固定路徑與範例映像，不能當成通用 KVM 或實機掛載功能 |
+| 遠端功能偵測與單次開機 | [remote_ui.inc](../src/remote_ui.inc) → `Device.remoteSupport`、`Device.setBoot` → [remote_support.inc](../src/remote_support.inc)、[boot_redfish.inc](../src/boot_redfish.inc) | 偵測只讀取。單次開機送出前核對狀態，送出後讀回，不重新啟動主機，已有永久覆寫時不變更 |
+| 硬體清單 | [hardware_ui.inc](../src/hardware_ui.inc) → `Device.hardware` → [hardware_reader.inc](../src/hardware_reader.inc) | 唯讀，結果只留在記憶體 |
 
 ### 8.1 電源作業的兩個時間點
 
 建立作業時，`jobs` 保存動作與時間，`targets` 保存目標及當時的端點和帳號。到期時，[dispatch.inc](../src/dispatch.inc) 重新判斷目標是否適用，先記錄派送，再逐台交給背景工作。相同作業尚在執行時，重疊的觸發會跳過。結果可從 `power_log` 追查。
+
+選取裝置時，`Device.powerOptions` 讀取 BMC 公告的動作，畫面只啟用所有選取裝置共有的動作。送出後由 `Device.powerState` 每 3 秒讀回一次，開機與關機最多 3 分鐘，重新啟動最多 5 分鐘。確認前記為 `Accepted`，確認後補記 `Verified`。
 
 若送出後連線中斷，控制器可能已執行操作。處理不明結果時應先重讀狀態，尤其不能將重新開機視為可無條件重送的請求。
 
@@ -224,7 +244,7 @@ erDiagram
 
 正常模式使用 `devices.sqlite`，展示模式使用 `lab.sqlite`。備份名稱以 `devices-` 或 `lab-` 區分來源。`snapshot09()` 與 `restore09()` 負責資料庫快照與還原，系統認證庫中的密碼不隨快照搬移。快照仍含設備位址、帳號、作業及設定紀錄，應按管理資料保護。
 
-啟動時指定 `--restore`，若目標資料庫已存在或備份名稱與模式不相符，程式會拒絕還原。還原先建立暫存資料庫，檢查來源結構與資料表，再將成功建立的資料庫複製到目標路徑。相容舊版備份時，允許缺少 `online_slots`、`rack_slots`、`managers`、`names`、`hosts`、`macs` 或 `details`。因此還原後清單存在但機櫃空白，可能只是來源備份沒有位置資料。
+啟動時指定 `--restore`，若目標資料庫已存在或備份名稱與模式不相符，程式會拒絕還原。還原先建立暫存資料庫，檢查來源結構與資料表，再將成功建立的資料庫複製到目標路徑。排程在程式重新開啟後一律暫停，須重新核對。相容舊版備份時，允許缺少 `online_slots`、`rack_slots`、`managers`、`names`、`hosts`、`macs` 或 `details`。因此還原後清單存在但機櫃空白，可能只是來源備份沒有位置資料。
 
 ## 10. 維護與驗證
 
@@ -252,6 +272,7 @@ erDiagram
 | `trust` | [trust.cpp](../tests/trust.cpp)、[test_trust.py](../tests/test_trust.py) | 未確認時拒絕、確認後登入、紀錄損壞、憑證更換後在送出密碼前拒絕 |
 | `discovery` | [discovery.cpp](../tests/discovery.cpp)、[test_discovery.py](../tests/test_discovery.py) | 多個位址沒有回應時的耗時、結果順序、重複識別碼與取消 |
 | `sensors` | [sensors.cpp](../tests/sensors.cpp)、[test_sensors.py](../tests/test_sensors.py) | 感測器分頁、上下限、未安裝、狀態代碼與升級後的歷史 |
-| `ui_languages` | [ui_check.cpp](../tests/ui_check.cpp) | 多語介面與資源檢查 |
+| `ui_languages` | [ui_check.cpp](../tests/ui_check.cpp) | 六種語言的介面、文字長度、對比與資源檢查 |
+| `sbom` | [test_sbom.py](../tests/test_sbom.py) | 隨附檔案、元件登錄與授權文件是否一致 |
 
 已完成建置時，在專案根目錄執行 `ctest --test-dir build --output-on-failure`。Windows 認證庫的實際讀寫另見 [test_vault.py](../tests/test_vault.py)。登入邏輯測試不會證明目前 Windows 使用者能讀寫認證庫。模擬測試也不涵蓋實體管理網路的多播傳遞、特定 BMC 的 Redfish 差異或硬體更新行為。

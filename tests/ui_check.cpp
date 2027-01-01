@@ -577,7 +577,7 @@ int main(int argc,char** argv){
                 prefs::saved[prefs::Theme]=theme;
                 lv_obj_delete(dash11::rail);lv_obj_delete(dash11::area);dash11::create();
             }
-            lv_refr_now(display);layout(dash11::area);
+            dash11::go(dash11::Rack);lv_refr_now(display);layout(dash11::area);
             if(argc==2&&string(argv[1])=="--preview"&&id=="zh-TW"&&width==1440){
                 auto image=SDL_CreateRGBSurfaceWithFormatFrom(screen,width,height,32,1440*4,SDL_PIXELFORMAT_RGB888);
                 check(image&&SDL_SaveBMP(image,"rack-zh-TW.bmp")==0);
