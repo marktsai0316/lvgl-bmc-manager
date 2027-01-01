@@ -448,7 +448,13 @@ capture06("accounts.bmp");
             draft=old;mode04=0;when04.clear();reviewing=false;
             {
                 auto& d=devices.at(home.uuid);auto call=d.power;auto kept=hardware15.target;d.power={};hardware15.target={};navigate04(8);powerMessage.clear();
-                inspect(id+" inventory sign in");capture06(("inventory-"+id+"-signin.bmp").c_str());d.power=call;hardware15.target=kept;
+                inspect(id+" inventory sign in");capture06(("inventory-"+id+"-signin.bmp").c_str());
+                // 指示定位燈頁同時列出尚未登入與已登入的裝置。
+                map<string,string> lit;
+                for(auto& [key,one]:devices){lit[key]=one.led;one.led="Blinking";}
+                navigate04(9);powerMessage.clear();inspect(id+" locator");capture06(("locator-"+id+".bmp").c_str());
+                for(auto& [key,one]:devices)one.led=lit[key];
+                d.power=call;hardware15.target=kept;
             }
             HardwareView shown;shown.target=home;shown.at=1798549200;swap(shown,hardware15);
             navigate04(8);powerMessage.clear();inspect(id+" inventory reading");
@@ -667,6 +673,47 @@ if(powerMessage!="Verified by readback."||clockGap06(snapshot06.rows.at(0).info)
         if(page11()!=13||powerMessage.find("settings request")==string::npos)return 202;
         hold.set_value({});work06={};press(4);
         if(powerPanel||dash11::painted!=4)return 202;
+        // 指示定位燈頁直接切換燈號，結果寫入稽核並反映在清單。
+        press(16);
+        if(page11()!=16||section!=9||dash11::painted!=16||lv_obj_is_hidden(dash11::rail))return 409;
+        {
+            auto t=targets.front();
+            auto labels=[](const string& text){
+                int n=0;
+                for(uint32_t i=0;i<lv_obj_get_child_count(listBox06);i++){
+                    auto o=lv_obj_get_child(listBox06,int(i));
+                    if(lv_obj_check_type(o,&lv_label_class)&&lv_label_get_text(o)==text)n++;
+                }
+                return n;
+            };
+            auto push=[&](const string& state){
+                int row=0;
+                for(auto& item:managed04()){if(item.uuid==t.uuid)break;if(checkTarget(item).empty())row++;}
+                for(uint32_t i=0;i<lv_obj_get_child_count(listBox06);i++){
+                    auto o=lv_obj_get_child(listBox06,int(i));
+                    if(lv_obj_check_type(o,&lv_label_class)||!lv_obj_get_child_count(o))continue;
+                    if(string(lv_label_get_text(lv_obj_get_child(o,0)))==tr(state)&&!row--){lv_obj_send_event(o,LV_EVENT_CLICKED,nullptr);return true;}
+                }
+                return false;
+            };
+            for(string state:{"Off","Blinking","Lit"}){
+                if(!push(state)||!ledWork.valid()||ledTarget.uuid!=t.uuid)return 410;
+                render04();
+                if(labels(tr("Sending..."))!=1)return 410;
+                ledWork.wait();pollLed();render04();
+                if(devices.at(t.uuid).led!=state||labels(tr(state))<1||powerMessage.find(tr("Indicator LED updated."))==string::npos)return 410;
+                auto log=powerLogs(0).at(0);
+                if(find(log.begin(),log.end(),"Indicator LED "+state)==log.end())return 411;
+            }
+            // 沒有登入時不提供按鈕，也不顯示先前的燈號。
+            map<string,PowerCall> calls;
+            for(auto& [id,d]:devices){calls[id]=d.power;d.power={};}
+            render04();
+            bool offered=push("Off")||labels(tr("Lit"))||labels(tr("Unknown"));
+            for(auto& [id,d]:devices)d.power=calls[id];
+            render04();
+            if(offered||ledWork.valid())return 411;
+        }
         // 遠端主控台在頁內選裝置，讀取期間不能離開。
         press(7);
         if(page11()!=7||section!=7||dash11::painted!=7||lv_obj_is_hidden(dash11::rail)||!remotePanel.configurationTarget.uuid.empty())return 280;
@@ -730,6 +777,30 @@ if(powerMessage!="Verified by readback."||clockGap06(snapshot06.rows.at(0).info)
             lv_textarea_set_text(passwordInput,labCode().c_str());submit();
             while(pending.valid()){pollLogin();SDL_Delay(5);}
             if(detail||page11()!=7||powerMessage!="Signed in"||!checkTarget(guest).empty())return 345;
+            {
+                // 不在探索結果中的已納管裝置也能登入，成功後補回探索結果。
+                auto kept=report;
+                auto at=[&]{return find_if(report.nodes.begin(),report.nodes.end(),[&](auto& n){return n.uuid==guest.uuid;});};
+                if(at()==report.nodes.end())return 403;
+                auto node=*at();report.nodes.erase(at());
+                if(!checkTarget(guest).empty())return 403; // 只漏掉一次掃描時不略過
+                owner.power={};signIn04(guest);
+                lv_textarea_set_text(userInput,"operator");lv_textarea_set_text(passwordInput,labCode().c_str());submit();
+                if(!pending.valid())return 403;
+                while(pending.valid()){pollLogin();SDL_Delay(5);}
+                if(detail||powerMessage!="Signed in"||at()==report.nodes.end()||at()->endpoint!=guest.endpoint||!checkTarget(guest).empty())return 403;
+                // 掃描發現不同身分、不同位址或憑證未確認時，仍然略過且不能登入。
+                for(int i=0;i<3;i++){
+                    report=kept;report.nodes.erase(at());
+                    auto other=node;
+                    if(i==0)other.uuid="00000000-0000-0000-0000-000000000001";
+                    if(i==1)other.endpoint="127.0.0.1:18450";
+                    if(i<2)report.nodes.push_back(other);else report.issues.push_back({guest.endpoint,{},""});
+                    if(checkTarget(guest)!="Skipped: not discovered"||(i<2&&canCheck(node)))return 404;
+                }
+                report=kept;
+                if(canCheck(node)||inScope({guest.uuid,"","192.0.2.9",false}))return 404; // 已在清單中時照原本的流程
+            }
             render04();lv_timer_handler(); // 關閉的登入畫面在計時器中刪除
             // 唯讀偵測：各台回報方式不同，沒有權限或沒有提供時分開顯示。
             size_t logs=powerLogs(0).size();auto last=powerLogs(0)[0];
@@ -838,10 +909,10 @@ if(powerMessage!="Verified by readback."||clockGap06(snapshot06.rows.at(0).info)
             for(int step=0;step<(sensors?4:3);step++){
                 owner.power={};o=find();
                 if(!o)return 349;
-                // 最後一個是登入按鈕。只有儀表板有按鈕，其他清單為韌體版本。
+                // 最後一個是登入按鈕。監控沒有按鈕，顯示韌體版本。
                 auto last=lv_obj_get_child(o,-1);
                 const bool plain=lv_obj_check_type(last,&lv_label_class);
-                if(plain==(view==dash11::Home)||(plain&&string(lv_label_get_text(last))!=owner.firmware))return 349;
+                if(plain!=(view==dash11::Monitoring)||(plain&&string(lv_label_get_text(last))!=owner.firmware))return 349;
                 if(step==1&&!plain)o=last;
                 lv_obj_send_event(o,LV_EVENT_CLICKED,nullptr);
                 if(monitor||!detail||formCovered()||selected.uuid!=guest.uuid||returnPage!=4)return 349;

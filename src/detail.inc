@@ -13,7 +13,7 @@ string shownName(const Node& n){
     return name==customNames.end()?n.name:name->second;
 }
 bool managedOnly=false,confirmRemove=false;
-lv_obj_t *detail=nullptr,*profileInput,*userInput,*passwordInput,*note,*saveSwitch,*submitBtn,*summary,*listBtn,*nameLabel,*renameBtn,*ledBtn,*trustBtn,*removeBtn;
+lv_obj_t *detail=nullptr,*profileInput,*userInput,*passwordInput,*note,*saveSwitch,*submitBtn,*summary,*listBtn,*nameLabel,*renameBtn,*ledBtn,*trustBtn,*certBtn,*removeBtn;
 lv_group_t* inputs;
 future<Device> pending;
 void draw();
@@ -130,6 +130,20 @@ void refreshSaved(){
 void resetSave(){
     resetPasswordSwitch(saveSwitch);
 }
+bool inScope(const Node& n){
+    if(scope.lab)return regex_match(n.endpoint,regex(R"(127\.0\.0\.[12]:184(4[1-9]|50))"));
+    try{
+        auto ip=parseScope(n.endpoint+"/32").first;
+        return ip>=scope.first&&ip-scope.first<scope.count;
+    }catch(...){return false;}
+}
+// 掃描尚未完成，或 BMC 當下沒有回應時，已納管裝置不在探索結果中，仍可登入。
+// 登入會先核對憑證與 UUID 才送出密碼。群組受限的帳號仍須在掃描範圍內。
+bool canCheck(const Node& n){
+    auto it=devices.find(n.uuid);
+    return it!=devices.end()&&it->second.node.endpoint==n.endpoint&&(inScope(n)||(!scope.lab&&access09::user.global()))&&
+        none_of(report.nodes.begin(),report.nodes.end(),[&](auto& x){return x.uuid==n.uuid||x.endpoint==n.endpoint;});
+}
 void submit(bool save=false){
     if(pending.valid()) return;
     auto found=find_if(report.nodes.begin(),report.nodes.end(),[](const Node& n){
@@ -140,10 +154,12 @@ void submit(bool save=false){
             lv_label_set_text(note,tr("Confirm the certificate in Discovery before signing in.").c_str());
             return;
         }
-        notice("This endpoint is outside the current discovery results. Rediscover before signing in.");
-        return;
+        if(!canCheck(selected)){
+            notice("This endpoint is outside the current discovery results. Rediscover before signing in.");
+            return;
+        }
     }
-    auto node=selected;node.name=found->name; // 儲存目前回報的名稱，自訂名稱另外保存
+    auto node=selected;node.name=found==report.nodes.end()?devices.at(selected.uuid).node.name:found->name; // 儲存目前回報的名稱，自訂名稱另外保存
     if(!permitted09('m',selected.uuid)||((save||!*lv_textarea_get_text(passwordInput))&&!permitted09('s',selected.uuid))){
         notice("Access denied. Operators must enter a one-time password.");return;
     }
@@ -213,6 +229,9 @@ void pollLogin(){
     try{
         auto d=pending.get();
         if(!permitted09('m',d.node.uuid))throw runtime_error("Login access revoked");
+        // 登入已核對身分，補回探索結果。
+        if(none_of(report.nodes.begin(),report.nodes.end(),[&](auto& x){return x.uuid==d.node.uuid||x.endpoint==d.node.endpoint;}))
+            report.nodes.push_back(d.node);
         storeDevice(d);
         if(devices.count(d.node.uuid))d.alias=devices.at(d.node.uuid).alias;
         else if(customNames.count(d.node.uuid))d.alias=customNames.at(d.node.uuid); // 沿用納管前的命名
@@ -226,7 +245,13 @@ void pollLogin(){
         if(toSensors){toSensors=false;fromList=true;openSensors();} // 返回時回到監控清單
         else if(resumeSensors)openSensors();
         else if(returnPage){closeDetail();powerMessage="Signed in";return;}
-    }catch(const exception& e){notice(e.what());}
+    }catch(const exception& e){
+        notice(e.what());
+        // 立即列入待確認，不必等下一次掃描。
+        if(e.what()==certificateChanged&&!active&&!recheckWork.valid()&&
+           none_of(report.nodes.begin(),report.nodes.end(),[](auto& x){return x.endpoint==selected.endpoint;}))
+            recheckWork=async(launch::async,recheck,selected.endpoint,scope.lab,selected.announced);
+    }
     refreshSaved();
 }
 // 自訂名稱寫入稽核紀錄，不會傳給裝置。
@@ -250,6 +275,25 @@ string checkTarget(const Target&);
 future<PowerResult> ledWork;
 Target ledTarget;
 string ledWanted;
+void showLed16(const string&);
+void ledSay(const string& text){
+    if(detail&&selected.uuid==ledTarget.uuid)lv_label_set_text(note,text.c_str());
+    showLed16(text);
+}
+// 檢查權限與登入後送出，燈號頁與裝置詳情共用。
+void sendLed(const Target& t,const string& wanted){
+    ledTarget=t;ledWanted=wanted;
+    string blocked;
+    try{
+        blocked=permitted09('p',t.uuid)?checkTarget(t):"Skipped: access denied";
+        logPower(0,t,"Indicator LED "+wanted,blocked.empty()?"Dispatching":blocked);
+        if(blocked.empty()){
+            ledWork=async(launch::async,devices.at(t.uuid).indicate,wanted);
+            ledSay(tr("Setting the indicator LED..."));
+        }
+    }catch(const exception& e){blocked=e.what();}
+    if(!blocked.empty())ledSay(ledMessage(blocked));
+}
 void openLed(){
     if(pending.valid()||ledWork.valid()||!devices.count(selected.uuid))return;
     auto& d=devices.at(selected.uuid);
@@ -262,17 +306,7 @@ void openLed(){
 void pollLed(){
     auto wanted=ledDialog::poll();
     if(!wanted.empty()&&!ledWork.valid()){
-        ledWanted=wanted;
-        string blocked;
-        try{
-            blocked=permitted09('p',ledTarget.uuid)?checkTarget(ledTarget):"Skipped: access denied";
-            logPower(0,ledTarget,"Indicator LED "+wanted,blocked.empty()?"Dispatching":blocked);
-            if(blocked.empty()){
-                ledWork=async(launch::async,devices.at(ledTarget.uuid).indicate,wanted);
-                lv_label_set_text(note,tr("Setting the indicator LED...").c_str());
-            }
-        }catch(const exception& e){blocked=e.what();}
-        if(!blocked.empty())lv_label_set_text(note,ledMessage(blocked).c_str());
+        sendLed(Target(ledTarget),wanted);
         return;
     }
     if(!ledWork.valid()||ledWork.wait_for(chrono::seconds(0))!=future_status::ready)return;
@@ -283,7 +317,25 @@ void pollLed(){
     auto text=ledMessage(result.result);
     try{logPower(0,ledTarget,"Indicator LED "+ledWanted,result.result);}
     catch(const exception& e){text+="   /   "+string(e.what());}
-    if(detail&&selected.uuid==ledTarget.uuid)lv_label_set_text(note,text.c_str());
+    ledSay(text);
+}
+// 檢視憑證只完成 TLS 交握，不送出帳號、密碼或 HTTP 請求，也不變更確認紀錄。
+future<CertInfo> certWork;
+string certEndpoint;
+void viewCert(){
+    if(pending.valid()||certWork.valid())return;
+    certEndpoint=selected.endpoint;
+    certWork=async(launch::async,[endpoint=certEndpoint]{return trust::inspect(endpoint);});
+    lv_label_set_text(note,tr("Reading the certificate...").c_str());
+}
+void pollCert(){
+    if(!certWork.valid()||certWork.wait_for(chrono::seconds(0))!=future_status::ready)return;
+    CertInfo live;
+    try{live=certWork.get();}catch(...){}
+    // 讀取期間離開或換了裝置時不再顯示。
+    if(!detail||selected.endpoint!=certEndpoint)return;
+    if(lv_label_get_text(note)==tr("Reading the certificate..."))lv_label_set_text(note,"");
+    trustDialog::openView(certEndpoint,live,trust::find(certEndpoint));
 }
 void openDetail(Node n){
     if(detail) return;
@@ -294,6 +346,7 @@ void openDetail(Node n){
     button(detail,1010,40,210,"Sensors & history",[](lv_event_t*){fromList=false;openSensors();},true);
     if(devices.count(n.uuid)&&access09::user.can('c'))
         button(detail,736,40,250,"Configuration",[](lv_event_t*){configure113();});
+    certBtn=lv_obj_get_parent(button(detail,474,40,250,"View certificate",[](lv_event_t*){viewCert();}));
     nameLabel=label(detail,60,120,n.name,ink,28);
     lv_label_set_long_mode(nameLabel,LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_size(nameLabel,920,lv_font_get_line_height(lang10::font(28)));

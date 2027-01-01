@@ -65,7 +65,7 @@ void controllerRows(lv_obj_t* parent,const Device* d,const string& power,bool li
     statusTile(parent,28,"Health",tr(health),hue(health=="Normal"?"OK":health),
         health=="Normal"?LV_SYMBOL_OK:health=="Unknown"?LV_SYMBOL_MINUS:LV_SYMBOL_WARNING);
     bool known=!power.empty();
-    statusTile(parent,193,"Host power",known?tr(power):absent(live),!known&&!live?0xffc467:!known||!live?muted:power=="On"?teal:ink,
+    statusTile(parent,193,"Host power",known?tr(power):absent(live),!known&&!live?0xffc467:!known||!live?muted:powerTint(power),
         LV_SYMBOL_POWER);
     ledTile(parent,358,d->led,live);
     int y=fieldGroup(parent,122,"BMC",{{"Manager type",d->manager.type},{"Manager name",d->manager.name},

@@ -84,15 +84,26 @@ void resetQuery112(){
     lv_dropdown_set_selected(group112,0);lv_dropdown_set_selected(health112,0);
     change112();
 }
+// 監控頁的篩選條件，離開頁面後仍保留。
+struct Watch {
+    string term,device,group;
+    int state=0,power=0;
+};
+Watch watch;
+extern lv_obj_t* watchTerm;
+// 目前頁面的搜尋欄，沒有搜尋欄時為空。
+lv_obj_t* field112(){return view==InventoryView?search112:view==Monitoring?watchTerm:nullptr;}
 void clearSearch112(){
-    lv_textarea_set_text(search112,"");
+    lv_textarea_set_text(field112(),"");
     // With a length limit LVGL emits changes per inserted character, none for empty text.
-    query112.term.clear();change112();
+    if(view==Monitoring){watch.term.clear();page=0;update112=true;}
+    else{query112.term.clear();change112();}
 }
 void key112(const SDL_Event& e){
     if(view==Scan){rangeKey(e);return;}
-    if(view!=InventoryView||!typing112)return;
-    editKey(search112,e);
+    auto field=field112();
+    if(!field||!typing112)return;
+    editKey(field,e);
     if(e.type!=SDL_KEYDOWN)return;
     switch(e.key.keysym.sym){
         case SDLK_RETURN:typing112=false;break;
@@ -142,7 +153,7 @@ void toolsCreate112(){
     lv_dropdown_set_options(health112,health.c_str());
     reset112=button(tools112,869,4,131,"Reset",[](lv_event_t*){resetQuery112();});
 }
-void groupOptions112(const vector<Summary>& all){
+vector<string> folderList112(const vector<Summary>& all){
     vector<string> options{""};
     for(auto& r:all){
         if(!access09::pathOK(r.group))continue;
@@ -156,6 +167,10 @@ void groupOptions112(const vector<Summary>& all){
     }
     sort(options.begin(),options.end());
     options.erase(unique(options.begin(),options.end()),options.end());
+    return options;
+}
+void groupOptions112(const vector<Summary>& all){
+    auto options=folderList112(all);
     if(options!=folders){
         folders=move(options);string text=tr("All groups");
         for(size_t i=1;i<folders.size();i++)text+="\n"+folders[i];

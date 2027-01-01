@@ -1,4 +1,6 @@
 constexpr int ink=0xe8f1fb, muted=0x99adc5, teal=0x46e0bf, panel=0x132338;
+// 主機電源的顏色，各頁一致。關閉使用橘黃色，未知或轉換中為灰色。
+int powerTint(const std::string& state){return state=="On"?teal:state=="Off"?0xffc467:muted;}
 
 lv_obj_t* box(lv_obj_t* p,int x,int y,int w,int h,int bg,int radius=10){
     auto o=lv_obj_create(p);
@@ -149,6 +151,17 @@ bool loginKey(lv_obj_t* field,const SDL_Event& e,decltype(&SDL_GetClipboardText)
         case SDLK_KP_ENTER:case SDLK_RETURN:return !e.key.repeat;
     }
     return false;
+}
+// 依實際寬度截短文字。
+string fit05(string s,int width){
+    lv_point_t size;
+    for(size_t n=lang10::length(s);n;n--){
+        auto part=lang10::clip(s,n);
+        if(part!=s)part+="...";
+        lv_text_get_size(&size,part.c_str(),lang10::font(14),0,0,LV_COORD_MAX,LV_TEXT_FLAG_NONE);
+        if(size.x<=width)return part;
+    }
+    return "";
 }
 // 一般文字欄位的編輯按鍵。Enter、Esc 與清空由各畫面自行處理。
 void editKey(lv_obj_t* field,const SDL_Event& e){

@@ -152,6 +152,15 @@ def capabilities(server):
         values=['On','GracefulShutdown','GracefulRestart']
     return values
 
+def options(*names):return {'Value':[{'ValueName':name,'ValueDisplayName':f'Shown {name}'} for name in names]}
+mixed_values={'Level':3,'Switch':False,'FlagText':'false','NumberText':'3','NoType':'B','NoTypeNumber':5,'Marks':'x8 (Gen5): 50%','Named':False,
+    'Bare':0,'Blank':'','Strange':3.5,'Alone':True,'Wide':'\u6a5f'}
+mixed_rules={'Level':{'Type':'Enumeration',**options('0','3','6')},'Switch':{'Type':'Enumeration',**options(True,False)},
+    'FlagText':{'Type':'Boolean'},'NumberText':{'Type':'Integer','LowerBound':0,'UpperBound':9},'NoType':options('A','B'),
+    'NoTypeNumber':{'LowerBound':1,'UpperBound':9},'Marks':{'Type':'Enumeration',**options('x8 (Gen5): 50%','Off')},
+    'Named':{'Type':'Enumeration',**options('Legacy','UEFI')},'Bare':{'Type':'Enumeration'},'Blank':{'Type':'Enumeration',**options('A','B')},
+    'Strange':{'Type':'Integer','LowerBound':1,'UpperBound':9},'Alone':{},'Wide':{'Type':'Enumeration',**options('\u6a5f')}}
+
 def bmc_resets(server):
     """第 2 台的 BMC 只提供強制重新啟動。"""
     return ['ForceRestart'] if server.server_port-cfg['base']==2 else ['GracefulRestart']
@@ -530,6 +539,10 @@ class Service(http.server.BaseHTTPRequestHandler):
         if n==5 and self.path==bios:return {'Attributes':{},'AttributeRegistry':'LabBios'}
         if n==3 and self.path==bios:return {'Attributes':{'BootMode':'UEFI','Retry':3,'AdminPassword':'hidden-value'}}
         if n!=2:return None
+        if Path('mixed.txt').exists():
+            if self.path==bios:return {'Attributes':mixed_values,'AttributeRegistry':'Mixed','@Redfish.Settings':{'SettingsObject':{'@odata.id':bios+'/SD'}}}
+            if self.path==bios+'/SD':return {'Attributes':{key:v for key,v in self.server.config['pending'].items() if key in mixed_values}}
+            if self.path==registry+'/Mixed':return {'RegistryEntries':{'Attributes':[{'AttributeName':key,'ReadOnly':False,**rule} for key,rule in mixed_rules.items()]}}
         values={'ACPI001':'ACPI001Enabled','Retry':3,'Quiet':True,'Secret':'hidden-value','Loose':4,'Note':'Memo','Fixed':False,'Plain':'A','Tag':'TAG-1','Code':'AB12','Odd':'x','UserPassword':'hidden-value','Internal':'x','Extra':'Raw'}
         file=registry+'/LabRegistry.1.0.0.json'
         if self.path==bios:return {'Attributes':values,'AttributeRegistry':'LabRegistry','@Redfish.Settings':{'SettingsObject':{'@odata.id':bios+'/SD'}}}
@@ -654,6 +667,7 @@ class Service(http.server.BaseHTTPRequestHandler):
                 key,value=next(iter(payload['Attributes'].items()))
                 # 型別不符時拒絕，數字和布林值不能以文字送出。
                 kind={'ACPI001':str,'Retry':int,'Quiet':bool,'Tag':str,'Code':str,'UserPassword':str}.get(key)
+                if Path('mixed.txt').exists():kind=type(mixed_values.get(key))
                 if type(value) is not kind:return self.denied(400,'PropertyValueTypeError')
                 flag=Path('deny.txt')
                 if flag.exists() and flag.read_text()=='value':

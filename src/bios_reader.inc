@@ -17,6 +17,22 @@ bool biosWhole(cJSON* v,long long& out){
     out=static_cast<long long>(v->valuedouble);
     return true;
 }
+// 以文字表示的整數，不接受多餘的零或符號。
+bool biosDigits(const string& s,long long& out){
+    static const regex whole("0|-?[1-9][0-9]{0,14}");
+    if(!regex_match(s,whole))return false;
+    out=stoll(s);
+    return true;
+}
+// 開關值的大小寫隨 BMC 而異，回傳相同寫法的兩個值。不是開關值時回傳空白。
+vector<string> biosFlags(const string& s){
+    for(const vector<string>& pair:{vector<string>{"True","False"},{"true","false"},{"TRUE","FALSE"}})
+        if(s==pair[0]||s==pair[1])return pair;
+    return {};
+}
+const char* biosKind(cJSON* v){
+    return cJSON_IsBool(v)?"boolean":cJSON_IsNumber(v)?"number":cJSON_IsString(v)?*v->valuestring?"text":"empty text":"other";
+}
 // 說明資料可能直接放在 Registries 的成員中，或由 Location 指向另一個檔案。優先使用英文版本。
 Json biosFile(Client& c,Json doc){
     if(prop06(doc.get(),"RegistryEntries"))return doc;
@@ -113,6 +129,7 @@ Config06 readBios06(Client& c){
             if(cJSON_IsString(name))changeable.insert(name->valuestring);
     }
     map<string,int> locked;
+    map<string,pair<int,string>> odd; // 格式不符的組合，記下數量與一個例子供事後判斷
     auto add=[&](const string& key,cJSON* attr){
         auto value=prop06(values,key.c_str());
         // 密碼可能沒有列在目前值中。
@@ -125,6 +142,14 @@ Config06 readBios06(Client& c){
         static const regex hiddenName("password",regex::icase);
         if((type=="String"||!attr)&&(regex_search(key,hiddenName)||regex_search(r.title,hiddenName)))type="Password";
         if(type=="Password")r.current=r.pending="";
+        // 說明檔沒寫類型或類型與內容對不上時，只在列出選項或上下限的情況下推斷。
+        const auto declared=type;
+        auto options=prop06(attr,"Value");
+        long long bound=0,whole=0;
+        const bool ranged=biosWhole(prop06(attr,"LowerBound"),bound)&&biosWhole(prop06(attr,"UpperBound"),bound);
+        static const set<string> types={"Enumeration","String","Integer","Boolean","Password"};
+        if(attr&&!cJSON_GetArraySize(options)&&ranged&&cJSON_IsNumber(value)&&(type=="Enumeration"||!types.count(type)))type="Integer";
+        else if(attr&&cJSON_GetArraySize(options)&&!types.count(type))type="Enumeration";
         auto on=[&](const char* flag){return cJSON_IsTrue(prop06(attr,flag));};
         if(!attr)r.why="Not listed";
         else if(on("ReadOnly")||on("GrayOut")||on("Immutable"))r.why="Locked";
@@ -144,41 +169,73 @@ Config06 readBios06(Client& c){
             }
         }
         else if(!cJSON_IsFalse(prop06(attr,"ReadOnly")))r.why="Unmarked";
-        else if(!regex_match(key,regex("[A-Za-z0-9_.-]+")))r.why="Unsupported";
+        else if(!regex_match(key,regex("[A-Za-z0-9_.-]+")))r.why="Symbols";
+        else if(cJSON_IsString(value)&&!*value->valuestring&&type!="String")r.why="Empty value";
         else if(type=="String"){
             // 需有長度上限才能檢查。格式規則無法安全比對時維持唯讀。
             long long least=0;
             auto rule=prop06(attr,"ValueExpression");
             r.pattern=cJSON_IsString(rule)?rule->valuestring:"";
             if(!biosWhole(prop06(attr,"MaxLength"),r.high)||r.high<1)r.why="No length";
-            else if(!cJSON_IsString(value)||strlen(value->valuestring)>size_t(textLimit06)||(!r.pattern.empty()&&!safePattern06(r.pattern)))r.why="Unsupported";
+            else if(!cJSON_IsString(value))r.why="Wrong format";
+            else if(strlen(value->valuestring)>size_t(textLimit06))r.why="Too long";
+            else if(!r.pattern.empty()&&!safePattern06(r.pattern))r.why="Complex rule";
             else{
                 r.low=biosWhole(prop06(attr,"MinLength"),least)?max(1LL,least):1;
                 r.high=min(r.high,(long long)textLimit06);
-                if(r.low>r.high)r.why="Unsupported";
+                if(r.low>r.high)r.why="No length";
                 else r.text=writable;
             }
         }
         else if(type=="Integer"){
             long long now=0,step=0;
             auto low=prop06(attr,"LowerBound"),high=prop06(attr,"UpperBound");
-            if(!biosWhole(value,now))r.why="Unsupported";
+            const bool quoted=cJSON_IsString(value)&&biosDigits(value->valuestring,now);
+            if(!quoted&&!biosWhole(value,now))r.why="Wrong format";
             else if(!biosWhole(low,r.low)||!biosWhole(high,r.high)||r.low>=r.high)r.why="No range";
             else{
                 if(biosWhole(prop06(attr,"ScalarIncrement"),step)&&step>0)r.step=step;
                 r.number=writable;
+                if(quoted)r.wire="text";
             }
-        }else if(type=="Boolean"&&cJSON_IsBool(value)){
-            r.logical=true;
-            if(writable)r.choices={"True","False"};
-        }
+        }else if(type=="Boolean"){
+            r.logical=cJSON_IsBool(value);
+            auto pair=r.logical||cJSON_IsString(value)?biosFlags(biosText(value)):vector<string>{};
+            if(pair.empty())r.why="Wrong format";
+            else if(writable)r.choices=pair;
+        }else if(type!="Enumeration")r.why="Unknown type";
         if(!value&&!r.secret)return;
-        bool open=writable&&r.why.empty()&&type=="Enumeration"&&cJSON_IsString(value)&&!r.current.empty();
+        // 選項的目前值可能是開關值或數字，選項名稱則常以文字列出。
+        const bool pick=r.why.empty()&&type=="Enumeration",flag=cJSON_IsBool(value),digits=biosWhole(value,whole);
+        static const regex printable("[ -~]{1,100}");
+        bool symbols=false;
         cJSON* v=nullptr;
-        cJSON_ArrayForEach(v,prop06(attr,"Value")){
-            auto name=field(v,"ValueName"),shown=biosText(prop06(v,"ValueDisplayName"));
+        cJSON_ArrayForEach(v,options){
+            auto name=biosText(prop06(v,"ValueName")),shown=biosText(prop06(v,"ValueDisplayName"));
+            if(flag){auto pair=biosFlags(name);if(!pair.empty())name=name==pair[0]?"True":"False";}
             if(!name.empty()&&!shown.empty()&&shown!=name)r.labels[name]=shown;
-            if(open&&regex_match(name,regex("[A-Za-z0-9_ .+/-]{1,60}")))r.choices.push_back(name);
+            if(!pick||name.empty())continue;
+            long long n=0;
+            if(flag?biosFlags(name).empty():digits?!biosDigits(name,n):!cJSON_IsString(value))continue;
+            if(!regex_match(name,printable))symbols=true;
+            else if(find(r.choices.begin(),r.choices.end(),name)==r.choices.end())r.choices.push_back(name);
+        }
+        if(pick){
+            // 型別或類型是推斷的，目前值也要在選項中才確定對得上。
+            const bool sure=cJSON_IsString(value)&&declared==type;
+            if(!sure&&(r.choices.size()<2||find(r.choices.begin(),r.choices.end(),r.current)==r.choices.end()))r.choices.clear();
+            if(r.choices.empty())r.why=!cJSON_GetArraySize(options)?"No options":symbols?"Symbols":"Wrong format";
+            else if(!writable)r.choices.clear();
+            else{r.logical=flag;if(digits)r.wire="number";}
+        }
+        static const set<string> unclear={"Wrong format","No options","Unknown type","Symbols","Empty value"};
+        if(attr&&unclear.count(r.why)){
+            auto& group=odd[(declared.empty()?"no type":declared)+" as "+biosKind(value)+" ("+r.why+")"];
+            if(!group.first++){
+                group.second=key+(cJSON_IsBool(value)||cJSON_IsNumber(value)?"="+r.current:"");
+                int n=0;
+                cJSON_ArrayForEach(v,options)if(n++<3)group.second+=(n==1?" of ":"|")+biosText(prop06(v,"ValueName")).substr(0,24);
+            }
         }
         if(editable06(r)){editable=true;r.why.clear();}
         else if(r.why.empty())r.why="Unsupported";
@@ -199,6 +256,15 @@ Config06 readBios06(Client& c){
         int count=0;string text;
         for(auto& [why,n]:locked){count+=n;text+=(text.empty()?"":", ")+why+" "+to_string(n);}
         out.note="editable "+to_string(out.rows.size()-count)+" of "+to_string(out.rows.size())+", read only: "+text;
+        // 稽核以逗號、斜線與分號分段，例子中的這些符號改為空白。
+        text.clear();int groups=0;
+        for(auto& [kind,found]:odd){
+            if(groups++==8)break;
+            auto sample=found.second;
+            for(char& ch:sample)if(ch==','||ch=='/'||ch==';'||static_cast<unsigned char>(ch)<32)ch=' ';
+            text+=(text.empty()?"":"; ")+kind+" "+to_string(found.first)+" ["+sample+"]";
+        }
+        if(!text.empty())out.note+=", details: "+text;
     }
     return out;
 }

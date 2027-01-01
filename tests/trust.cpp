@@ -27,6 +27,11 @@ int main(int argc,char** argv){
             if(signedIn!=expected)throw runtime_error("Unexpected sign-in result");
         }else if(mode=="issue"){
             auto c=untrusted(endpoint);
+            // 憑證未確認時不送出密碼，並說明原因。
+            string why;
+            try{authenticate(Node{"00000000-0000-0000-0000-000000000001","Lab",endpoint,false},false,"Trust","operator","unused",false);}
+            catch(const exception& e){why=e.what();}
+            if(why!=certificateChanged)throw runtime_error("Wrong reason: "+why);
             // 重新檢查與確認憑證後，都保留先前的 SSDP 結果。
             for(bool announced:{true,false}){
                 auto r=recheck(endpoint,false,announced);

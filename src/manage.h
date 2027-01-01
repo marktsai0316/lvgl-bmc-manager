@@ -75,6 +75,7 @@ void forgetName(const std::string& uuid);
 void closeInventory();
 void snapshot09(const std::string& path);
 void restore09(const std::string& path);
+inline const std::string certificateChanged="The certificate is not confirmed or has changed. Confirm it in Discovery.";
 Device authenticate(Node node,bool lab,std::string profile,std::string user,std::string password,bool remember);
 bool verifyRoot(const Node&,bool);
 // 空字串表示身分相符。身分或憑證不符時為 "identity or TLS"，其他為連線原因。

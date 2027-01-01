@@ -52,8 +52,8 @@ def check_texts():
         'Accepted, but the role or state differs. Reload and check.','BIOS   /   ','DHCP   ','Remote ','HTTP 4','HTTP 401','HTTP 404','Once ','Unknown: ','Verified: ','Skipped: unsupported','Skipped: identity or TLS','Skipped: preflight failed','Skipped: state changed','Skipped: permanent override','Skipped: already set','Accepted: not verified','Boot once ','Unknown: worker error','Rejected: HTTP 400','HTTP 405','HTTP 501','HTTP 412',
         'SSE   ','Add ','Delete ','Firmware ','Failed: version is ','Unknown: closed before the version was checked','Skipped: access denied','Indicator LED ','SSDP + HTTPS','Every ','Last ','Stopped: Live turned off','Redfish   /   ','Preferences saved'}
     missing=[]
-    for name in ('config_ui.inc','config_json.inc','config_entry.inc','account_ui.inc','account_rules.h','account_redfish.inc','config_reader.inc','bios_reader.inc','time_redfish.inc','time_values.h','remote_ui.inc','remote_reader.inc','remote_support.inc','boot_redfish.inc','hardware_ui.inc',
-        'event_ui.inc','power_ui.inc','firmware_ui.inc','firmware_install_ui.inc','detail.inc','monitor.inc','dashboard.inc','query112.inc','settings_runtime.inc','overview.inc'):
+    for name in ('config_ui.inc','config_json.inc','config_entry.inc','account_ui.inc','account_rules.h','account_redfish.inc','config_reader.inc','bios_reader.inc','time_redfish.inc','time_values.h','remote_ui.inc','remote_reader.inc','remote_support.inc','boot_redfish.inc','hardware_ui.inc','led_page.inc',
+        'event_ui.inc','power_ui.inc','firmware_ui.inc','firmware_install_ui.inc','detail.inc','monitor.inc','dashboard.inc','query112.inc','watch_filter.inc','settings_runtime.inc','overview.inc'):
         for text in re.findall(r'"((?:[^"\\]|\\.)*)"',(root/'src'/name).read_text(encoding='utf-8')):
             if re.match(r'[A-Z][A-Za-z]*[ ,.:]',text) and text not in words and text not in internal:missing.append(name+': '+text)
     assert not missing,missing
@@ -130,7 +130,7 @@ with tempfile.TemporaryDirectory() as d:
             (original/"power.bmp").write_bytes(Path("power.bmp").read_bytes())
             for name in ("events","events-long","events-detail","events-scroll","events-clear","events-top","events-menu","events-device","events-quiet"):
                 (original/(name+".bmp")).write_bytes(Path(name+".bmp").read_bytes())
-            for kind in ("config","power","remote","schedules","inventory","event","events","groups","audit","firmware","lang","light"):
+            for kind in ("config","power","remote","schedules","inventory","locator","event","events","groups","audit","firmware","lang","light"):
                 for item in Path(".").glob(kind+"-*.bmp"):(original/item.name).write_bytes(item.read_bytes())
             for name in ("settings","review","accounts","accounts-list","account-add","account-problem","account-delete","network","time","time-review","time-done","firmware-devices","firmware-support","install-review","install-progress","install-signin","install-done","audit","audit-folded","firmware-library","config-devices","groups-list","groups-empty","groups-hint","monitoring-groups","groups-added","groups","power-list","inventory"):
                 (original/(name+".bmp")).write_bytes(Path(name+".bmp").read_bytes())

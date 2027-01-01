@@ -50,19 +50,21 @@ void renderSupport07(){
     auto& v=support07;
     auto it=devices.find(v.target.uuid);
     if(it==devices.end()||it->second.node.endpoint!=v.target.endpoint||!permitted09('f',v.target.uuid)){
-        label(p,22,112,"Firmware update support",ink,20);
-        if(scope.lab)act(818,100,160,"Lab packages",[]{leave07();support07.open=false;});
-        label(p,22,165,"DEVICE",muted);label(p,340,165,"SESSION",muted);
+        if(scope.lab)act(840,34,160,"Lab packages",[]{leave07();support07.open=false;});
+        label(p,22,165,"DEVICE",muted);label(p,266,165,"GROUP / TAGS",muted);label(p,450,165,"SESSION",muted);powerHead04(676);
         auto items=managed04();
+        filterList05(items);
         scrollList06(188,51,int(items.size()),[items](int i,int y){
             const Target t=items[i];y+=4;
             signInRow04(t,y);
-            deviceCell04(host04,22,y+2,300,t.uuid,t.endpoint,t.account);
+            deviceCell04(host04,22,y+2,236,t.uuid,t.endpoint,t.account);
+            groupCell04(266,y,174,t.uuid);
             auto status=checkTarget(t);
-            line04(340,y+11,440,session04(t),status.empty()?teal:muted);
+            sessionCell04(450,y,216,session04(t),status.empty());
+            powerCell04(676,y,108,t,status.empty());
             if(status.empty())act(792,y,186,"Check support",[t]{check07(t);},true);
         });
-        if(devices.empty())label(p,22,211,"Sign in from Discovery first.",teal);
+        if(items.empty())emptyList05();
         return;
     }
     act(0,690,130,"Devices",leave07);

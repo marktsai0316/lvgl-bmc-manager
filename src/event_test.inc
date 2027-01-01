@@ -203,7 +203,7 @@ if(quote05("=example",false)!="\"'=example\"")return 65;
         lv_obj_send_event(lv_obj_get_child(eventBox,0),LV_EVENT_CLICKED,nullptr);
         if(menuOpen05()||openedEvent.empty())return 213;
         powerKey(esc);
-        navigate04(2);render04();if(menus05[0]||menus05[2]||menuOpen05())return 213;
+        navigate04(8);render04();if(menus05[0]||menus05[2]||menuOpen05())return 213;
         navigate04(4);
         assignGroup(id05,old);groups[id05]=old;render04();
         if(eventGroup.size()&&old.group!="Lab/Events")return 214;

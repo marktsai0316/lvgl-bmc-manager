@@ -86,8 +86,14 @@ string checkTarget(const Target& t){
     if(d.node.endpoint!=t.endpoint||d.user!=t.account)return "Skipped: target changed";
     if(installing07(t.uuid))return "Skipped: firmware update in progress";
     if(!d.power)return "Skipped: sign in required";
-    if(none_of(report.nodes.begin(),report.nodes.end(),[&](auto& n){return n.uuid==t.uuid && n.endpoint==t.endpoint;}))
-        return "Skipped: not discovered";
+    // 掃描時偶爾沒有回應的裝置不擋，送出前會再核對憑證與身分。掃描發現身分、位址或憑證不同時才略過。
+    bool listed=false,changed=false;
+    for(auto& n:report.nodes){
+        bool same=n.uuid==t.uuid,here=n.endpoint==t.endpoint;
+        listed|=same&&here;changed|=same!=here;
+    }
+    for(auto& c:report.issues)changed|=c.endpoint==t.endpoint;
+    if(!listed&&changed)return "Skipped: not discovered";
     return "";
 }
 // 關機可能需要一兩分鐘。指令被接受後繼續讀取電源狀態，不佔用佇列。

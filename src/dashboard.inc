@@ -42,10 +42,10 @@ Summary summarize(const Node& n,const string& firmware,const string& power,
 }
 const char* titles[]={"Total devices","Online","Offline","Warning","Critical","Unknown"};
 const int colors[]={ink,0x65e3ac,muted,0xffc467,0xff818a,0xb7c5dc};
-const char* navText[]={"Dashboard","Discovery","Devices","Groups","Monitoring","Power control","Firmware","Remote console","Events","Settings","About","Rack View","Audit","Configuration","Schedules","Inventory"};
-const char* symbols[]={LV_SYMBOL_HOME,LV_SYMBOL_REFRESH,LV_SYMBOL_LIST,LV_SYMBOL_DIRECTORY,LV_SYMBOL_CHARGE,LV_SYMBOL_POWER,LV_SYMBOL_DOWNLOAD,LV_SYMBOL_KEYBOARD,LV_SYMBOL_BELL,LV_SYMBOL_SETTINGS,"i",LV_SYMBOL_BARS,LV_SYMBOL_FILE,LV_SYMBOL_EDIT,LV_SYMBOL_LOOP,LV_SYMBOL_DRIVE};
+const char* navText[]={"Dashboard","Discovery","Devices","Groups","Monitoring","Power control","Firmware","Remote console","Events","Settings","About","Rack View","Audit","Configuration","Schedules","Inventory","Locator LED"};
+const char* symbols[]={LV_SYMBOL_HOME,LV_SYMBOL_REFRESH,LV_SYMBOL_LIST,LV_SYMBOL_DIRECTORY,LV_SYMBOL_CHARGE,LV_SYMBOL_POWER,LV_SYMBOL_DOWNLOAD,LV_SYMBOL_KEYBOARD,LV_SYMBOL_BELL,LV_SYMBOL_SETTINGS,"i",LV_SYMBOL_BARS,LV_SYMBOL_FILE,LV_SYMBOL_EDIT,LV_SYMBOL_LOOP,LV_SYMBOL_DRIVE,LV_SYMBOL_GPS};
 // 側欄由上到下的項目，分成裝置、操作、紀錄與系統四組，組間以細線隔開。
-const int navCount=16,navStep=33,navGap=7,navGroups=4,navOrder[navCount]={0,1,2,3,15,4,5,14,13,7,6,8,12,11,9,10};
+const int navCount=17,navStep=31,navGap=7,navGroups=4,navOrder[navCount]={0,1,2,3,15,4,5,16,14,13,7,6,8,12,11,9,10};
 int navGroup(int i){return i==9||i==10?3:i==8||i==11||i==12?2:i<4||i==15?0:1;}
 bool match(const Summary& r,int i){
     return i==0||(i<3?r.link:r.health)==titles[i];
@@ -72,6 +72,7 @@ void paintNav(){
 void render();
 void cell(lv_obj_t*,int,int,const string&,int);
 #include "query112.inc"
+#include "watch_filter.inc"
 #include "scan_range.inc"
 void go(View v,int which=-1){
     pages[view]=page;
@@ -144,7 +145,14 @@ struct ScanColumns {bool maker;int endpoint,endpointWidth,source,sourceWidth;};
 ScanColumns scanColumns(){return prefs::saved[prefs::Maker]?ScanColumns{true,270,170,670,155}:ScanColumns{false,338,280,628,198};}
 int shownRows(){return view==Home?3:view==Monitoring?8:10;}
 int rowHeight(){return view==Monitoring?51:41;}
-bool menuOpen(){return view==InventoryView&&(lv_dropdown_is_open(group112)||lv_dropdown_is_open(health112));}
+bool menuOpen(){
+    return view==Monitoring?watchOpen():view==InventoryView&&(lv_dropdown_is_open(group112)||lv_dropdown_is_open(health112));
+}
+// 選項較多時，以滾輪捲動展開的選單。
+void scrollMenu(int turns){
+    for(auto o:{group112,health112,watchMenus[0],watchMenus[1],watchMenus[2],watchMenus[3]})
+        if(lv_dropdown_is_open(o))lv_obj_scroll_by_bounded(lv_dropdown_get_list(o),0,turns*60,LV_ANIM_OFF);
+}
 void drawList(){
     lv_obj_clean(tableBox);
     for(int i=0;i<shownRows()&&page+i<int(rows.size());i++){
@@ -193,7 +201,7 @@ void drawList(){
             string fields[]={n.name,n.endpoint,tr(r.power),tr(r.health),r.cpu,r.fan,r.fw,tr(r.state)};
             // 沒有持續讀取的裝置以灰色顯示電源，表示是最後已知狀態。
             bool wide=view==Monitoring;
-            const bool enter=r.signIn&&view==Home; // 只有儀表板放登入按鈕，其他清單點選該列登入
+            const bool enter=r.signIn&&view!=Monitoring; // 儀表板與已納管裝置另有登入按鈕，監控點選該列登入
             const int device=(wide?monitorX[1]-monitorX[0]:columns11[2].x-columns11[0].x)-6;
             cellAt(row,56,wide?6:1,device,n.name,ink);
             cellAt(row,56,wide?25:19,device,n.endpoint+(r.account.empty()?"":" / "+r.account),muted);
@@ -204,7 +212,7 @@ void drawList(){
             }
             auto shade=[&](int j){
                 if(j==7)return r.state=="Ready"?teal:muted;
-                return j==3?hue(r.health=="Normal"?"OK":r.health):j==2&&r.link!="Online"?muted:ink;
+                return j==3?hue(r.health=="Normal"?"OK":r.health):j==2?r.link=="Online"?powerTint(r.power):muted:ink;
             };
             // 連線狀態的原因較長時分成兩行。
             auto stateCell=[&](int x,int y,int width){
@@ -248,6 +256,7 @@ void render(){
     update112=false;
     managedOnly=view!=Scan;
     lv_obj_set_hidden(tools112,view!=InventoryView);
+    lv_obj_set_hidden(watchBar,view!=Monitoring);
     lv_obj_set_hidden(rangeTools,view!=Scan);
     lv_obj_set_width(caption,view==Scan?540:590);
     paintRange();
@@ -279,6 +288,7 @@ void render(){
     }else{
         auto all=snapshot11();
         if(view==InventoryView)groupOptions112(all);
+        if(view==Monitoring)watchOptions(all);
         picked.erase(remove_if(picked.begin(),picked.end(),[&](auto& id){
             return none_of(all.begin(),all.end(),[&](auto& r){return r.node.uuid==id;});
         }),picked.end());
@@ -286,6 +296,7 @@ void render(){
             for(int i=0;i<6;i++)values[i]+=match(r,i);
             last=max(last,r.sampled);
             if(view==InventoryView&&(!match(r,filter)||!satisfies112(r)))continue;
+            if(view==Monitoring&&!watched(r))continue;
             visible.push_back(move(r));
         }
         if(view==InventoryView&&query112.column>=0)sort(visible.begin(),visible.end(),less112);
@@ -322,6 +333,7 @@ void render(){
     string title=tr(view==Scan?"Device nodes":view==Monitoring?"Select a device for sensor history":
         view==InventoryView?titles[filter]:"Managed devices")+"   /   "+to_string(rows.size());
     lv_label_set_text(mode,title.c_str());
+    if(view==Monitoring)lv_label_set_text(caption,title.c_str());
     if(view==InventoryView)lv_label_set_text(caption,(title+"    /    "+scopeName11()).c_str());
     const char* cols[]={"Device","Group / tags","SESSION","Host power","Health","CPU temp","Fan RPM","BMC FW"};
     if(view==Scan){
@@ -423,7 +435,7 @@ void create(){
     }
     environment=box(area,814,40,186,32,0x193d49,16);
     lv_obj_center(label(environment,0,0,lab11()?"Simulator":"Management",teal));
-    toolsCreate112();rangeCreate();
+    toolsCreate112();watchCreate();rangeCreate();
     overview=box(area,0,225,1000,344,0x0a1525,0);
     mode=label(area,0,241,"",ink,20);
     clearBtn=button(area,604,27,106,"Clear",[](lv_event_t*){picked.clear();render();});

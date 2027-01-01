@@ -309,6 +309,24 @@ int main(int argc,char** argv){
                     check(trustDialog::poll()==trustDialog::Cancel&&!trustDialog::shade);
                 }
             }
+            for(int state=0;state<5;state++){
+                // 檢視憑證：相符、沒有確認過、不同、讀不到、讀不到但確認過。只能關閉，文字不互相重疊。
+                const string mark(95,'D'),other(95,'B'),wide(150,'W');
+                const CertInfo live{mark,"a",wide,wide,"Dec 18 16:08:32 2026 GMT","Dec 15 16:08:32 2036 GMT"},none;
+                trustDialog::openView("192.0.2.254",state>2?none:live,state==0?CertInfo{mark,"a"}:state==2||state==4?CertInfo{other,"b"}:none);
+                auto top=trustDialog::shade;lv_obj_update_layout(top);lv_refr_now(display);layout(top);
+                auto card=lv_obj_get_child(top,0);
+                check(!trustDialog::confirmButton&&!trustDialog::removing&&lv_obj_get_height(card)<=height);
+                check(lv_obj_get_y(lv_obj_get_child(card,2))+lv_obj_get_height(lv_obj_get_child(card,2))<=lv_obj_get_y(lv_obj_get_child(card,3)));
+                check(int(lv_obj_get_child_count(card))==(state<3?13:state==4?7:5)+(state==2?2:0));
+                if(argc==2&&string(argv[1])=="--preview"&&width==1440){
+                    auto image=SDL_CreateRGBSurfaceWithFormatFrom(screen,width,height,32,1440*4,SDL_PIXELFORMAT_RGB888);
+                    check(image&&SDL_SaveBMP(image,("trust-view"+to_string(state)+"-"+id+".bmp").c_str())==0);
+                    SDL_FreeSurface(image);
+                }
+                key.key.keysym.sym=SDLK_RETURN;trustDialog::key(key);check(trustDialog::poll()==trustDialog::Waiting);
+                key.key.keysym.sym=SDLK_ESCAPE;trustDialog::key(key);check(trustDialog::poll()==trustDialog::Cancel&&!trustDialog::shade);
+            }
             {
                 // 取消確認的視窗：說明不蓋到指紋，按鈕文字不超出，Enter 不會執行。
                 trustDialog::openRemoval("192.0.2.254",{string(95,'D')});

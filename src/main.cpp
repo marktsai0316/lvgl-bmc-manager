@@ -44,6 +44,7 @@ atomic_bool cancelFlag{false};
 future<Report> job;
 bool rescan=false; // 取消目前的掃描後，以新範圍重新開始
 Report report;
+future<Report> recheckWork; // 取消確認或登入時發現憑證不符後，重新檢查該端點
 bool active=false, finished=false;
 int page=0, filterMode=0;
 string status="Ready";
@@ -111,7 +112,7 @@ void batch11(const vector<string>& ids){
 bool canOpen11(int j){return j==14?canSchedule04():j==12?access09::user.can('a'):j==13?access09::user.can('c'):true;}
 // 側欄頁面目前開啟的項目，沒有時為 -1。
 int page11(){
-    const int items[]={5,3,14,12,8,13,6,7,15}; // 依 section 排列
+    const int items[]={5,3,14,12,8,13,6,7,15,16}; // 依 section 排列
     return paged04()?items[section]:-1;
 }
 // 設定與關於視窗關閉後回到原頁，其他項目先關閉目前的頁面。
@@ -148,7 +149,7 @@ void navigate11(int j){
     }
     if(j==8)navigate04(4);
     if(j==14)navigate04(2);
-    if(j==15){navigate04(8);if(runs.empty())powerMessage.clear();}
+    if(j==15||j==16){navigate04(j-7);if(runs.empty())powerMessage.clear();}
     if(j==12)navigate04(3);
     if(j==13)open06();
 }
@@ -248,13 +249,7 @@ void begin(){
         vector<Node> allowed;
         for(auto& item:devices){
             auto& n=item.second.node;
-            bool valid=false;
-            if(scope.lab)valid=regex_match(n.endpoint,regex(R"(127\.0\.0\.[12]:184(4[1-9]|50))"));
-            else try{
-                auto ip=parseScope(n.endpoint+"/32").first;
-                valid=ip>=scope.first&&ip-scope.first<scope.count;
-            }catch(...){}
-            if(valid&&permitted09('d',n.uuid))allowed.push_back(n);
+            if(inScope(n)&&permitted09('d',n.uuid))allowed.push_back(n);
         }
         job=async(launch::async,[allowed]{
             Report r;
@@ -270,7 +265,6 @@ void begin(){
 // 先以確認過的公鑰試連，確定是 Redfish 服務才儲存。
 CertIssue trusting;
 future<pair<bool,Node>> trustWork;
-future<Report> recheckWork; // 取消確認後重新檢查該端點
 bool checkingTrust(){return trustWork.valid()||recheckWork.valid();}
 // 名稱是對確認過的裝置所取，取消確認後恢復為 BMC 回報的名稱。
 void clearName(const Node& node,const string& account){
@@ -525,11 +519,11 @@ int runGui(bool smoke){
         vector<SDL_Event> current;
         bool chinese=!exitDialog::shade&&!trustDialog::shade&&!about10&&!settings::overlay&&
             (renameDialog::shade||(!detail&&(powerPanel?freeText04(editing):
-            dash11::view==dash11::InventoryView&&dash11::typing112)));
+            dash11::field112()&&dash11::typing112)));
         allowIme(chinese);
         auto composing=chinese?imeComposition():"";
         if(composing!=imeText){imeText=composing;if(powerPanel)powerDirty=true;}
-        imeView::update(!chinese?nullptr:renameDialog::shade?renameDialog::field:powerPanel?nullptr:dash11::search112,imeText);
+        imeView::update(!chinese?nullptr:renameDialog::shade?renameDialog::field:powerPanel?nullptr:dash11::field112(),imeText);
         if(chinese&&powerPanel&&!renameDialog::shade){
             lv_area_t at;lv_obj_get_coords(host04,&at);
             imeView::place(at.x1+26,at.y1+104,40);
@@ -598,11 +592,12 @@ int runGui(bool smoke){
             powerDirty=true;
         }
         arrange11();
-        pollTrust();pollLogin();pollRename();pollLed();pollAccount06();pollIp();tickClock();pollOpen10();
+        pollTrust();pollLogin();pollRename();pollLed();pollCert();pollAccount06();pollIp();tickClock();pollOpen10();
         int turns=wheelTurns.exchange(0);
         bool deviceList=dash11::listTrack&&!dash11::menuOpen()&&!detail&&!powerPanel&&!settings::overlay&&!about10&&!trustDialog::shade;
         bool eventList=(listBar::events||groupBar::events)&&powerPanel&&!menuOpen05()&&openedEvent.empty()&&!clearOpen05()&&!about10&&!trustDialog::shade&&!settings::overlay;
         if(turns&&powerPanel&&menuOpen05())scrollMenu05(turns);
+        else if(turns&&!powerPanel&&!detail&&dash11::menuOpen())dash11::scrollMenu(turns);
         if(turns&&about10&&!exitDialog::shade&&!trustDialog::shade)about::wheelBom(turns);
         if(turns&&eventList&&!exitDialog::shade&&!groupBar::held&&overGroups04())groupBar::move(groupBar::top-turns);
         else if(turns&&((monitor&&rowBox)||deviceList||(eventList&&listBar::events))&&!exitDialog::shade&&!listBar::held)
@@ -915,11 +910,24 @@ int runGui(bool smoke){
                     const string given=devices.at(id).alias;
                     openDetail(node);
                     if(!lv_obj_is_hidden(trustBtn))return 219;
-                    closeDetail();
+                    // 檢視憑證不變更確認紀錄，離開後不再顯示。
+                    auto view=[&]{
+                        lv_obj_send_event(certBtn,LV_EVENT_CLICKED,nullptr);
+                        if(!certWork.valid()||lv_label_get_text(note)!=tr("Reading the certificate..."))return false;
+                        certWork.wait();pollCert();
+                        return trustDialog::shade&&!trustDialog::confirmButton&&!trustDialog::removing;
+                    };
+                    auto closeView=[]{lv_obj_send_event(trustDialog::cancelButton,LV_EVENT_CLICKED,nullptr);pollTrust();return !trustDialog::shade;};
+                    if(!view()||trustDialog::issue.cert.fingerprint.size()!=95||!trustDialog::issue.previous.empty()||
+                       (SDL_getenv("BMC_CAPTURE")&&!shot("trust-view.bmp"))||!closeView()||!trust::find(node.endpoint).pin.empty())return 412;
+                    lv_obj_send_event(certBtn,LV_EVENT_CLICKED,nullptr);
+                    closeDetail();certWork.wait();pollCert();
+                    if(trustDialog::shade||certWork.valid())return 412;
                     trust::remember(node.endpoint,trust::inspect(node.endpoint));
                     openDetail(node);lv_obj_update_layout(detail);
                     if(lv_obj_is_hidden(trustBtn)||lv_obj_get_x(nameLabel)+lv_obj_get_width(nameLabel)>lv_obj_get_x(trustBtn))return 220;
                     if(SDL_getenv("BMC_CAPTURE")&&!shot("trust-button.bmp"))return 220;
+                    if(lv_obj_get_x(certBtn)<222||!view()||trustDialog::issue.previous!=trustDialog::issue.cert.fingerprint||!closeView())return 413;
                     bool heard=any_of(report.nodes.begin(),report.nodes.end(),[&](auto& x){return x.uuid==id&&x.announced;});
                     if(!heard)return 242;
                     lv_obj_send_event(trustBtn,LV_EVENT_CLICKED,nullptr);

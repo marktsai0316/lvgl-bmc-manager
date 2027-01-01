@@ -266,7 +266,7 @@ void drawEvents(){
 }
 // 選單展開時先不重繪，避免收到新事件時選單被關閉。
 bool menuOpen05(){
-    return (valueMenu06&&lv_dropdown_is_open(valueMenu06))||(section==3||section==4)&&any_of(begin(menus05),end(menus05),[](auto o){return o&&lv_dropdown_is_open(o);});
+    return (valueMenu06&&lv_dropdown_is_open(valueMenu06))||(section==3||section==4||listFilters05.count(section))&&any_of(begin(menus05),end(menus05),[](auto o){return o&&lv_dropdown_is_open(o);});
 }
 void closeMenus05(){
     for(auto o:menus05)if(o)lv_dropdown_close(o);
@@ -279,17 +279,6 @@ void scrollMenu05(int turns){
     };
     for(auto o:menus05)roll(o);
     roll(valueMenu06);
-}
-// 依實際寬度截短文字。
-string fit05(string s,int width){
-    lv_point_t size;
-    for(size_t n=lang10::length(s);n;n--){
-        auto part=lang10::clip(s,n);
-        if(part!=s)part+="...";
-        lv_text_get_size(&size,part.c_str(),lang10::font(14),0,0,LV_COORD_MAX,LV_TEXT_FLAG_NONE);
-        if(size.x<=width)return part;
-    }
-    return "";
 }
 // shown 是收合時顯示的文字，空白時顯示選取的選項。
 void menu05(int i,int x,int w,const vector<string>& options,int selected,string shown=""){
@@ -308,10 +297,12 @@ void menu05(int i,int x,int w,const vector<string>& options,int selected,string 
         auto j=reinterpret_cast<uintptr_t>(lv_event_get_user_data(e));
         int n=int(lv_dropdown_get_selected(static_cast<lv_obj_t*>(lv_event_get_current_target(e))));
         const bool audit=section==3;
-        if(j==1)(audit?auditKind:level05)=n;
-        else if(j==2)(audit?auditAge:age05)=n;
-        else if(j==3)(audit?auditDevice:eventDevice)=n<int(ids05.size())?ids05[n]:"";
-        else (audit?auditGroup:eventGroup)=n&&n<=int(folders04.size())?folders04[n-1].first:"";
+        auto it=listFilters05.find(section);
+        auto list=it==listFilters05.end()?nullptr:&it->second;
+        if(j==1)(list?list->state:audit?auditKind:level05)=n;
+        else if(j==2)(list?list->power:audit?auditAge:age05)=n;
+        else if(j==3)(list?list->device:audit?auditDevice:eventDevice)=n<int(ids05.size())?ids05[n]:"";
+        else (list?list->group:audit?auditGroup:eventGroup)=n&&n<=int(folders04.size())?folders04[n-1].first:"";
         offset04=0;powerDirty=true;
     },LV_EVENT_VALUE_CHANGED,data);
     lv_obj_add_event_cb(o,[](lv_event_t* e){
@@ -319,7 +310,7 @@ void menu05(int i,int x,int w,const vector<string>& options,int selected,string 
         if(slot==lv_event_get_current_target(e))slot=nullptr;
     },LV_EVENT_DELETE,data);
 }
-// 事件與稽核共用的群組與裝置選單。
+// 群組與裝置選單，各頁共用。
 void deviceMenus05(string& group,string& device){
     listGroups04();
     vector<string> options{tr("All groups")};
@@ -340,6 +331,66 @@ void deviceMenus05(string& group,string& device){
     }
     if(!chosen)device.clear(); // 裝置已移除
     menu05(3,222,190,options,chosen,chosen?deviceName04(device):"");
+}
+string lower05(string s){
+    for(char& c:s)if(c>='A'&&c<='Z')c+='a'-'A';
+    return s;
+}
+// 裝置符合選取的裝置與群組，群組包含子群組。
+bool inFilter05(const ListFilter05& f,const string& uuid){
+    if(!f.device.empty()&&uuid!=f.device)return false;
+    if(f.group.empty())return true;
+    auto it=groups.find(uuid);
+    return it!=groups.end()&&(it->second.group==f.group||it->second.group.rfind(f.group+"/",0)==0);
+}
+string words05(const Target& t){
+    auto it=groups.find(t.uuid);
+    return deviceName04(t.uuid)+"\n"+t.endpoint+"\n"+t.account+"\n"+t.uuid+"\n"+(it==groups.end()?"":it->second.group+"\n"+it->second.tags);
+}
+// 裝置清單的篩選列，樣式與事件頁相同。只留下符合條件的裝置。
+void filterList05(vector<Target>& items){
+    auto& f=listFilters05.at(section);
+    edit04(14,104,200,f.term,"Search device / tag");
+    deviceMenus05(f.group,f.device);
+    menu05(1,598,150,{tr("All sessions"),tr("Ready"),tr("Not ready")},f.state);
+    menu05(2,756,130,{tr("All power"),tr("On"),tr("Off"),tr("Unknown")},f.power);
+    act(894,104,92,"Reset",[&f]{f={};offset04=0;});
+    const auto term=lower05(f.term);
+    items.erase(remove_if(items.begin(),items.end(),[&](const Target& t){
+        // 電源控制與群組已選取的裝置一律顯示，避免對看不到的裝置送出動作或變更群組。
+        if((section==0||section==1)&&any_of(draft.targets.begin(),draft.targets.end(),[&](auto& d){return d.uuid==t.uuid;}))return false;
+        if(!inFilter05(f,t.uuid))return true;
+        const bool ready=checkTarget(t).empty();
+        if(f.state&&ready!=(f.state==1))return true;
+        // 未登入時無法得知電源狀態，歸為未知。
+        const string power=ready?lastPower[t.uuid]:"";
+        if(f.power&&(power=="On"?1:power=="Off"?2:3)!=f.power)return true;
+        return lower05(words05(t)).find(term)==string::npos;
+    }),items.end());
+}
+// 排程的篩選列。任一目標裝置符合裝置與群組條件就保留。
+void filterPlans05(vector<Schedule>& items){
+    auto& f=listFilters05.at(2);
+    edit04(14,104,200,f.term,"Search device / action");
+    deviceMenus05(f.group,f.device);
+    vector<string> options{tr("All actions")};
+    for(auto a:actions)options.push_back(tr(a));
+    menu05(1,598,150,options,f.state);
+    menu05(2,756,130,{tr("Any status"),tr("Active"),tr("Paused")},f.power);
+    act(894,104,92,"Reset",[&f]{f={};offset04=0;});
+    const auto term=lower05(f.term);
+    items.erase(remove_if(items.begin(),items.end(),[&](const Schedule& j){
+        if(f.state&&j.action!=actions[f.state-1])return true;
+        if(f.power&&j.enabled!=(f.power==1))return true;
+        if((!f.device.empty()||!f.group.empty())&&none_of(j.targets.begin(),j.targets.end(),[&](auto& t){return inFilter05(f,t.uuid);}))return true;
+        string all=j.action+"\n"+tr(j.action)+"\n"+dateText(j.due);
+        for(auto& t:j.targets)all+="\n"+words05(t);
+        return lower05(all).find(term)==string::npos;
+    }),items.end());
+}
+void emptyList05(){
+    if(devices.empty())label(host04,22,211,"Sign in from Discovery first.",teal);
+    else label(host04,22,211,listFilters05.count(section)?"No matching devices. Reset the filters.":"No managed devices",muted);
 }
 void renderEvents(){
     auto p=host04;

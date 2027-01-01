@@ -12,6 +12,7 @@ struct Option06 {
     std::string why;                 // BIOS 設定唯讀的原因
     bool number=false,logical=false; // 送出時使用數字或布林值，其他為文字
     long long low=0,high=0,step=1;   // 數字的下限、上限與間隔，或文字的長度範圍，由 BMC 提供
+    std::string wire;                // 送出格式和項目種類不同時：number 為選項以數字送出，text 為數字以文字送出
     bool text=false;                 // BIOS 的文字項目
     std::string pattern;             // 文字的格式規則，沒有時為空
     bool secret=false;               // BIOS 密碼，只能設定新值，不讀取也不顯示

@@ -153,6 +153,14 @@ int main(int argc,char** argv){
                 catch(const exception& e){return string(e.what());}
                 return string("no error");
             };
+            // 身分不符或連不上時不送出密碼，並說明原因。
+            auto reason=[&](const char* uuid,const char* endpoint){
+                try{authenticate(Node{uuid,"Lab",endpoint,false},true,"Sensors","operator",getenv("BMC_LAB_ONETIME"),false);}
+                catch(const exception& e){return string(e.what());}
+                return string("no error");
+            };
+            check(reason(argv[2],"127.0.0.1:18441").rfind("A different device now uses this address.",0)==0);
+            check(reason(argv[1],"127.0.0.1:18499").rfind("Cannot connect to the device.",0)==0);
             check(entry("wrong")=="The BMC rejected the username or password.");
             ofstream("deny.txt")<<"login";
             check(entry(getenv("BMC_LAB_ONETIME")).rfind("The BMC refused the sign-in (HTTP 403).",0)==0);
@@ -246,12 +254,12 @@ int main(int argc,char** argv){
             auto device=open(2);
             auto odd=device.configure(0,{},"");
             check(odd.rows.size()==13&&odd.result.empty());
-            check(odd.note=="editable 6 of 13, read only: Locked 1, No length 1, No range 1, Not listed 1, Unmarked 2, Unsupported 1");
+            check(odd.note=="editable 6 of 13, read only: Complex rule 1, Locked 1, No length 1, No range 1, Not listed 1, Unmarked 2");
             auto first=odd.rows[0];
             check(first.title=="ACPI Sleep State"&&first.current=="ACPI001Enabled"&&first.pending=="ACPI001Enabled"&&first.labels.at(first.current)=="Enabled"&&first.choices.size()==2);
             check(odd.rows[1].title=="Retry Count"&&odd.rows[1].current=="3"&&odd.rows[2].current=="True");
             check(odd.rows[3].title=="Setup Password"&&odd.rows[3].current.empty()&&odd.rows[12].name=="Extra"&&odd.rows[12].current=="Raw");
-            const vector<string> reasons={"","","","Unmarked","No range","No length","Locked","Unmarked","","","Unsupported","","Not listed"};
+            const vector<string> reasons={"","","","Unmarked","No range","No length","Locked","Unmarked","","","Complex rule","","Not listed"};
             for(size_t i=0;i<odd.rows.size();i++)check(odd.rows[i].why==reasons[i]&&editable06(odd.rows[i])==(i<3||i==8||i==9||i==11));
             check(odd.rows[1].number&&odd.rows[1].low==1&&odd.rows[1].high==9&&odd.rows[1].step==2);
             check(odd.rows[8].text&&odd.rows[8].low==1&&odd.rows[8].high==16&&odd.rows[8].pattern.empty()&&odd.rows[9].low==3&&odd.rows[9].high==textLimit06&&odd.rows[9].pattern=="^[A-Z]{2}[0-9]+$");
@@ -289,6 +297,26 @@ int main(int argc,char** argv){
             check(done.result==secretSent06&&done.keep&&done.rows[11].current.empty()&&done.rows[11].pending.empty()&&done.note.empty());
             check(fails(stale,"Lab-user-2"));
             check(device.configure(0,done.rows[0],"ACPI001Enabled").rows[0].pending=="ACPI001Enabled");
+            {
+                // 值的格式和說明檔的類型不同時，只開放能確定合法值的項目，並照原本的格式送回。
+                struct Mixed{Mixed(){ofstream("mixed.txt")<<"1";}~Mixed(){remove("mixed.txt");}} mixed;
+                auto m=device.configure(0,{},"");
+                auto at=[&](const string& name)->Option06&{
+                    for(auto& r:m.rows)if(r.name==name)return r;
+                    throw runtime_error("Missing BIOS item "+name);
+                };
+                check(m.rows.size()==13&&m.note.rfind("editable 7 of 13, read only: Empty value 1, No options 1, Symbols 1, Unknown type 1, Wrong format 2, details: ",0)==0);
+                check(m.note.find("Enumeration as boolean (Wrong format) 1 [Named=False of Legacy|UEFI]")!=string::npos&&m.note.find("no type as boolean (Unknown type) 1 [Alone=True]")!=string::npos);
+                check(at("Level").choices==vector<string>({"0","3","6"})&&at("Level").labels.at("3")=="Shown 3"&&at("Switch").choices==vector<string>({"True","False"}));
+                check(at("FlagText").choices==vector<string>({"true","false"})&&at("NumberText").number&&at("NoTypeNumber").number&&at("Marks").choices.size()==2);
+                check(at("Named").why=="Wrong format"&&at("Bare").why=="No options"&&at("Blank").why=="Empty value"&&at("Strange").why=="Wrong format"&&at("Alone").why=="Unknown type"&&at("Wide").why=="Symbols");
+                check(fails(at("Level"),"4")&&fails(at("Named"),"UEFI")&&fails(at("Alone"),"False"));
+                // 模擬器只接受和目前值相同的 JSON 型別。
+                for(auto& [name,value]:vector<pair<string,string>>{{"Level","6"},{"Switch","True"},{"FlagText","true"},{"NumberText","7"},{"NoType","A"},{"NoTypeNumber","9"},{"Marks","Off"}}){
+                    m=device.configure(0,at(name),value);
+                    if(m.result!="Verified pending. No reboot sent."||at(name).pending!=value)throw runtime_error("BIOS value not sent as provided: "+name+" "+m.result);
+                }
+            }
             auto raw=open(3).configure(0,{},"");
             check(raw.rows.size()==3&&raw.rows[1].current=="3"&&raw.rows[2].name=="AdminPassword"&&raw.rows[2].current.empty());
             check(raw.note=="read only, 3 settings, pending none, ETag none, registry Missing BIOS registry");

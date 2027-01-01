@@ -167,9 +167,9 @@ for(auto& item:plans)if(item.second.enabled)return 49;
         };
         if(!listed("Ready"))return 328;
         if(!consoles("Ready"))return 333;
-        for(int page:{0,6,8}){navigate04(page);render04();if(!shows(powerPanel,tr("Ready"))||shows(powerPanel,tr("On"))!=(page==0))return 327;}
+        for(int page:{0,6,8}){navigate04(page);render04();if(!shows(powerPanel,tr("Ready"))||!shows(powerPanel,tr("On")))return 327;}
         {
-            // 硬體清單顯示群組與標籤，其他選擇裝置的頁面不變。
+            // 硬體清單顯示群組與標籤。
             auto was=groups;
             groups[d.node.uuid]={"Inventory/Shelf 7","blue,spare"};
             navigate04(8);render04();
@@ -177,8 +177,121 @@ for(auto& item:plans)if(item.second.enabled)return 49;
             capture06("inventory-groups.bmp");
             groups.erase(d.node.uuid);render04();
             ok=ok&&shows(powerPanel,"-")&&!shows(powerPanel,"Inventory/Shelf 7");
+            // 主機電源欄隨狀態自動更新，未登入時不顯示。
+            if(!shows(powerPanel,tr("HOST POWER"))||!shows(powerPanel,tr("On")))return 407;
+            lastPower[d.node.uuid]="Off";
+            for(int i=0;i<150&&!shows(powerPanel,tr("Off"));i++){tickPower();SDL_Delay(10);}
+            if(!shows(powerPanel,tr("Off")))return 407;
+            capture06("inventory-zh-TW-off.bmp");
+            auto live=d.power;
+            d.power=nullptr;render04();
+            if(shows(powerPanel,tr("Off")))return 407;
+            d.power=live;lastPower[d.node.uuid]="On";
+            // 指示定位燈、遠端主控台、韌體與裝置設定頁也有群組與標籤欄。
+            groups[d.node.uuid]={"Inventory/Shelf 7","blue,spare"};
+            for(int page:{9,7,6,5}){
+                if(page==5)target06={};
+                navigate04(page);render04();
+                if(!shows(powerPanel,tr("GROUP / TAGS"))||!shows(powerPanel,"Inventory/Shelf 7")||!shows(powerPanel,"blue,spare"))return 414;
+            }
+            // 各頁的篩選列，條件各自保留，結果不重複也不遺漏。
+            auto planned=draft;draft={};
+            for(int page:{7,6,9,0,1,5}){
+                if(page==5)target06={};
+                navigate04(page);render04();
+                auto& f=listFilters05.at(page);
+                const int all=int(devices.size());
+                auto choose=[](int i,int n){lv_dropdown_set_selected(menus05[i],n);lv_obj_send_event(menus05[i],LV_EVENT_VALUE_CHANGED,nullptr);render04();};
+                auto reset=[&]{
+                    for(uint32_t i=0;i<lv_obj_get_child_count(host04);i++){
+                        auto o=lv_obj_get_child(host04,int(i));
+                        if(lv_obj_get_child_count(o)==1&&lv_obj_check_type(lv_obj_get_child(o,0),&lv_label_class)&&lv_label_get_text(lv_obj_get_child(o,0))==tr("Reset")){
+                            lv_obj_send_event(o,LV_EVENT_CLICKED,nullptr);render04();return true;
+                        }
+                    }
+                    return false;
+                };
+                if(listBar::total!=all)return 415;
+                int ready=0,states=0,powers=0;
+                for(int i=1;i<3;i++){choose(1,i);states+=listBar::total;if(i==1)ready=listBar::total;}
+                choose(1,0);
+                for(int i=1;i<4;i++){choose(2,i);powers+=listBar::total;}
+                choose(2,0);
+                if(states!=all||powers!=all||!ready)return 415;
+                choose(3,int(find(ids05.begin(),ids05.end(),d.node.uuid)-ids05.begin()));
+                if(listBar::total!=1||f.device!=d.node.uuid||!auditDevice.empty()||!eventDevice.empty())return 416;
+                if(!reset()||!f.device.empty()||listBar::total!=all)return 416;
+                int at=0;
+                for(size_t i=0;i<folders04.size();i++)if(folders04[i].first=="Inventory")at=int(i)+1;
+                if(!at)return 417;
+                choose(0,at);
+                if(listBar::total!=1||f.group!="Inventory"||!listFilters05.at(page==7?6:7).group.empty())return 417; // 含子群組
+                capture06(page==7?"remote-zh-TW-filter.bmp":page==6?"firmware-zh-TW-filter.bmp":page==9?"locator-zh-TW-filter.bmp":page==5?"config-zh-TW-filter.bmp":page?"groups-zh-TW-filter.bmp":"power-zh-TW-filter.bmp");
+                reset();
+                editing=&f.term;
+                SDL_Event typed{};typed.type=SDL_TEXTINPUT;SDL_strlcpy(typed.text.text,"SPARE",sizeof typed.text.text);powerKey(typed);render04();
+                if(listBar::total!=1||!shows(powerPanel,"blue,spare"))return 418;
+                editing=nullptr;f.term=u8"不存在";render04();
+                if(listBar::total||!shows(powerPanel,tr("No matching devices. Reset the filters.")))return 418;
+                if(!reset()||listBar::total!=all||!f.term.empty())return 418;
+                if(page>1)continue;
+                // 電源控制與群組已選取的裝置不會被篩選隱藏，取消選取後才依條件隱藏。
+                draft.targets={{d.node.uuid,d.node.endpoint,d.user}};f.term=u8"不存在";render04();
+                if(listBar::total!=1||!shows(powerPanel,"blue,spare"))return 419;
+                capture06(page?"groups-zh-TW-kept.bmp":"power-zh-TW-kept.bmp");
+                draft.targets.clear();render04();
+                if(listBar::total)return 419;
+                reset();
+            }
+            {
+                // 排程依目標裝置、群組、動作與狀態篩選。
+                auto kept=plans;plans.clear();
+                const Target here{d.node.uuid,d.node.endpoint,d.user},gone{"gone-device","127.0.0.1:1","operator"};
+                const char* does[]={"On","GracefulShutdown","On","PowerCycle"};
+                for(int i=0;i<4;i++){
+                    Schedule j;j.id=910000+i;j.action=does[i];j.due=time(nullptr)+3600*(i+1);j.enabled=i!=2;
+                    j.targets={i%2?gone:here};if(i==3)j.targets.push_back(here);
+                    plans[j.id]=j;
+                }
+                navigate04(2);render04();
+                auto& f=listFilters05.at(2);
+                auto shown=[]{return listBox06?listBar::total:0;}; // 沒有符合的排程時不建立清單
+                auto choose=[&](int i,int n){lv_dropdown_set_selected(menus05[i],n);lv_obj_send_event(menus05[i],LV_EVENT_VALUE_CHANGED,nullptr);render04();return shown();};
+                int sum=0;
+                for(int i=1;i<=8;i++)sum+=choose(1,i);
+                choose(1,0);
+                if(sum!=4||shown()!=4)return 420;
+                if(choose(2,1)!=3||choose(2,2)!=1||choose(2,0)!=4)return 420;
+                if(choose(3,int(find(ids05.begin(),ids05.end(),d.node.uuid)-ids05.begin()))!=3||f.device!=d.node.uuid)return 421;
+                choose(3,0);
+                int at=0;
+                for(size_t i=0;i<folders04.size();i++)if(folders04[i].first=="Inventory")at=int(i)+1;
+                if(!at||choose(0,at)!=3)return 421;
+                capture06("schedules-zh-TW-filter.bmp");
+                choose(0,0);
+                f.term="powercycle";render04();if(shown()!=1)return 422;
+                f.term="blue";render04();if(shown()!=3)return 422;
+                f.term=u8"不存在";render04();
+                if(shown()||!shows(powerPanel,tr("No matching schedules. Reset the filters.")))return 422;
+                f={};plans=kept;
+            }
+            draft=planned;
             groups=was;navigate04(7);render04();
-            if(!ok||shows(powerPanel,tr("GROUP / TAGS")))return 392;
+            if(!ok)return 392;
+            // 遠端主控台、韌體與裝置設定使用相同的主機電源欄。
+            for(int page:{7,6,5}){
+                navigate04(page);
+                if(page==5)target06={};
+                render04();
+                if(!shows(powerPanel,tr("HOST POWER"))||!shows(powerPanel,tr("On")))return 408;
+                lastPower[d.node.uuid]="Off";
+                for(int i=0;i<150&&!shows(powerPanel,tr("Off"));i++){tickPower();SDL_Delay(10);}
+                if(!shows(powerPanel,tr("Off")))return 408;
+                capture06(page==7?"remote-zh-TW-off.bmp":page==6?"firmware-zh-TW-off.bmp":"config-zh-TW-off.bmp");
+                d.power=nullptr;render04();
+                if(shows(powerPanel,tr("Off")))return 408;
+                d.power=live;lastPower[d.node.uuid]="On";
+            }
         }
         navigate04(0);render04();capture06("config-power-ready.bmp");
         // 主機電源欄隨狀態更新，不必重新開啟頁面。未登入時不顯示先前的狀態。
@@ -191,6 +304,26 @@ for(auto& item:plans)if(item.second.enabled)return 49;
         lastPower[d.node.uuid]="Off";
         d.power=nullptr;
         render04();if(shows(powerPanel,tr("Off")))return 385;
+        {
+            // 群組頁使用相同的欄位。
+            navigate04(1);render04();
+            if(!shows(powerPanel,tr("HOST POWER"))||shows(powerPanel,tr("Off")))return 405;
+            d.power=[](auto&&...){return PowerResult{};};render04();
+            if(!shows(powerPanel,tr("Off")))return 405;
+            // 開啟與關閉以顏色區分。
+            function<bool(lv_obj_t*,const string&,int)> tinted=[&](lv_obj_t* o,const string& text,int tint){
+                if(lv_obj_check_type(o,&lv_label_class)&&lv_label_get_text(o)==text&&
+                    lv_color_to_u32(lv_obj_get_style_text_color(o,LV_PART_MAIN))==lv_color_to_u32(lv_color_hex(prefs::color(tint))))return true;
+                for(uint32_t i=0;i<lv_obj_get_child_count(o);i++)if(tinted(lv_obj_get_child(o,i),text,tint))return true;
+                return false;
+            };
+            if(!tinted(powerPanel,tr("Off"),0xffc467))return 406;
+            capture06("groups-zh-TW-off.bmp");
+            lastPower[d.node.uuid]="On";render04();
+            if(!tinted(powerPanel,tr("On"),teal))return 406;
+            lastPower[d.node.uuid]="Off";
+            d.power=nullptr;navigate04(0);render04();
+        }
         lastPower[d.node.uuid]="On";
         if(!listed("Skipped: sign in required"))return 328;
         if(!consoles("Skipped: sign in required"))return 333;
@@ -303,7 +436,7 @@ for(auto& item:plans)if(item.second.enabled)return 49;
         int problem=0;
         auto pager=[]{return string(lv_label_get_text(listPager06));};
         auto range=[](int first,int last,int all){return to_string(first)+" - "+to_string(last)+"   /   "+to_string(all);};
-        for(int page:{5,3,6,7,15}){
+        for(int page:{5,3,6,7,15,16}){
             press(page);
             if(page==6){leave07();support07.open=true;}
             offset04=0;draft.targets.clear();render04();

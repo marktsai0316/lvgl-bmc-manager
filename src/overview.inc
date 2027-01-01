@@ -43,7 +43,7 @@ void healthChart(lv_obj_t* p,const Distribution& counts,int total){
 void powerChart(lv_obj_t* p,const Distribution& counts,int total){
     label(p,16,14,"Host power",ink,20);
     const char* states[]={"On","Off","Unknown"};
-    const int palette[]={healthy,0x80affb,unknown};
+    const int palette[]={healthy,warning,unknown};
     box(p,16,54,196,10,0x314760,2);
     int start=0,sum=0;
     for(int i=0;i<3;i++){
@@ -118,7 +118,7 @@ void trendPanel112(lv_obj_t* p){
 void overview111(){
     lv_obj_clean(overview);lv_obj_set_hidden(overview,view!=Home);
     int offset=view==Home?287:0;
-    lv_obj_set_hidden(mode,view==Home||view==InventoryView);
+    lv_obj_set_hidden(mode,view==Home||view==InventoryView||view==Monitoring);
     lv_obj_set_pos(lv_obj_get_parent(filterLabel),view==Home?610:814,view==Home?36:232);
     lv_obj_set_y(head,288+offset);lv_obj_set_y(tableBox,330+offset);
     lv_obj_set_height(tableBox,410-offset);

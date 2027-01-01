@@ -131,7 +131,7 @@ void testDashboard11(){
     using namespace dash11;
     auto expect=[](bool v,int line=__builtin_LINE()){if(!v)throw runtime_error("Dashboard check failed "+to_string(line));};
     // 側欄由上到下的順序：韌體在遠端主控台之後，稽核與機櫃檢視在事件與設定之間，依用途分成四組，組內間距一致，不碰到下方文字。
-    const int order[]={0,1,2,3,15,4,5,14,13,7,6,8,12,11,9,10};
+    const int order[]={0,1,2,3,15,4,5,16,14,13,7,6,8,12,11,9,10};
     lv_obj_update_layout(rail);
     auto starts=[](int i){return i==4||i==8||i==9;}; // 各組的第一項
     for(int k=1;k<navCount;k++)expect(lv_obj_get_y(nav[order[k]])-lv_obj_get_y(nav[order[k-1]])==navStep+(starts(order[k])?navGap:0));
@@ -229,6 +229,53 @@ void testDashboard11(){
         if(i==4)expect(rows[0].uuid=="1"&&visible[0].link=="Online");
     }
     click(stats[0]);
+    // 已納管裝置與儀表板只在尚未登入的裝置顯示登入按鈕，監控不顯示。
+    auto signs=[]{
+        vector<int> found;
+        for(uint32_t i=0;i<lv_obj_get_child_count(tableBox);i++){
+            auto row=lv_obj_get_child(tableBox,int(i));
+            for(uint32_t j=0;j<lv_obj_get_child_count(row);j++){
+                auto o=lv_obj_get_child(row,int(j));
+                if(lv_obj_get_child_count(o)&&lv_obj_check_type(lv_obj_get_child(o,0),&lv_label_class)&&lv_label_get_text(lv_obj_get_child(o,0))==tr("Sign in"))found.push_back(page+int(i));
+            }
+        }
+        return found;
+    };
+    expect(view==InventoryView&&signs().size()==1&&visible[signs()[0]].signIn);
+    go(Monitoring);expect(signs().empty());
+    {
+        // 監控的篩選列：每個條件的結果不重複也不遺漏，重設後恢復全部。
+        const int all=int(rows.size());
+        auto choose=[](int i,int n){lv_dropdown_set_selected(watchMenus[i],n);lv_obj_send_event(watchMenus[i],LV_EVENT_VALUE_CHANGED,nullptr);render();};
+        auto reset=[&]{click(lv_obj_get_child(watchBar,-1));render();};
+        expect(all==12&&!lv_obj_is_hidden(watchBar)&&lv_obj_is_hidden(tools112));
+        for(int i:{2,3}){
+            int sum=0;
+            for(int n=1;n<(i==2?3:4);n++){choose(i,n);sum+=int(rows.size());}
+            expect(sum==all);choose(i,0);
+        }
+        int at=int(find(watchIds.begin(),watchIds.end(),"3")-watchIds.begin());
+        page=2;choose(0,at);
+        expect(rows.size()==1&&rows[0].uuid=="3"&&!page&&atoi(lv_label_get_text(numbers[0]))==all);
+        go(InventoryView,0);expect(int(rows.size())==all); // 已納管裝置頁不受影響
+        go(Monitoring);expect(rows.size()==1&&watch.device=="3");
+        reset();expect(int(rows.size())==all&&watch.device.empty());
+        for(size_t i=1;i<watchFolders.size();i++){
+            auto group=watchFolders[i];int members=0;
+            for(auto& r:snapshot11())members+=r.group==group||r.group.rfind(group+"/",0)==0;
+            choose(1,int(i));expect(watch.group==group&&members&&int(rows.size())==members);
+            choose(1,0);
+        }
+        typing112=true;
+        SDL_Event e{};e.type=SDL_TEXTINPUT;SDL_strlcpy(e.text.text,"192.0.2.3",sizeof e.text.text);
+        key112(e);render();expect(watch.term=="192.0.2.3"&&rows.size()==1&&query112.term.empty());
+        SDL_strlcpy(e.text.text,u8"不存在",sizeof e.text.text);key112(e);render();expect(rows.empty());
+        e={};e.type=SDL_KEYDOWN;e.key.keysym.sym=SDLK_ESCAPE;key112(e);render();
+        expect(watch.term.empty()&&!typing112&&int(rows.size())==all);
+        lv_dropdown_open(watchMenus[0]);expect(menuOpen());scrollMenu(-1);lv_dropdown_close(watchMenus[0]);expect(!menuOpen());
+        reset();
+    }
+    go(InventoryView,0);
     click(lv_obj_get_child(lv_obj_get_child(tableBox,0),0));
     page++;render();
     click(lv_obj_get_child(lv_obj_get_child(tableBox,0),0));

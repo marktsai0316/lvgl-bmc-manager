@@ -3,6 +3,7 @@
 #include <random>
 #include <fstream>
 #include "manage.h"
+#include "discovery.h"
 #include "host_power.h"
 #include "bmc_mac.h"
 #include <thread>
@@ -243,10 +244,22 @@ static string signInAgain(Client& c,const Node& node,bool lab,const string& prof
     catch(const RequestError& e){return e.detail;}
     catch(const exception& e){return e.what();}
 }
+// 送出密碼前核對裝置身分與憑證，不符時說明原因。空字串表示通過。
+static string loginProblem(const Node& node,bool lab){
+    auto problem=rootProblem(node,lab);
+    if(problem.empty())return "";
+    if(problem.rfind("connection ",0)==0)return "Cannot connect to the device. Check its power and network, then try again.";
+    if(problem.rfind("HTTP ",0)==0)return "The BMC is not ready ("+problem+"). Wait a moment and try again.";
+    auto now=recheck(node.endpoint,lab,false);
+    if(!now.issues.empty())return certificateChanged;
+    if(!now.nodes.empty()&&now.nodes[0].uuid!=node.uuid)return "A different device now uses this address. No password was sent.";
+    return "Certificate, connection or device identity changed";
+}
 // stored 表示這次登入使用已儲存的密碼，或已選擇儲存。
 static Device verifyLogin(Node node,bool lab,string profile,string user,const string& password,bool stored){
     if(profile.empty() || user.empty()) throw runtime_error("Enter profile and username");
-    if(!verifyRoot(node,lab)) throw runtime_error("Certificate, connection or device identity changed");
+    auto problem=loginProblem(node,lab);
+    if(!problem.empty())throw runtime_error(problem);
     auto session=make_shared<Client>();
     auto& c=*session; c.pin=trust::find(node.endpoint).pin; c.base="https://"+node.endpoint; c.lab=lab;
     try{c.signIn(user,password);}

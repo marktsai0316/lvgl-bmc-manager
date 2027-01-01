@@ -347,16 +347,18 @@ void renderConfig(){
     auto p=host04;
     if(work06.valid()){label(p,22,130,say06(powerMessage),teal,20);return;}
     if(target06.uuid.empty()){
-        label(p,22,112,"Device configuration",ink,20);
-        label(p,22,165,"DEVICE",muted);label(p,340,165,"SESSION",muted);
-        if(devices.empty()){label(p,22,211,"Sign in from Discovery first.",teal);return;}
         auto items=managed04();
+        filterList05(items);
+        label(p,22,165,"DEVICE",muted);label(p,266,165,"GROUP / TAGS",muted);label(p,450,165,"SESSION",muted);powerHead04(676);
+        if(items.empty())emptyList05();
         scrollList06(188,51,int(items.size()),[items](int i,int y){
             auto& t=items[i];y+=4; // 上方留給未登入裝置的底色
             signInRow04(t,y);
-            deviceCell04(host04,22,y+2,300,t.uuid,t.endpoint,t.account);
+            deviceCell04(host04,22,y+2,236,t.uuid,t.endpoint,t.account);
+            groupCell04(266,y,174,t.uuid);
             bool ok=checkTarget(t).empty();
-            line04(340,y+11,440,session04(t),ok?teal:muted);
+            sessionCell04(450,y,216,session04(t),ok);
+            powerCell04(676,y,108,t,ok);
             if(ok)act(792,y,186,"Configure",[t]{target06=t;load06(0);},true);
         });
         return;

@@ -93,7 +93,7 @@ Config06 configure06(Client& c,Node node,string user,int area,const Option06& se
     if(it==out.rows.end()||it->etag.empty()||it->etag!=selectedRow.etag||it->current!=selectedRow.current||
         it->pending!=selectedRow.pending||it->info!=selectedRow.info||it->choices!=selectedRow.choices||
         it->number!=selectedRow.number||it->logical!=selectedRow.logical||it->low!=selectedRow.low||it->high!=selectedRow.high||it->step!=selectedRow.step||
-        it->text!=selectedRow.text||it->pattern!=selectedRow.pattern)
+        it->text!=selectedRow.text||it->wire!=selectedRow.wire||it->pattern!=selectedRow.pattern)
         throw runtime_error("Settings changed or ETag unavailable. Reload.");
     auto r=*it;
     if(value==(r.pending.empty()?r.current:r.pending))throw runtime_error("No change");
@@ -107,7 +107,7 @@ Config06 configure06(Client& c,Node node,string user,int area,const Option06& se
     if(area==0){
         // 型別必須和 BMC 提供的相同，數字與布林值不能以文字送出。
         auto attributes=cJSON_AddObjectToObject(body.get(),"Attributes");
-        if(r.number)cJSON_AddNumberToObject(attributes,r.property.c_str(),double(stoll(value)));
+        if(r.wire=="number"||(r.number&&r.wire.empty()))cJSON_AddNumberToObject(attributes,r.property.c_str(),double(stoll(value)));
         else if(r.logical)cJSON_AddBoolToObject(attributes,r.property.c_str(),value=="True");
         else cJSON_AddStringToObject(attributes,r.property.c_str(),value.c_str());
     }
